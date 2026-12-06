@@ -36,21 +36,23 @@ class SettingsViewModelTest {
         assertTrue("Expected transcription_language in Language search results", langItem != null)
         assertEquals(SettingsSubScreen.GENERAL, langItem?.targetSubScreen)
 
-        val turboResults = SettingRegistry.search("Turbo")
-        val turboModelItem = turboResults.firstOrNull { it.id == "whisper_model" }
-        assertTrue("Expected whisper_model in Turbo search results", turboModelItem != null)
-        assertEquals(SettingsSubScreen.GENERAL, turboModelItem?.targetSubScreen)
+        val parakeetResults = SettingRegistry.search("Parakeet")
+        val parakeetModelItem = parakeetResults.firstOrNull { it.id == "whisper_model" }
+        assertTrue("Expected whisper_model in Parakeet search results", parakeetModelItem != null)
+        assertEquals(SettingsSubScreen.GENERAL, parakeetModelItem?.targetSubScreen)
 
-        val smallResults = SettingRegistry.search("Small")
+        val smallResults = SettingRegistry.search("Whisper Small")
         assertTrue(
-            "Expected whisper_model in Small search results",
+            "Expected whisper_model in Whisper Small search results",
             smallResults.any { it.id == "whisper_model" && it.targetSubScreen == SettingsSubScreen.GENERAL }
         )
 
-        val hasStaleBaseQ5 = SettingRegistry.allSettingItems.any { item ->
+        val hasStaleModelCopy = SettingRegistry.allSettingItems.any { item ->
             item.title.contains("Base Q5", ignoreCase = true) ||
-                item.subtitle.contains("Base Q5", ignoreCase = true)
+                item.subtitle.contains("Base Q5", ignoreCase = true) ||
+                item.title.contains("Large v3 Turbo", ignoreCase = true) ||
+                item.subtitle.contains("Large v3 Turbo", ignoreCase = true)
         }
-        assertFalse("SettingRegistry should not retain stale Base Q5 copy", hasStaleBaseQ5)
+        assertFalse("SettingRegistry should not retain stale model copy", hasStaleModelCopy)
     }
 }

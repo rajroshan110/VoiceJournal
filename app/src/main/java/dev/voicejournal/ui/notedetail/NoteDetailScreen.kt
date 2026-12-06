@@ -931,7 +931,7 @@ fun NoteDetailScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.SpaceMd)) {
                     Text(
-                        text = "Transcribes audio locally on your device using ${uiState.selectedModelSpec.displayName}. No internet connection is required.",
+                        text = "Transcribes audio locally on your device using ${uiState.pendingEffectiveModelSpec.displayName}. No internet connection is required.",
                         color = colors.textSecondary,
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -1005,10 +1005,10 @@ fun NoteDetailScreen(
         )
     }
 
-    // Whisper Model Download Prompt Dialog
+    // STT Model Download Prompt Dialog
     if (uiState.showModelDownloadPromptTrack != null) {
-        val activeSpec = uiState.selectedModelSpec
-        val sizeMb = (activeSpec.sizeBytes + 500_000L) / 1_000_000L
+        val targetSpec = uiState.targetDownloadModelSpec
+        val sizeMb = (targetSpec.sizeBytes + 500_000L) / 1_000_000L
         val isDownloading = uiState.isDownloadingModel || uiState.modelDownloadProgress != null
 
         AppAlertDialog(
@@ -1017,7 +1017,7 @@ fun NoteDetailScreen(
             },
             title = {
                 Text(
-                    text = "Download Whisper Model",
+                    text = "Download Model",
                     color = colors.textPrimary,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
@@ -1026,7 +1026,7 @@ fun NoteDetailScreen(
             text = {
                 Column {
                     Text(
-                        text = "${activeSpec.displayName} (~${sizeMb} MB) is required for offline audio transcription across 99 languages. Would you like to download it now?",
+                        text = "${targetSpec.displayName} (~${sizeMb} MB) is required for offline audio transcription. Would you like to download it now?",
                         color = colors.textSecondary,
                         style = MaterialTheme.typography.bodyMedium
                     )

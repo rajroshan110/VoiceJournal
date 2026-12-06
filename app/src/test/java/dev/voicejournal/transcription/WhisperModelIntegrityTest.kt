@@ -2,10 +2,10 @@ package dev.voicejournal.transcription
 
 import android.content.Context
 import android.util.Log
+import dev.voicejournal.transcription.engine.SherpaParakeetEngine
 import dev.voicejournal.transcription.engine.WhisperEngine
-import dev.voicejournal.transcription.model.DeviceCapabilityAdvisor
+import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.transcription.model.WhisperLanguage
-import dev.voicejournal.transcription.model.WhisperModelSpec
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -46,65 +46,56 @@ class WhisperModelIntegrityTest {
 
     @Test
     fun testModelSpecConstantsAndLookup() {
-        val small = WhisperModelSpec.SMALL_Q5_1
-        assertEquals("small-q5_1", small.id)
-        assertEquals("ggml-small-q5_1.bin", small.fileName)
-        assertEquals(190_085_487L, small.sizeBytes)
-        assertEquals(
-            "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
-            small.sha256
-        )
+        val sha256Regex = Regex("^[0-9a-f]{64}$")
 
-        val turbo = WhisperModelSpec.LARGE_V3_TURBO_Q5_0
-        assertEquals("large-v3-turbo-q5_0", turbo.id)
-        assertEquals("ggml-large-v3-turbo-q5_0.bin", turbo.fileName)
-        assertEquals(574_041_195L, turbo.sizeBytes)
-        assertEquals(
-            "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
-            turbo.sha256
-        )
+        val parakeet = SttModelSpec.PARAKEET_ULTRA
+        assertEquals("parakeet-ultra-v3", parakeet.id)
+        assertEquals("Parakeet Ultra (Fast English & EU)", parakeet.displayName)
+        assertEquals(684_624_010L, parakeet.sizeBytes)
+        assertEquals("1.0-parakeet-ultra-v3", parakeet.version)
+        assertTrue(parakeet.files.isNotEmpty())
+        parakeet.files.forEach { fileSpec ->
+            val sha = fileSpec.sha256
+            assertNotNull("Expected SHA-256 for ${fileSpec.fileName}", sha)
+            assertTrue("Expected 64-char hex SHA-256 for ${fileSpec.fileName}", sha256Regex.matches(sha!!))
+        }
 
-        assertEquals(small, WhisperModelSpec.fromId("small-q5_1"))
-        assertEquals(small, WhisperModelSpec.fromId("  SMALL-Q5_1 "))
-        assertEquals(turbo, WhisperModelSpec.fromId("large-v3-turbo-q5_0"))
-        assertEquals(turbo, WhisperModelSpec.fromId("LARGE-V3-TURBO-Q5_0"))
-        assertNull(WhisperModelSpec.fromId(null))
-        assertNull(WhisperModelSpec.fromId(""))
-        assertNull(WhisperModelSpec.fromId("   "))
-        assertNull(WhisperModelSpec.fromId("NONE"))
-        assertNull(WhisperModelSpec.fromId("ggml-base-q5_1"))
+        val whisperSmall = SttModelSpec.WHISPER_SMALL
+        assertEquals("whisper-small-q8_0", whisperSmall.id)
+        assertEquals("Whisper Small (Hindi & Global)", whisperSmall.displayName)
+        assertEquals(264_464_607L, whisperSmall.sizeBytes)
+        assertEquals("1.0-small-q8_0", whisperSmall.version)
+        assertTrue(whisperSmall.files.isNotEmpty())
+        assertNotNull(whisperSmall.sha256)
+        assertTrue(sha256Regex.matches(whisperSmall.sha256!!))
+
+        assertEquals(parakeet, SttModelSpec.fromId("parakeet-ultra-v3"))
+        assertEquals(parakeet, SttModelSpec.fromId("  PARAKEET-ULTRA-V3 "))
+        assertEquals(whisperSmall, SttModelSpec.fromId("whisper-small-q8_0"))
+        assertEquals(whisperSmall, SttModelSpec.fromId("WHISPER-SMALL-Q8_0"))
+        assertNull(SttModelSpec.fromId(null))
+        assertNull(SttModelSpec.fromId(""))
+        assertNull(SttModelSpec.fromId("   "))
+        assertNull(SttModelSpec.fromId("NONE"))
+        assertNull(SttModelSpec.fromId("small-q5_1"))
+        assertNull(SttModelSpec.fromId("large-v3-turbo-q5_0"))
+        assertNull(SttModelSpec.fromId("ggml-base-q5_1"))
     }
 
     @Test
-    fun testDeviceCapabilityAdvisorRecommendationsAndWarnings() {
-        val ram3Gb = 3_000_000_000L
-        val ram4Gb = 4_000_000_000L
-        val ram6Gb = 6_000_000_000L
-        val ram8Gb = 8_000_000_000L
-        val arm64 = listOf("arm64-v8a", "armeabi-v7a")
-        val arm32Only = listOf("armeabi-v7a")
-
-        // Recommended model checks
-        assertEquals(WhisperModelSpec.SMALL_Q5_1, DeviceCapabilityAdvisor.recommendedModel(ram3Gb, arm64))
-        assertEquals(WhisperModelSpec.SMALL_Q5_1, DeviceCapabilityAdvisor.recommendedModel(ram4Gb, arm64))
-        assertEquals(WhisperModelSpec.LARGE_V3_TURBO_Q5_0, DeviceCapabilityAdvisor.recommendedModel(ram6Gb, arm64))
-        assertEquals(WhisperModelSpec.LARGE_V3_TURBO_Q5_0, DeviceCapabilityAdvisor.recommendedModel(ram8Gb, arm64))
-
-        // 32-bit ABI never recommends Large v3 Turbo even with >= 6 GB RAM
-        assertEquals(WhisperModelSpec.SMALL_Q5_1, DeviceCapabilityAdvisor.recommendedModel(ram6Gb, arm32Only))
-        assertEquals(WhisperModelSpec.SMALL_Q5_1, DeviceCapabilityAdvisor.recommendedModel(ram8Gb, arm32Only))
-
-        // Low-memory warnings for Small Q5_1 are always false
-        assertFalse(DeviceCapabilityAdvisor.isLowMemoryWarning(WhisperModelSpec.SMALL_Q5_1, ram3Gb, arm32Only))
-        assertFalse(DeviceCapabilityAdvisor.isLowMemoryWarning(WhisperModelSpec.SMALL_Q5_1, ram4Gb, arm64))
-
-        // Low-memory warnings for Large v3 Turbo
-        assertTrue(DeviceCapabilityAdvisor.isLowMemoryWarning(WhisperModelSpec.LARGE_V3_TURBO_Q5_0, ram3Gb, arm64))
-        assertTrue(DeviceCapabilityAdvisor.isLowMemoryWarning(WhisperModelSpec.LARGE_V3_TURBO_Q5_0, ram4Gb, arm64))
-        assertFalse(DeviceCapabilityAdvisor.isLowMemoryWarning(WhisperModelSpec.LARGE_V3_TURBO_Q5_0, ram6Gb, arm64))
-        assertFalse(DeviceCapabilityAdvisor.isLowMemoryWarning(WhisperModelSpec.LARGE_V3_TURBO_Q5_0, ram8Gb, arm64))
-        assertTrue(DeviceCapabilityAdvisor.isLowMemoryWarning(WhisperModelSpec.LARGE_V3_TURBO_Q5_0, ram6Gb, arm32Only))
-        assertTrue(DeviceCapabilityAdvisor.isLowMemoryWarning(WhisperModelSpec.LARGE_V3_TURBO_Q5_0, ram8Gb, arm32Only))
+    fun testWhisperLanguageParakeetSupport() {
+        assertTrue(WhisperLanguage.isParakeetSupported("auto"))
+        assertTrue(WhisperLanguage.isParakeetSupported(null))
+        assertTrue(WhisperLanguage.isParakeetSupported("en"))
+        assertTrue(WhisperLanguage.isParakeetSupported("EN-US"))
+        assertTrue(WhisperLanguage.isParakeetSupported("fr"))
+        assertTrue(WhisperLanguage.isParakeetSupported("de"))
+        assertTrue(WhisperLanguage.isParakeetSupported("es"))
+        assertFalse(WhisperLanguage.isParakeetSupported("hi"))
+        assertFalse(WhisperLanguage.isParakeetSupported("hi-IN"))
+        assertFalse(WhisperLanguage.isParakeetSupported("ja"))
+        assertFalse(WhisperLanguage.isParakeetSupported("zh"))
+        assertFalse(WhisperLanguage.isParakeetSupported("ar"))
     }
 
     @Test
@@ -140,7 +131,7 @@ class WhisperModelIntegrityTest {
     }
 
     @Test
-    fun testLegacyBaseModelFilesAreCleanedOnEngineInit() {
+    fun testLegacyModelFilesAreCleanedOnEngineInit() {
         mockkStatic(Log::class)
         every { Log.d(any(), any()) } returns 0
         every { Log.e(any(), any()) } returns 0
@@ -149,9 +140,15 @@ class WhisperModelIntegrityTest {
         try {
             val filesDir = tempFolder.newFolder("legacy_cleanup_files")
             val modelsDir = File(filesDir, "models").apply { mkdirs() }
-            val legacyBin = File(modelsDir, "ggml-base-q5_1.bin").apply { writeText("legacy") }
-            val legacyTmp = File(modelsDir, "ggml-base-q5_1.bin.tmp").apply { writeText("legacy-tmp") }
-            val currentSmall = File(modelsDir, WhisperModelSpec.SMALL_Q5_1.fileName).apply {
+            val legacyFiles = listOf(
+                "ggml-base-q5_1.bin",
+                "ggml-base-q5_1.bin.tmp",
+                "ggml-small-q5_1.bin",
+                "ggml-small-q5_1.bin.tmp",
+                "ggml-large-v3-turbo-q5_0.bin",
+                "ggml-large-v3-turbo-q5_0.bin.tmp"
+            ).map { name -> File(modelsDir, name).apply { writeText("legacy-$name") } }
+            val currentSmall = File(modelsDir, SttModelSpec.WHISPER_SMALL.fileName).apply {
                 writeText("keep-me")
             }
 
@@ -161,8 +158,9 @@ class WhisperModelIntegrityTest {
 
             WhisperEngine(context)
 
-            assertFalse(legacyBin.exists())
-            assertFalse(legacyTmp.exists())
+            legacyFiles.forEach { legacyFile ->
+                assertFalse("Expected ${legacyFile.name} to be deleted", legacyFile.exists())
+            }
             assertTrue(currentSmall.exists())
         } finally {
             unmockkStatic(Log::class)
@@ -186,7 +184,7 @@ class WhisperModelIntegrityTest {
     @Test
     fun testCorruptedModelFailsVerificationAndIsRejected() {
         val modelsDir = tempFolder.newFolder("models")
-        val spec = WhisperModelSpec.SMALL_Q5_1
+        val spec = SttModelSpec.WHISPER_SMALL
         val prodModel = File(modelsDir, spec.fileName)
         val initialProdBytes = "Valid Previous Production Model".toByteArray()
         prodModel.writeBytes(initialProdBytes)
@@ -211,7 +209,7 @@ class WhisperModelIntegrityTest {
     @Test
     fun testAtomicPromotionOnVerifiedModel() {
         val modelsDir = tempFolder.newFolder("models_promote")
-        val spec = WhisperModelSpec.LARGE_V3_TURBO_Q5_0
+        val spec = SttModelSpec.WHISPER_SMALL
         val prodModel = File(modelsDir, spec.fileName)
         val tempDownload = File(modelsDir, "${spec.fileName}.tmp")
 
@@ -295,7 +293,7 @@ class WhisperModelIntegrityTest {
                 }.also { connections.add(it) }
             }
 
-            val result = engine.ensureModelDownloaded(WhisperModelSpec.SMALL_Q5_1)
+            val result = engine.ensureModelDownloaded(SttModelSpec.WHISPER_SMALL)
 
             assertFalse(result)
             assertTrue(connections.isNotEmpty())
@@ -343,7 +341,7 @@ class WhisperModelIntegrityTest {
             }
 
             // Fails size/hash check after following HTTPS redirect, proving redirect happened safely
-            val result = engine.ensureModelDownloaded(WhisperModelSpec.LARGE_V3_TURBO_Q5_0)
+            val result = engine.ensureModelDownloaded(SttModelSpec.WHISPER_SMALL)
 
             assertFalse(result)
             assertTrue(requestedUrls.any { it.equals("https://cdn.huggingface.co/verified-model.bin", ignoreCase = true) })
@@ -364,5 +362,23 @@ class WhisperModelIntegrityTest {
         assertEquals(4, WhisperEngine.calculateNumThreads(4))
         assertEquals(4, WhisperEngine.calculateNumThreads(8))
         assertEquals(4, WhisperEngine.calculateNumThreads(16))
+    }
+
+    @Test
+    fun testSherpaParakeetRedirectUrlResolutionAndHttpsVerification() {
+        val currentUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/main/encoder.int8.onnx"
+
+        val resolvedRelative = SherpaParakeetEngine.resolveRedirectUrl(currentUrl, "/cdn-lfs/encoder.int8.onnx")
+        assertEquals("https://huggingface.co/cdn-lfs/encoder.int8.onnx", resolvedRelative)
+
+        val resolvedAbsolute = SherpaParakeetEngine.resolveRedirectUrl(currentUrl, "HTTPS://cdn.huggingface.co/encoder.int8.onnx")
+        assertTrue(resolvedAbsolute.lowercase().startsWith("https://"))
+
+        assertThrows(SecurityException::class.java) {
+            SherpaParakeetEngine.resolveRedirectUrl(currentUrl, "http://insecure-cdn.com/encoder.int8.onnx")
+        }
+        assertThrows(SecurityException::class.java) {
+            SherpaParakeetEngine.resolveRedirectUrl(currentUrl, "file:///etc/passwd")
+        }
     }
 }

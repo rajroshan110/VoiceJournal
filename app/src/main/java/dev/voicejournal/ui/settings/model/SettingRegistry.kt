@@ -37,7 +37,7 @@ object SettingRegistry {
         SearchResultItem(
             id = "whisper_model",
             title = "Local Speech-to-Text Model",
-            subtitle = "Whisper Small (Q5) and Large v3 Turbo (Q5) offline models",
+            subtitle = "Parakeet Ultra (Fast English & EU) and Whisper Small (Hindi & Global)",
             parentCategory = "General Settings > Recording & AI Models",
             targetPreferenceKey = "whisper_model",
             targetSubScreen = SettingsSubScreen.GENERAL

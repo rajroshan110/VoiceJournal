@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.voicejournal.transcription.engine.WhisperEngine
-import dev.voicejournal.transcription.model.WhisperModelSpec
+import dev.voicejournal.transcription.model.SttModelSpec
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -27,29 +27,24 @@ class WhisperTranscriptionDeviceTest {
         whisperEngine = WhisperEngine(context)
     }
 
-    private fun resolveDownloadedModelFile(): Pair<WhisperModelSpec, File>? {
-        val downloadedSpec = WhisperModelSpec.entries.firstOrNull { spec ->
-            whisperEngine.isModelDownloadedSync(spec)
-        } ?: WhisperModelSpec.entries.firstOrNull { spec ->
-            File(context.filesDir, "models/${spec.fileName}").let {
-                it.exists() && it.length() > spec.minValidSizeBytes
-            }
-        }
-        return downloadedSpec?.let { spec ->
-            spec to File(context.filesDir, "models/${spec.fileName}")
-        }
+    private fun resolveDownloadedModelFile(): Pair<SttModelSpec, File>? {
+        val spec = SttModelSpec.WHISPER_SMALL
+        val modelFile = File(context.filesDir, "models/${spec.fileName}")
+        val isDownloaded = whisperEngine.isModelDownloadedSync(spec) ||
+            (modelFile.exists() && modelFile.length() > spec.minValidSizeBytes)
+        return if (isDownloaded) spec to modelFile else null
     }
 
     @Test
     fun testWhisperModelExistsAndLoads() {
         val resolved = resolveDownloadedModelFile()
         assumeTrue(
-            "Skipping native load test: neither Small nor Large v3 Turbo model is downloaded on device",
+            "Skipping native load test: Whisper Small Q8 model is not downloaded on device",
             resolved != null
         )
         val (spec, modelFile) = resolved!!
         assertTrue("Model file ${spec.fileName} must exist on device", modelFile.exists())
-        val ptr = WhisperLib.initContext(modelFile.absolutePath)
+        val ptr = WhisperLib.initContext(modelFile.absolutePath, context.applicationInfo.nativeLibraryDir)
         assertTrue("Context pointer must be non-zero for ${spec.id}", ptr != 0L)
         WhisperLib.freeContext(ptr)
     }
@@ -58,11 +53,11 @@ class WhisperTranscriptionDeviceTest {
     fun testWhisperLibFullTranscribeWithSyntheticAudio() {
         val resolved = resolveDownloadedModelFile()
         assumeTrue(
-            "Skipping native transcribe test: neither Small nor Large v3 Turbo model is downloaded on device",
+            "Skipping native transcribe test: Whisper Small Q8 model is not downloaded on device",
             resolved != null
         )
         val (_, modelFile) = resolved!!
-        val ptr = WhisperLib.initContext(modelFile.absolutePath)
+        val ptr = WhisperLib.initContext(modelFile.absolutePath, context.applicationInfo.nativeLibraryDir)
         assertTrue("Context pointer must be non-zero", ptr != 0L)
 
         try {

@@ -18,8 +18,7 @@ import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.domain.repository.JournalRepository
 import dev.voicejournal.transcription.WhisperManager
-import dev.voicejournal.transcription.model.DeviceCapabilityAdvisor
-import dev.voicejournal.transcription.model.WhisperModelSpec
+import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.ui.settings.model.SearchResultItem
 import dev.voicejournal.ui.settings.model.SettingRegistry
 import dev.voicejournal.ui.settings.model.SettingsSubScreen
@@ -46,13 +45,11 @@ data class SettingsUiState(
     val audioFormat: AudioFormat = AudioFormat.M4A_AAC_128KBPS,
     val appThemeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val insightDateRangeMode: InsightDateRangeMode = InsightDateRangeMode.LAST_DAYS,
-    val selectedModelSpec: WhisperModelSpec = WhisperModelSpec.SMALL_Q5_1,
-    val recommendedModelSpec: WhisperModelSpec = WhisperModelSpec.SMALL_Q5_1,
-    val downloadedModels: Set<WhisperModelSpec> = emptySet(),
-    val downloadingModelSpec: WhisperModelSpec? = null,
-    val downloadErrorModelSpec: WhisperModelSpec? = null,
+    val selectedModelSpec: SttModelSpec = SttModelSpec.PARAKEET_ULTRA,
+    val downloadedModels: Set<SttModelSpec> = emptySet(),
+    val downloadingModelSpec: SttModelSpec? = null,
+    val downloadErrorModelSpec: SttModelSpec? = null,
     val downloadErrorMessage: String? = null,
-    val isLowMemoryWarningForSelected: Boolean = false,
     val transcriptionLanguageCode: String = "auto",
     val isMarkdownEnabled: Boolean = true,
     val timeFormat: TimeFormat = TimeFormat.SYSTEM_DEFAULT,
@@ -90,10 +87,6 @@ class SettingsViewModel @Inject constructor(
     private val whisperManager: WhisperManager
 ) : ViewModel() {
 
-    private val recommendedSpec: WhisperModelSpec by lazy {
-        DeviceCapabilityAdvisor.recommendedModel(context)
-    }
-
     @Volatile
     private var downloadCancelledByUser = false
 
@@ -101,13 +94,6 @@ class SettingsViewModel @Inject constructor(
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
     init {
-        _uiState.update { state ->
-            state.copy(
-                recommendedModelSpec = recommendedSpec,
-                selectedModelSpec = recommendedSpec,
-                isLowMemoryWarningForSelected = DeviceCapabilityAdvisor.isLowMemoryWarning(context, recommendedSpec)
-            )
-        }
         viewModelScope.launch {
             userPreferencesManager.audioFormat.collect { format ->
                 _uiState.update { it.copy(audioFormat = format) }
@@ -200,7 +186,6 @@ class SettingsViewModel @Inject constructor(
                     state.copy(
                         selectedModelSpec = spec,
                         isModelDownloaded = isSelectedDownloaded,
-                        isLowMemoryWarningForSelected = DeviceCapabilityAdvisor.isLowMemoryWarning(context, spec),
                         sttModelDownloadState = when {
                             state.downloadingModelSpec == spec -> ModelDownloadState.Downloading(state.downloadProgress ?: 0f)
                             state.downloadingModelSpec != null -> state.sttModelDownloadState
@@ -430,7 +415,7 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun selectWhisperModel(spec: WhisperModelSpec) {
+    fun selectWhisperModel(spec: SttModelSpec) {
         viewModelScope.launch {
             whisperManager.selectModel(spec)
         }
@@ -442,7 +427,7 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun downloadWhisperModel(spec: WhisperModelSpec = _uiState.value.selectedModelSpec) {
+    fun downloadWhisperModel(spec: SttModelSpec = _uiState.value.selectedModelSpec) {
         viewModelScope.launch {
             downloadCancelledByUser = false
             whisperManager.selectModel(spec)
@@ -482,7 +467,7 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun deleteWhisperModel(spec: WhisperModelSpec = _uiState.value.selectedModelSpec) {
+    fun deleteWhisperModel(spec: SttModelSpec = _uiState.value.selectedModelSpec) {
         viewModelScope.launch {
             whisperManager.deleteModel(spec)
             val remaining = whisperManager.downloadedModels.value
