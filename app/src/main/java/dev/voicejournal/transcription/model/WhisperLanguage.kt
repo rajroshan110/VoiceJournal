@@ -120,6 +120,20 @@ data class WhisperLanguage(
 
         private val BY_CODE: Map<String, WhisperLanguage> = ALL.associateBy { it.code }
 
+        private val PARAKEET_SUPPORTED_CODES: Set<String> = setOf(
+            "auto",
+            "en", "de", "fr", "es", "it", "pt", "ru", "uk",
+            "hr", "sl", "lv", "lt", "et", "fi", "sv", "da",
+            "nl", "pl", "cs", "sk", "hu", "ro", "bg", "el", "mt"
+        )
+
+        fun isParakeetSupported(code: String?): Boolean {
+            if (code.isNullOrBlank()) return true
+            val normalized = code.trim().lowercase()
+            val baseCode = normalized.substringBefore('-').substringBefore('_')
+            return normalized in PARAKEET_SUPPORTED_CODES || baseCode in PARAKEET_SUPPORTED_CODES
+        }
+
         fun findByCode(code: String?): WhisperLanguage? {
             if (code.isNullOrBlank()) return null
             val normalized = code.trim().lowercase()

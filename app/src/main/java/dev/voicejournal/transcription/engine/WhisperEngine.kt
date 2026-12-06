@@ -9,9 +9,8 @@ import dev.voicejournal.data.storage.MediaStorageManager
 import dev.voicejournal.transcription.M4aDecoder
 import dev.voicejournal.transcription.WavToFloatConverter
 import dev.voicejournal.transcription.WhisperLib
-import dev.voicejournal.transcription.model.DeviceCapabilityAdvisor
+import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.transcription.model.TranscriptResult
-import dev.voicejournal.transcription.model.WhisperModelSpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -23,7 +22,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -55,10 +53,8 @@ class WhisperEngine private constructor(
     companion object {
         private const val TAG = "WhisperEngine"
         private const val PERF_TAG = "WhisperPerf"
-        private val LEGACY_MODEL_FILES = listOf(
-            "ggml-base-q5_1.bin",
-            "ggml-base-q5_1.bin.tmp"
-        )
+        private const val SILERO_VAD_ASSET_NAME = "ggml-silero-v5.1.2.bin"
+        private val CPU_DIR_REGEX = Regex("^cpu\\d+$")
 
         fun resolveRedirectUrl(currentUrl: String, redirectLocation: String): String {
             val resolvedUrl = URL(URL(currentUrl), redirectLocation)
@@ -68,8 +64,39 @@ class WhisperEngine private constructor(
             return resolvedUrl.toString()
         }
 
-        fun calculateNumThreads(availableProcessors: Int = Runtime.getRuntime().availableProcessors()): Int =
-            availableProcessors.coerceIn(2, 4)
+        fun calculateNumThreads(availableProcessors: Int = Runtime.getRuntime().availableProcessors()): Int {
+            val perfCores = countPerformanceAndMidCores()
+            val rawThreads = perfCores ?: availableProcessors
+            return rawThreads.coerceIn(2, 6)
+        }
+
+        private fun countPerformanceAndMidCores(): Int? {
+            return try {
+                val cpuRoot = File("/sys/devices/system/cpu")
+                if (!cpuRoot.exists() || !cpuRoot.isDirectory) return null
+                val freqs = cpuRoot.listFiles { file ->
+                    file.isDirectory && CPU_DIR_REGEX.matches(file.name)
+                }?.mapNotNull { cpuDir ->
+                    val freqFile = File(cpuDir, "cpufreq/cpuinfo_max_freq")
+                    if (freqFile.exists() && freqFile.canRead()) {
+                        freqFile.readText().trim().toLongOrNull()
+                    } else {
+                        null
+                    }
+                } ?: return null
+
+                if (freqs.size < 2) return null
+                val minFreq = freqs.min()
+                val maxFreq = freqs.max()
+                if (maxFreq > minFreq) {
+                    freqs.count { it > minFreq }
+                } else {
+                    freqs.size
+                }
+            } catch (_: Throwable) {
+                null
+            }
+        }
     }
 
     private val modelsDir: File
@@ -83,10 +110,9 @@ class WhisperEngine private constructor(
     @Volatile
     private var activeConnection: HttpURLConnection? = null
 
-    // Model Context Cache (guarded by mutex)
     private var cachedContextPtr: Long = 0L
     @Volatile
-    private var loadedModelSpec: WhisperModelSpec? = null
+    private var loadedModelSpec: SttModelSpec? = null
     @Volatile
     private var pendingContextRelease = false
 
@@ -94,13 +120,11 @@ class WhisperEngine private constructor(
         it.openConnection() as HttpURLConnection
     }
 
-    private val initialSpec: WhisperModelSpec = DeviceCapabilityAdvisor.recommendedModel(context)
+    private val _selectedModel = MutableStateFlow(SttModelSpec.WHISPER_SMALL)
+    override val selectedModel: StateFlow<SttModelSpec> = _selectedModel.asStateFlow()
 
-    private val _selectedModel = MutableStateFlow(initialSpec)
-    override val selectedModel: StateFlow<WhisperModelSpec> = _selectedModel.asStateFlow()
-
-    private val _downloadedModels = MutableStateFlow<Set<WhisperModelSpec>>(emptySet())
-    override val downloadedModels: StateFlow<Set<WhisperModelSpec>> = _downloadedModels.asStateFlow()
+    private val _downloadedModels = MutableStateFlow<Set<SttModelSpec>>(emptySet())
+    override val downloadedModels: StateFlow<Set<SttModelSpec>> = _downloadedModels.asStateFlow()
 
     private val _isModelDownloaded = MutableStateFlow(false)
     override val isModelDownloaded: StateFlow<Boolean> = _isModelDownloaded.asStateFlow()
@@ -108,73 +132,50 @@ class WhisperEngine private constructor(
     private val _downloadProgress = MutableStateFlow<Float?>(null)
     override val downloadProgress: StateFlow<Float?> = _downloadProgress.asStateFlow()
 
-    private val _downloadingModel = MutableStateFlow<WhisperModelSpec?>(null)
-    override val downloadingModel: StateFlow<WhisperModelSpec?> = _downloadingModel.asStateFlow()
+    private val _downloadingModel = MutableStateFlow<SttModelSpec?>(null)
+    override val downloadingModel: StateFlow<SttModelSpec?> = _downloadingModel.asStateFlow()
 
     init {
         cleanupLegacyModels()
-        refreshModelStates(initialSpec)
-
-        if (userPreferencesManager != null) {
-            engineScope.launch {
-                userPreferencesManager.whisperModel.collect { prefId ->
-                    val resolved = WhisperModelSpec.fromId(prefId)
-                        ?: DeviceCapabilityAdvisor.recommendedModel(context)
-                    applySelectedModel(resolved)
-                }
-            }
-        }
+        refreshModelStates()
     }
 
     private fun cleanupLegacyModels() {
         try {
-            val dir = modelsDir
-            if (!dir.exists()) return
-            for (legacyName in LEGACY_MODEL_FILES) {
-                val legacyFile = File(dir, legacyName)
-                if (legacyFile.exists()) {
-                    val deleted = legacyFile.delete()
-                    logDebug("Removed legacy model artifact ${legacyFile.name}: $deleted")
-                }
-            }
+            SttModelSpec.cleanupLegacyModels(modelsDir)
         } catch (e: Exception) {
             logError("Failed cleaning legacy model files: ${e.javaClass.simpleName}")
         }
     }
 
-    private fun modelFileFor(spec: WhisperModelSpec): File = File(modelsDir, spec.fileName)
+    private fun modelFileFor(spec: SttModelSpec = SttModelSpec.WHISPER_SMALL): File =
+        spec.fileFor(modelsDir)
 
-    private fun isModelValid(file: File, spec: WhisperModelSpec): Boolean {
+    private fun isModelValid(file: File, spec: SttModelSpec = SttModelSpec.WHISPER_SMALL): Boolean {
         val valid = file.exists() && file.length() > spec.minValidSizeBytes
         logDebug("isModelValid(${spec.id}) for ${file.absolutePath}: $valid (size=${file.length()} bytes)")
         return valid
     }
 
-    private fun scanDownloadedModels(): Set<WhisperModelSpec> {
-        return WhisperModelSpec.entries.filterTo(linkedSetOf()) { spec ->
-            isModelValid(modelFileFor(spec), spec)
+    private fun refreshModelStates() {
+        val downloaded = if (isModelValid(modelFileFor(SttModelSpec.WHISPER_SMALL), SttModelSpec.WHISPER_SMALL)) {
+            setOf(SttModelSpec.WHISPER_SMALL)
+        } else {
+            emptySet()
         }
-    }
-
-    private fun refreshModelStates(activeSpec: WhisperModelSpec = _selectedModel.value) {
-        val downloaded = scanDownloadedModels()
         _downloadedModels.value = downloaded
-        _isModelDownloaded.value = activeSpec in downloaded
+        _isModelDownloaded.value = SttModelSpec.WHISPER_SMALL in downloaded
     }
 
-    private fun applySelectedModel(spec: WhisperModelSpec) {
-        val previous = _selectedModel.value
-        _selectedModel.value = spec
-        refreshModelStates(spec)
-        if (previous != spec && loadedModelSpec != null && loadedModelSpec != spec) {
-            releaseContext()
+    override suspend fun selectModel(spec: SttModelSpec) {
+        if (spec == SttModelSpec.WHISPER_SMALL) {
+            _selectedModel.value = spec
+            userPreferencesManager?.setWhisperModel(spec.id)
         }
     }
 
-    override suspend fun selectModel(spec: WhisperModelSpec) {
-        applySelectedModel(spec)
-        userPreferencesManager?.setWhisperModel(spec.id)
-    }
+    override fun resolveEffectiveModelForLanguage(languageCode: String?): SttModelSpec =
+        SttModelSpec.WHISPER_SMALL
 
     private fun calculateSha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -189,21 +190,21 @@ class WhisperEngine private constructor(
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    override fun isModelDownloadedSync(spec: WhisperModelSpec?): Boolean {
-        val targetSpec = spec ?: _selectedModel.value
+    override fun isModelDownloadedSync(spec: SttModelSpec?): Boolean {
+        val targetSpec = spec ?: SttModelSpec.WHISPER_SMALL
+        if (targetSpec != SttModelSpec.WHISPER_SMALL) return false
         val valid = isModelValid(modelFileFor(targetSpec), targetSpec)
         refreshModelStates()
         return valid
     }
 
-    override fun deleteModel(spec: WhisperModelSpec?): Boolean {
-        val targetSpec = spec ?: _selectedModel.value
+    override fun deleteModel(spec: SttModelSpec?): Boolean {
+        val targetSpec = spec ?: SttModelSpec.WHISPER_SMALL
+        if (targetSpec != SttModelSpec.WHISPER_SMALL) return false
         if (_downloadingModel.value == targetSpec) {
             cancelDownload()
         }
-        if (loadedModelSpec == targetSpec || spec == null) {
-            releaseContext()
-        }
+        releaseContext()
         val targetFile = modelFileFor(targetSpec)
         val tempFile = File(modelsDir, "${targetSpec.fileName}.tmp")
         if (tempFile.exists()) {
@@ -235,8 +236,10 @@ class WhisperEngine private constructor(
         _downloadingModel.value = null
     }
 
-    override suspend fun ensureModelDownloaded(spec: WhisperModelSpec?): Boolean {
-        val targetSpec = spec ?: _selectedModel.value
+    override suspend fun ensureModelDownloaded(spec: SttModelSpec?): Boolean {
+        val targetSpec = spec ?: SttModelSpec.WHISPER_SMALL
+        if (targetSpec != SttModelSpec.WHISPER_SMALL) return false
+
         val targetFile = modelFileFor(targetSpec)
         if (isModelValid(targetFile, targetSpec)) {
             refreshModelStates()
@@ -275,117 +278,120 @@ class WhisperEngine private constructor(
                     _downloadingModel.value = targetSpec
                     _downloadProgress.value = 0f
 
-                    for (urlStr in targetSpec.downloadUrls) {
-                        logDebug("Attempting to download ${targetSpec.displayName} from: $urlStr")
+                    val fileSpec = targetSpec.files.first()
+                    val urlStr = fileSpec.downloadUrl
+                    logDebug("Attempting to download ${targetSpec.displayName} from: $urlStr")
+                    try {
+                        _downloadProgress.value = 0f
+                        var currentUrl = urlStr
+                        var connection: HttpURLConnection? = null
+                        var redirects = 0
+                        val maxRedirects = 5
+
                         try {
-                            _downloadProgress.value = 0f
-                            var currentUrl = urlStr
-                            var connection: HttpURLConnection? = null
-                            var redirects = 0
-                            val maxRedirects = 5
-
-                            try {
-                                while (redirects < maxRedirects) {
-                                    ensureActive()
-                                    val url = URL(currentUrl)
-                                    if (!url.protocol.equals("https", ignoreCase = true)) {
-                                        throw SecurityException("Non-HTTPS URL rejected: $currentUrl")
-                                    }
-                                    connection = connectionFactory(url)
-                                    activeConnection = connection
-                                    connection.connectTimeout = 15000
-                                    connection.readTimeout = 30000
-                                    connection.instanceFollowRedirects = false
-                                    connection.setRequestProperty(
-                                        "User-Agent",
-                                        "Mozilla/5.0 (Android; Mobile; rv:109.0) Gecko/109.0 Firefox/115.0"
-                                    )
-
-                                    val status = connection.responseCode
-                                    logDebug("HTTP status $status for $currentUrl")
-                                    if (status in 300..399) {
-                                        val newUrl = connection.getHeaderField("Location")
-                                        connection.disconnect()
-                                        activeConnection = null
-                                        if (!newUrl.isNullOrEmpty()) {
-                                            val resolvedUrl = resolveRedirectUrl(currentUrl, newUrl)
-                                            logDebug("Redirecting to: $resolvedUrl")
-                                            currentUrl = resolvedUrl
-                                            redirects++
-                                            continue
-                                        }
-                                    }
-                                    break
+                            while (redirects < maxRedirects) {
+                                ensureActive()
+                                val url = URL(currentUrl)
+                                if (!url.protocol.equals("https", ignoreCase = true)) {
+                                    throw SecurityException("Non-HTTPS URL rejected: $currentUrl")
                                 }
+                                connection = connectionFactory(url)
+                                activeConnection = connection
+                                connection.connectTimeout = 15000
+                                connection.readTimeout = 30000
+                                connection.instanceFollowRedirects = false
+                                connection.setRequestProperty(
+                                    "User-Agent",
+                                    "Mozilla/5.0 (Android; Mobile; rv:109.0) Gecko/109.0 Firefox/115.0"
+                                )
 
-                                if (redirects >= maxRedirects) {
-                                    logError("Exceeded maximum redirect limit ($maxRedirects)")
-                                    continue
-                                }
-
-                                val finalConn = connection ?: continue
-                                val responseCode = finalConn.responseCode
-                                if (responseCode !in 200..299) {
-                                    logError("Failed HTTP download with code $responseCode")
-                                    continue
-                                }
-
-                                val fileLength = finalConn.contentLengthLong.takeIf { it > 0L }
-                                    ?: targetSpec.expectedSizeBytes
-                                logDebug("Download started, expected size: $fileLength bytes")
-
-                                finalConn.inputStream.use { input ->
-                                    FileOutputStream(tempFile).use { output ->
-                                        val data = ByteArray(16384)
-                                        var total: Long = 0
-                                        var count: Int
-                                        while (input.read(data).also { count = it } != -1) {
-                                            ensureActive()
-                                            total += count
-                                            if (fileLength > 0) {
-                                                _downloadProgress.value = (total.toFloat() / fileLength.toFloat()).coerceIn(0f, 1f)
-                                            }
-                                            output.write(data, 0, count)
-                                        }
-                                        output.flush()
+                                val status = connection.responseCode
+                                logDebug("HTTP status $status for $currentUrl")
+                                if (status in 300..399) {
+                                    val newUrl = connection.getHeaderField("Location")
+                                    connection.disconnect()
+                                    activeConnection = null
+                                    if (!newUrl.isNullOrEmpty()) {
+                                        val resolvedUrl = resolveRedirectUrl(currentUrl, newUrl)
+                                        logDebug("Redirecting to: $resolvedUrl")
+                                        currentUrl = resolvedUrl
+                                        redirects++
+                                        continue
                                     }
                                 }
-                            } finally {
-                                activeConnection = null
-                                connection?.disconnect()
+                                break
                             }
 
-                            ensureActive()
-                            logDebug("Finished downloading temp file size: ${tempFile.length()} bytes")
-
-                            val minGuardBytes = minOf(targetSpec.expectedSizeBytes, WhisperModelSpec.MIN_VALID_MODEL_BYTES)
-                            if (tempFile.exists() && tempFile.length() >= minGuardBytes && tempFile.length() == targetSpec.expectedSizeBytes) {
-                                val actualSha = calculateSha256(tempFile)
-                                if (!actualSha.equals(targetSpec.sha256, ignoreCase = true)) {
-                                    throw SecurityException(
-                                        "SHA-256 verification failed for ${targetSpec.fileName}! Expected ${targetSpec.sha256}, got $actualSha"
-                                    )
-                                }
-
-                                if (targetFile.exists()) targetFile.delete()
-                                val renamed = tempFile.renameTo(targetFile)
-                                if (renamed) {
-                                    refreshModelStates()
-                                    logDebug("Successfully saved ${targetSpec.fileName} to ${targetFile.absolutePath}")
-                                    return@withContext true
-                                } else {
-                                    throw IOException("Failed to rename temporary model file.")
-                                }
-                            } else {
-                                throw IOException("Downloaded file size (${tempFile.length()}) does not match expected (${targetSpec.expectedSizeBytes}).")
+                            if (redirects >= maxRedirects) {
+                                logError("Exceeded maximum redirect limit ($maxRedirects)")
+                                return@withContext false
                             }
-                        } catch (e: CancellationException) {
-                            if (tempFile.exists()) tempFile.delete()
-                            throw e
-                        } catch (e: Exception) {
-                            logError("Error downloading model ${targetSpec.id} from $urlStr: ${e.message}", e)
-                            if (tempFile.exists()) tempFile.delete()
+
+                            val finalConn = connection ?: return@withContext false
+                            val responseCode = finalConn.responseCode
+                            if (responseCode !in 200..299) {
+                                logError("Failed HTTP download with code $responseCode")
+                                return@withContext false
+                            }
+
+                            val fileLength = finalConn.contentLengthLong.takeIf { it > 0L }
+                                ?: fileSpec.expectedSizeBytes
+                            logDebug("Download started, expected size: $fileLength bytes")
+
+                            finalConn.inputStream.use { input ->
+                                FileOutputStream(tempFile).use { output ->
+                                    val data = ByteArray(16384)
+                                    var total: Long = 0
+                                    var count: Int
+                                    while (input.read(data).also { count = it } != -1) {
+                                        ensureActive()
+                                        total += count
+                                        if (fileLength > 0) {
+                                            _downloadProgress.value = (total.toFloat() / fileLength.toFloat()).coerceIn(0f, 1f)
+                                        }
+                                        output.write(data, 0, count)
+                                    }
+                                    output.flush()
+                                }
+                            }
+                        } finally {
+                            activeConnection = null
+                            connection?.disconnect()
                         }
+
+                        ensureActive()
+                        logDebug("Finished downloading temp file size: ${tempFile.length()} bytes")
+
+                        val minGuardBytes = minOf(fileSpec.expectedSizeBytes, SttModelSpec.MIN_VALID_MODEL_BYTES)
+                        if (tempFile.exists() && tempFile.length() >= minGuardBytes && tempFile.length() == fileSpec.expectedSizeBytes) {
+                            val expectedSha = fileSpec.sha256
+                            if (!expectedSha.isNullOrBlank()) {
+                                val actualSha = calculateSha256(tempFile)
+                                if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+                                    throw SecurityException(
+                                        "SHA-256 verification failed for ${fileSpec.fileName}! Expected $expectedSha, got $actualSha"
+                                    )
+                                }
+                            }
+
+                            if (targetFile.exists()) targetFile.delete()
+                            val renamed = tempFile.renameTo(targetFile)
+                            if (renamed) {
+                                refreshModelStates()
+                                logDebug("Successfully saved ${fileSpec.fileName} to ${targetFile.absolutePath}")
+                                return@withContext true
+                            } else {
+                                throw IOException("Failed to rename temporary model file.")
+                            }
+                        } else {
+                            throw IOException("Downloaded file size (${tempFile.length()}) does not match expected (${fileSpec.expectedSizeBytes}).")
+                        }
+                    } catch (e: CancellationException) {
+                        if (tempFile.exists()) tempFile.delete()
+                        throw e
+                    } catch (e: Exception) {
+                        logError("Error downloading model ${targetSpec.id} from $urlStr: ${e.message}", e)
+                        if (tempFile.exists()) tempFile.delete()
                     }
 
                     false
@@ -411,7 +417,35 @@ class WhisperEngine private constructor(
         }
     }
 
-    private fun getOrInitContext(spec: WhisperModelSpec, modelFile: File): Long {
+    private fun ensureSileroVadModelPath(): String? {
+        return try {
+            val vadFile = File(modelsDir, SILERO_VAD_ASSET_NAME)
+            if (vadFile.exists() && vadFile.length() > 0L) {
+                return vadFile.absolutePath
+            }
+            modelsDir.mkdirs()
+            val tempFile = File(modelsDir, "$SILERO_VAD_ASSET_NAME.tmp")
+            context.assets.open(SILERO_VAD_ASSET_NAME).use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    input.copyTo(output)
+                    output.flush()
+                }
+            }
+            if (tempFile.exists() && tempFile.length() > 0L) {
+                if (vadFile.exists()) vadFile.delete()
+                if (tempFile.renameTo(vadFile)) {
+                    return vadFile.absolutePath
+                }
+            }
+            if (tempFile.exists()) tempFile.delete()
+            null
+        } catch (e: Exception) {
+            logDebug("Silero VAD asset unavailable (${e.javaClass.simpleName}); proceeding without VAD")
+            null
+        }
+    }
+
+    private fun getOrInitContext(spec: SttModelSpec, modelFile: File): Long {
         if (cachedContextPtr != 0L && loadedModelSpec == spec) {
             logPerf("[Pipeline Profiler] Model Loading: 0ms (Reusing cached context ptr: $cachedContextPtr for ${spec.id})")
             return cachedContextPtr
@@ -421,7 +455,12 @@ class WhisperEngine private constructor(
         }
 
         val startLoad = System.currentTimeMillis()
-        val ptr = WhisperLib.initContext(modelFile.absolutePath)
+        val nativeLibDir = try {
+            context.applicationInfo?.nativeLibraryDir ?: ""
+        } catch (_: Throwable) {
+            ""
+        }
+        val ptr = WhisperLib.initContext(modelFile.absolutePath, nativeLibDir)
         val loadDuration = System.currentTimeMillis() - startLoad
         logPerf("[Pipeline Profiler] Model Loading: ${loadDuration}ms (Model file: ${modelFile.name}, ${modelFile.length()} bytes)")
         if (ptr != 0L) {
@@ -449,7 +488,6 @@ class WhisperEngine private constructor(
                 mutex.unlock()
             }
         } else {
-            // Avoid freeing cachedContextPtr while transcribe() holds the mutex; defer to finally.
             pendingContextRelease = true
             if (mutex.tryLock()) {
                 try {
@@ -472,7 +510,7 @@ class WhisperEngine private constructor(
             val totalStart = System.currentTimeMillis()
             var accumulatedText = ""
             try {
-                val activeSpec = _selectedModel.value
+                val activeSpec = SttModelSpec.WHISPER_SMALL
                 val modelFile = modelFileFor(activeSpec)
                 logDebug("transcribe requested for file: ${audioFile.absolutePath} (size: ${audioFile.length()} bytes), model=${activeSpec.id}")
 
@@ -494,7 +532,6 @@ class WhisperEngine private constructor(
                     return@withContext Result.failure(Exception("Audio file does not exist or contains no data."))
                 }
 
-                // 1. Audio Decoding & Resampling Timing
                 val decodeStart = System.currentTimeMillis()
                 val extension = audioFile.extension.lowercase()
                 val floatArray = when (extension) {
@@ -509,12 +546,11 @@ class WhisperEngine private constructor(
                     return@withContext Result.failure(Exception("Audio file contains no decodable frames."))
                 }
 
-                // 2. Model Context Retrieval
                 var contextPtr = getOrInitContext(activeSpec, modelFile)
                 if (contextPtr == 0L) {
                     logError("Failed to initialize Whisper engine context for ${activeSpec.id}. Model may be corrupted. Attempting redownload...")
                     if (modelFile.exists()) modelFile.delete()
-                    refreshModelStates(activeSpec)
+                    refreshModelStates()
                     val downloaded = ensureModelDownloaded(activeSpec)
                     if (downloaded) {
                         contextPtr = getOrInitContext(activeSpec, modelFile)
@@ -524,21 +560,21 @@ class WhisperEngine private constructor(
                     }
                 }
 
-                // 3. Optimal Thread Scheduling & Language Setting (Default: preference or "auto")
                 val numThreads = calculateNumThreads()
                 val targetLang = language?.takeIf { it.isNotBlank() }
                     ?: userPreferencesManager?.transcriptionLanguage?.first()?.takeIf { it.isNotBlank() }
                     ?: "auto"
+                val vadModelPath = ensureSileroVadModelPath()
 
-                // 4. Native Whisper Inference & Real-Time Partial Callback
                 val inferStart = System.currentTimeMillis()
-                logPerf("[Pipeline Profiler] Starting Whisper inference (${activeSpec.id}) with $numThreads threads, lang='$targetLang'...")
+                logPerf("[Pipeline Profiler] Starting Whisper inference (${activeSpec.id}) with $numThreads threads, lang='$targetLang', vad=${vadModelPath != null}...")
                 val rawText = WhisperLib.fullTranscribe(
                     contextPtr = contextPtr,
                     audioSamples = floatArray,
                     numThreads = numThreads,
                     language = targetLang,
                     initialPrompt = null,
+                    vadModelPath = vadModelPath,
                     callback = { segmentText ->
                         accumulatedText += segmentText
                         onPartialResult?.invoke(accumulatedText.trim())

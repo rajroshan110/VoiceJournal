@@ -111,7 +111,11 @@ class UserPreferencesManager @Inject constructor(
     val whisperModel: Flow<String> = dataStore.data.map { prefs ->
         val raw = prefs[WHISPER_MODEL]
         when {
-            raw.isNullOrBlank() || raw == "base.en" || raw == "ggml-base-q5_1" -> "NONE"
+            raw.isNullOrBlank() ||
+                raw == "base.en" ||
+                raw == "ggml-base-q5_1" ||
+                raw == "small-q5_1" ||
+                raw == "large-v3-turbo-q5_0" -> "NONE"
             else -> raw
         }
     }

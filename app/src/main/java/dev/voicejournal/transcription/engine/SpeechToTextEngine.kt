@@ -1,22 +1,23 @@
 package dev.voicejournal.transcription.engine
 
+import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.transcription.model.TranscriptResult
-import dev.voicejournal.transcription.model.WhisperModelSpec
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
 interface SpeechToTextEngine {
-    val selectedModel: StateFlow<WhisperModelSpec>
-    val downloadedModels: StateFlow<Set<WhisperModelSpec>>
-    val isModelDownloaded: StateFlow<Boolean>
+    val selectedModel: StateFlow<SttModelSpec>
+    val downloadedModels: StateFlow<Set<SttModelSpec>>
+    val downloadingModel: StateFlow<SttModelSpec?>
     val downloadProgress: StateFlow<Float?>
-    val downloadingModel: StateFlow<WhisperModelSpec?>
+    val isModelDownloaded: StateFlow<Boolean>
 
-    suspend fun selectModel(spec: WhisperModelSpec)
-    fun isModelDownloadedSync(spec: WhisperModelSpec? = null): Boolean
-    suspend fun ensureModelDownloaded(spec: WhisperModelSpec? = null): Boolean
+    suspend fun selectModel(spec: SttModelSpec)
+    fun resolveEffectiveModelForLanguage(languageCode: String?): SttModelSpec
+    fun isModelDownloadedSync(spec: SttModelSpec? = null): Boolean
+    suspend fun ensureModelDownloaded(spec: SttModelSpec? = null): Boolean
     fun cancelDownload()
-    fun deleteModel(spec: WhisperModelSpec? = null): Boolean
+    fun deleteModel(spec: SttModelSpec? = null): Boolean
     fun releaseContext() {}
 
     suspend fun transcribe(
