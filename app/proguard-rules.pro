@@ -12,6 +12,7 @@
 -keepclassmembers class dev.voicejournal.transcription.WhisperLib$SegmentCallback {
     public void onNewSegment(java.lang.String);
 }
+-keep class com.k2fsa.sherpa.onnx.** { *; }
 
 # ==============================================================================
 # Room SQLite Persistence

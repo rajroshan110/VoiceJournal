@@ -226,7 +226,7 @@ data class RecordingPreferences(
 }
 
 data class TranscriptionPreferences(
-    val whisperModel: String = "small-q5_1",
+    val whisperModel: String = "parakeet-ultra-v3",
     val speechToTextEnabled: Boolean = true,
     val transcriptionLanguage: String = "auto"
 ) {

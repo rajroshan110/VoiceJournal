@@ -165,6 +165,7 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
 
     implementation("androidx.biometric:biometric:1.2.0-alpha05")
+    implementation(files("libs/sherpa-onnx-2.0.3.aar"))
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("io.mockk:mockk:1.13.8")

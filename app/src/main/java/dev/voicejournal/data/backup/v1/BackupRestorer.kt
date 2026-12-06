@@ -373,7 +373,7 @@ class BackupRestorer(
         // Whisper model, language & speech to text
         if (p.transcription.whisperModel.isNotBlank()) {
             val restoredModel = when (p.transcription.whisperModel) {
-                "ggml-base-q5_1", "base.en" -> "small-q5_1"
+                "ggml-base-q5_1", "base.en", "small-q5_1", "large-v3-turbo-q5_0" -> "whisper-small-q8_0"
                 else -> p.transcription.whisperModel
             }
             prefsManager.setWhisperModel(restoredModel)

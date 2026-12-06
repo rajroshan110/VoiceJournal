@@ -187,7 +187,7 @@ class BackupDeserializer {
                 autoTranscribe = recObj.optBoolean("auto_transcribe", true)
             ),
             transcription = TranscriptionPreferences(
-                whisperModel = transObj.optString("whisper_model", "small-q5_1"),
+                whisperModel = transObj.optString("whisper_model", "parakeet-ultra-v3"),
                 speechToTextEnabled = transObj.optBoolean("speech_to_text_enabled", true),
                 transcriptionLanguage = transObj.optString("transcription_language", "auto")
             ),
