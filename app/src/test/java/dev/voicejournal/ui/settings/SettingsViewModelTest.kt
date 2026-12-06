@@ -25,26 +25,58 @@ class SettingsViewModelTest {
     fun settingRegistry_allSettingItems_containsRequiredCategories() {
         val items = SettingRegistry.allSettingItems
         assertTrue(items.any { it.targetSubScreen == SettingsSubScreen.GENERAL })
+        assertTrue(items.any { it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS })
         assertTrue(items.any { it.targetSubScreen == SettingsSubScreen.PRIVACY_SECURITY })
         assertTrue(items.any { it.targetSubScreen == SettingsSubScreen.SYNC_BACKUP })
+        assertTrue(items.any { it.targetSubScreen == SettingsSubScreen.TAG_ORGANISER })
     }
 
     @Test
-    fun settingRegistry_whisperModelAndLanguageSearch_returnsUpdatedGeneralItems() {
-        val languageResults = SettingRegistry.search("Language")
+    fun settingRegistry_transcriptionModelsAndLanguageSearch_returnsTranscriptionModelsItems() {
+        val languageResults = SettingRegistry.search("language")
         val langItem = languageResults.firstOrNull { it.id == "transcription_language" }
-        assertTrue("Expected transcription_language in Language search results", langItem != null)
-        assertEquals(SettingsSubScreen.GENERAL, langItem?.targetSubScreen)
+        assertTrue("Expected transcription_language in language search results", langItem != null)
+        assertEquals(SettingsSubScreen.TRANSCRIPTION_MODELS, langItem?.targetSubScreen)
 
-        val parakeetResults = SettingRegistry.search("Parakeet")
+        val parakeetResults = SettingRegistry.search("parakeet")
         val parakeetModelItem = parakeetResults.firstOrNull { it.id == "whisper_model" }
-        assertTrue("Expected whisper_model in Parakeet search results", parakeetModelItem != null)
-        assertEquals(SettingsSubScreen.GENERAL, parakeetModelItem?.targetSubScreen)
+        assertTrue("Expected whisper_model in parakeet search results", parakeetModelItem != null)
+        assertEquals(SettingsSubScreen.TRANSCRIPTION_MODELS, parakeetModelItem?.targetSubScreen)
+
+        val hindiResults = SettingRegistry.search("hindi")
+        assertTrue(
+            "Expected whisper_model in hindi search results",
+            hindiResults.any { it.id == "whisper_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
+        )
+        assertTrue(
+            "Expected transcription_language in hindi search results",
+            hindiResults.any { it.id == "transcription_language" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
+        )
+
+        val vadResults = SettingRegistry.search("vad")
+        assertTrue(
+            "Expected whisper_model in vad search results",
+            vadResults.any { it.id == "whisper_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
+        )
+
+        val voiceTranscriptionResults = SettingRegistry.search("voice transcription")
+        assertTrue(
+            "Expected whisper_model in voice transcription search results",
+            voiceTranscriptionResults.any { it.id == "whisper_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
+        )
+        assertTrue(
+            "Expected speech_to_text_enabled in voice transcription search results",
+            voiceTranscriptionResults.any { it.id == "speech_to_text_enabled" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
+        )
+        assertTrue(
+            "Expected transcription_language in voice transcription search results",
+            voiceTranscriptionResults.any { it.id == "transcription_language" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
+        )
 
         val smallResults = SettingRegistry.search("Whisper Small")
         assertTrue(
             "Expected whisper_model in Whisper Small search results",
-            smallResults.any { it.id == "whisper_model" && it.targetSubScreen == SettingsSubScreen.GENERAL }
+            smallResults.any { it.id == "whisper_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
         )
 
         val hasStaleModelCopy = SettingRegistry.allSettingItems.any { item ->

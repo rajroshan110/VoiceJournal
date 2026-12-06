@@ -42,7 +42,38 @@ import dev.voicejournal.ui.settings.screens.GeneralSettingsScreen
 import dev.voicejournal.ui.settings.screens.LocalBackupScreen
 import dev.voicejournal.ui.settings.screens.PrivacySecurityScreen
 import dev.voicejournal.ui.settings.screens.TagOrganiserScreen
+import dev.voicejournal.ui.settings.screens.TranscriptionModelsScreen
 import dev.voicejournal.ui.designsystem.theme.AppTheme
+
+private val MicIcon: ImageVector = ImageVector.Builder(
+    name = "Mic",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f
+).apply {
+    path(fill = SolidColor(Color.White)) {
+        moveTo(12f, 14f)
+        curveToRelative(1.66f, 0f, 3f, -1.34f, 3f, -3f)
+        verticalLineTo(5f)
+        curveToRelative(0f, -1.66f, -1.34f, -3f, -3f, -3f)
+        reflectiveCurveTo(9f, 3.34f, 9f, 5f)
+        verticalLineToRelative(6f)
+        curveToRelative(0f, 1.66f, 1.34f, 3f, 3f, 3f)
+        close()
+        moveTo(17.3f, 11f)
+        curveToRelative(0f, 3f, -2.54f, 5.1f, -5.3f, 5.1f)
+        reflectiveCurveTo(6.7f, 14f, 6.7f, 11f)
+        horizontalLineTo(5f)
+        curveToRelative(0f, 3.41f, 2.72f, 6.23f, 6f, 6.72f)
+        verticalLineTo(21f)
+        horizontalLineToRelative(2f)
+        verticalLineToRelative(-3.28f)
+        curveToRelative(3.28f, -0.48f, 6f, -3.3f, 6f, -6.72f)
+        horizontalLineToRelative(-1.7f)
+        close()
+    }
+}.build()
 
 private val GitHubIcon: ImageVector = ImageVector.Builder(
     name = "GitHub",
@@ -184,6 +215,7 @@ fun SettingsHomeScreen(
                             Text(
                                 text = when {
                                     !isExpanded && selectedCompactSubScreen == SettingsSubScreen.GENERAL -> "General Settings"
+                                    !isExpanded && selectedCompactSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS -> "Voice Transcription Models"
                                     !isExpanded && selectedCompactSubScreen == SettingsSubScreen.PRIVACY_SECURITY -> "Privacy & Security"
                                     !isExpanded && selectedCompactSubScreen == SettingsSubScreen.SYNC_BACKUP -> "Sync & Backup"
                                     !isExpanded && selectedCompactSubScreen == SettingsSubScreen.TAG_ORGANISER -> "Tag Organiser"
@@ -305,6 +337,17 @@ fun SettingsHomeScreen(
                             )
 
                             CategoryNavCard(
+                                title = "Voice Transcription Models",
+                                subtitle = "Parakeet Ultra, Whisper Small, languages",
+                                icon = MicIcon,
+                                isSelected = uiState.activeSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS,
+                                onClick = {
+                                    viewModel.setActiveSubScreen(SettingsSubScreen.TRANSCRIPTION_MODELS)
+                                    selectedCompactSubScreen = SettingsSubScreen.TRANSCRIPTION_MODELS
+                                }
+                            )
+
+                            CategoryNavCard(
                                 title = "Tag Organiser",
                                 subtitle = "Choose tags, folders, organise notes",
                                 icon = getTagIcon(colors.primary),
@@ -358,6 +401,9 @@ fun SettingsHomeScreen(
                             SettingsSubScreen.GENERAL -> Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                                 GeneralSettingsScreen(uiState = uiState, viewModel = viewModel)
                             }
+                            SettingsSubScreen.TRANSCRIPTION_MODELS -> Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                                TranscriptionModelsScreen(uiState = uiState, viewModel = viewModel)
+                            }
                             SettingsSubScreen.PRIVACY_SECURITY -> PrivacySecurityScreen(uiState = uiState, viewModel = viewModel)
                             SettingsSubScreen.SYNC_BACKUP -> LocalBackupScreen(uiState = uiState, viewModel = viewModel)
                             SettingsSubScreen.TAG_ORGANISER -> TagOrganiserScreen(uiState = uiState, viewModel = viewModel)
@@ -385,6 +431,16 @@ fun SettingsHomeScreen(
                                 onClick = {
                                     selectedCompactSubScreen = SettingsSubScreen.GENERAL
                                     viewModel.setActiveSubScreen(SettingsSubScreen.GENERAL)
+                                }
+                            )
+
+                            CategoryNavCard(
+                                title = "Voice Transcription Models",
+                                subtitle = "Parakeet Ultra, Whisper Small, languages",
+                                icon = MicIcon,
+                                onClick = {
+                                    selectedCompactSubScreen = SettingsSubScreen.TRANSCRIPTION_MODELS
+                                    viewModel.setActiveSubScreen(SettingsSubScreen.TRANSCRIPTION_MODELS)
                                 }
                             )
 
@@ -433,6 +489,9 @@ fun SettingsHomeScreen(
                         when (selectedCompactSubScreen) {
                             SettingsSubScreen.GENERAL -> Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                                 GeneralSettingsScreen(uiState = uiState, viewModel = viewModel)
+                            }
+                            SettingsSubScreen.TRANSCRIPTION_MODELS -> Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                                TranscriptionModelsScreen(uiState = uiState, viewModel = viewModel)
                             }
                             SettingsSubScreen.PRIVACY_SECURITY -> PrivacySecurityScreen(uiState = uiState, viewModel = viewModel)
                             SettingsSubScreen.SYNC_BACKUP -> LocalBackupScreen(uiState = uiState, viewModel = viewModel)
