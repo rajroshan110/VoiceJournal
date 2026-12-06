@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.voicejournal.domain.usecase.DailyActivityCount
 import dev.voicejournal.domain.usecase.TimePeriod
 import dev.voicejournal.ui.designsystem.theme.AppTheme
@@ -63,7 +64,7 @@ fun RecordingActivityCard(
             Text(
                 text = "Recording Activity",
                 color = colors.textPrimary,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -212,7 +213,7 @@ fun RecordingActivityCard(
         Text(
             text = "Average: $avgText per day · Streak: $activeStreak days 🔥",
             color = colors.textSecondary,
-            style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+            style = MaterialTheme.typography.bodySmall.tabularNumbers().copy(fontSize = 13.sp),
             fontWeight = FontWeight.Medium
         )
     }

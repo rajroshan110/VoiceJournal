@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.voicejournal.ui.designsystem.components.dialogs.AppModalBottomSheet
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.tokens.IconSize
@@ -202,7 +203,7 @@ private fun AddItemRow(
         Text(
             text = text,
             color = colors.textPrimary,
-            style = MaterialTheme.typography.titleSmall
+            style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp)
         )
     }
 }

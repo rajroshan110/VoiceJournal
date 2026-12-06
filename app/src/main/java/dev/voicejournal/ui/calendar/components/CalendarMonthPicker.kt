@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.voicejournal.ui.calendar.CalendarUtils
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.theme.tabularNumbers
@@ -189,7 +190,7 @@ private fun MonthNavigationHeader(
         Text(
             text = displayedYearMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy")),
             color = colors.textPrimary,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -362,7 +363,7 @@ private fun YearPickerGrid(
             Text(
                 text = "Select Year",
                 color = colors.textPrimary,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
                 fontWeight = FontWeight.SemiBold
             )
             IconButton(
@@ -399,7 +400,7 @@ private fun YearPickerGrid(
                     Text(
                         text = y.toString(),
                         color = if (isCurrentSel) colors.onPrimary else colors.textPrimary,
-                        style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
+                        style = MaterialTheme.typography.bodyMedium.tabularNumbers().copy(fontSize = 15.sp),
                         fontWeight = if (isCurrentSel) FontWeight.Bold else FontWeight.Normal
                     )
                 }

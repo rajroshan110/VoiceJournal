@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
@@ -216,7 +217,7 @@ fun TagsScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
                                     text = if (selectedTag.type == TagType.PERSON) "👤" else "🏷️",
-                                    style = MaterialTheme.typography.displayMedium
+                                    style = MaterialTheme.typography.displayMedium.copy(fontSize = 48.sp, lineHeight = 56.sp)
                                 )
                                 Spacer(modifier = Modifier.height(16.dp))
                                 Text(
@@ -252,7 +253,7 @@ fun TagsScreen(
                                     ) {
                                         Text(
                                             text = if (selectedTag.type == TagType.PERSON) "👤" else "🏷️",
-                                            style = MaterialTheme.typography.titleMedium
+                                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp)
                                         )
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Text(
@@ -300,7 +301,7 @@ fun TagsScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
                                     text = if (selectedCategory == TagType.PERSON) "👤" else "🏷️",
-                                    style = MaterialTheme.typography.displayMedium
+                                    style = MaterialTheme.typography.displayMedium.copy(fontSize = 48.sp, lineHeight = 56.sp)
                                 )
                                 Spacer(modifier = Modifier.height(16.dp))
                                 Text(

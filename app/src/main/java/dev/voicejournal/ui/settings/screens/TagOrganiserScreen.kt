@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.voicejournal.ui.components.getFolderIcon
 import dev.voicejournal.ui.components.getTagIcon
 import dev.voicejournal.ui.designsystem.components.buttons.AppPrimaryButton
@@ -418,7 +419,7 @@ private fun TagCategoryToggleRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
                 fontWeight = FontWeight.SemiBold,
                 color = colors.textPrimary
             )

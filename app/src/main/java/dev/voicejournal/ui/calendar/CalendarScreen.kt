@@ -399,7 +399,7 @@ private fun CalendarDatePickerDialog(
                             Text(
                                 text = selectedDate.format(DateTimeFormatter.ofPattern("EEE,\nd MMM")),
                                 color = if (!isYearPickerVisible) colors.textPrimary else colors.textSecondary,
-                                style = MaterialTheme.typography.headlineSmall,
+                                style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.clickable { isYearPickerVisible = false }
                             )

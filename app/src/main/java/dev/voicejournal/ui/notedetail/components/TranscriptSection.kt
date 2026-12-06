@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.voicejournal.ui.designsystem.motion.MotionSpecs
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.tokens.IconSize
@@ -77,7 +78,7 @@ fun TranscriptionButton(
                 Text(
                     text = "Aa",
                     color = colors.onPrimary,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -132,7 +133,7 @@ fun TranscriptSection(
                         Text(
                             text = "Failed in between",
                             color = colors.error,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                             fontWeight = FontWeight.SemiBold
                         )
                     } else {
@@ -179,7 +180,7 @@ fun TranscriptSection(
                     Text(
                         text = "Generating transcript...",
                         color = colors.textSecondary,
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
                     )
                 }
             }

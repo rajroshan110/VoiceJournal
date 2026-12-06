@@ -8,25 +8,7 @@ import org.junit.Test
 class ResponsiveScaleTest {
 
     @Test
-    fun `reference 412dp phone produces unit scale factor`() {
-        val info = computeAppWindowInfo(
-            screenWidthDp = 412,
-            screenHeightDp = 915,
-            isLandscape = false,
-            rawFontScale = 1.0f
-        )
-
-        assertEquals(1.0f, info.uiScaleFactor, 0.001f)
-        assertEquals(1.0f, info.effectiveFontScale, 0.001f)
-        assertEquals(412.0f, info.normalizedWidthDp, 0.5f)
-        assertEquals(AppWidthSizeClass.COMPACT, info.widthSizeClass)
-        assertFalse(info.isWideLayout)
-        assertFalse(info.isNarrowPhone)
-        assertFalse(info.isCompactLandscape)
-    }
-
-    @Test
-    fun `narrow 360dp phone scales down proportionally to preserve 412dp visual baseline`() {
+    fun `reference 360dp phone produces unit scale factor`() {
         val info = computeAppWindowInfo(
             screenWidthDp = 360,
             screenHeightDp = 800,
@@ -34,14 +16,32 @@ class ResponsiveScaleTest {
             rawFontScale = 1.0f
         )
 
-        assertEquals(360f / 412f, info.uiScaleFactor, 0.001f)
-        assertEquals(412.0f, info.normalizedWidthDp, 0.5f)
-        assertTrue(info.isNarrowPhone)
+        assertEquals(1.0f, info.uiScaleFactor, 0.001f)
+        assertEquals(1.0f, info.effectiveFontScale, 0.001f)
+        assertEquals(360.0f, info.normalizedWidthDp, 0.5f)
+        assertEquals(AppWidthSizeClass.COMPACT, info.widthSizeClass)
+        assertFalse(info.isWideLayout)
+        assertFalse(info.isNarrowPhone)
+        assertFalse(info.isCompactLandscape)
+    }
+
+    @Test
+    fun `412dp phone scales up proportionally to preserve 360dp visual baseline`() {
+        val info = computeAppWindowInfo(
+            screenWidthDp = 412,
+            screenHeightDp = 915,
+            isLandscape = false,
+            rawFontScale = 1.0f
+        )
+
+        assertEquals(412f / 360f, info.uiScaleFactor, 0.001f)
+        assertEquals(360.0f, info.normalizedWidthDp, 0.5f)
+        assertFalse(info.isNarrowPhone)
         assertEquals(AppWidthSizeClass.COMPACT, info.widthSizeClass)
     }
 
     @Test
-    fun `wide 443dp phone scales up proportionally to preserve 412dp visual baseline`() {
+    fun `wide 443dp phone clamps scale factor at 1_22`() {
         val info = computeAppWindowInfo(
             screenWidthDp = 443,
             screenHeightDp = 984,
@@ -49,16 +49,30 @@ class ResponsiveScaleTest {
             rawFontScale = 1.0f
         )
 
-        assertEquals(443f / 412f, info.uiScaleFactor, 0.001f)
-        assertEquals(412.0f, info.normalizedWidthDp, 0.5f)
+        assertEquals(1.22f, info.uiScaleFactor, 0.001f)
+        assertEquals(443f / 1.22f, info.normalizedWidthDp, 0.5f)
         assertFalse(info.isNarrowPhone)
         assertEquals(AppWidthSizeClass.COMPACT, info.widthSizeClass)
     }
 
     @Test
+    fun `narrow phone under 340dp marks isNarrowPhone and clamps at 0_95`() {
+        val info = computeAppWindowInfo(
+            screenWidthDp = 320,
+            screenHeightDp = 640,
+            isLandscape = false,
+            rawFontScale = 1.0f
+        )
+
+        assertEquals(0.95f, info.uiScaleFactor, 0.001f)
+        assertTrue(info.isNarrowPhone)
+        assertEquals(AppWidthSizeClass.COMPACT, info.widthSizeClass)
+    }
+
+    @Test
     fun `extreme phone widths clamp scale factor within safe bounds`() {
-        assertEquals(0.84f, calculateUiScaleFactor(280), 0.001f)
-        assertEquals(1.15f, calculateUiScaleFactor(520), 0.001f)
+        assertEquals(0.95f, calculateUiScaleFactor(280), 0.001f)
+        assertEquals(1.22f, calculateUiScaleFactor(520), 0.001f)
     }
 
     @Test
@@ -77,10 +91,10 @@ class ResponsiveScaleTest {
     }
 
     @Test
-    fun `phone font scale is clamped within 0_95 to 1_15`() {
-        assertEquals(0.95f, normalizeFontScale(0.80f, 412), 0.001f)
-        assertEquals(1.05f, normalizeFontScale(1.05f, 360), 0.001f)
-        assertEquals(1.15f, normalizeFontScale(1.40f, 443), 0.001f)
+    fun `phone font scale is clamped within 0_95 to 1_18`() {
+        assertEquals(0.95f, normalizeFontScale(0.80f, 360), 0.001f)
+        assertEquals(1.05f, normalizeFontScale(1.05f, 412), 0.001f)
+        assertEquals(1.18f, normalizeFontScale(1.40f, 443), 0.001f)
     }
 
     @Test

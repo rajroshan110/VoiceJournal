@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.voicejournal.ui.calendar.CalendarDayItem
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.theme.tabularNumbers
@@ -78,7 +79,7 @@ fun DayCell(
                 Text(
                     text = dayItem.date.dayOfMonth.toString(),
                     color = textColor,
-                    style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+                    style = MaterialTheme.typography.bodySmall.tabularNumbers().copy(fontSize = 13.sp),
                     fontWeight = if (dayItem.isToday || dayItem.isSelected) FontWeight.Bold else FontWeight.Normal
                 )
 

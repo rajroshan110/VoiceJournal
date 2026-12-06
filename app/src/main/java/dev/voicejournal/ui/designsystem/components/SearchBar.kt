@@ -81,7 +81,7 @@ fun SearchBar(
             Text(
                 text = placeholder,
                 color = colors.textSecondary,
-                style = MaterialTheme.typography.bodyMedium
+                style = MaterialTheme.typography.bodyLarge
             )
         },
         singleLine = true,
@@ -129,7 +129,7 @@ fun SearchBar(
             focusManager.clearFocus()
             keyboardController?.hide()
         }),
-        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.textPrimary),
         modifier = modifier
             .defaultMinSize(minHeight = ComponentDimens.SearchBarMinHeight)
             .focusRequester(focusRequester)

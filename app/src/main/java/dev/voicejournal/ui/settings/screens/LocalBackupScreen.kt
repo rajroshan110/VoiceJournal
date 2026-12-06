@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.voicejournal.ui.designsystem.components.buttons.AppSecondaryOutlinedButton
 import dev.voicejournal.ui.settings.SettingsUiState
 import dev.voicejournal.ui.settings.SettingsViewModel
@@ -92,7 +93,7 @@ fun LocalBackupScreen(
                     Text(
                         text = "Local Backup & Restore",
                         color = colors.primary,
-                        style = MaterialTheme.typography.labelMedium
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp)
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
@@ -134,7 +135,7 @@ fun LocalBackupScreen(
                             Text(
                                 text = uiState.backupProgressText ?: (if (uiState.isExporting) "Preparing backup…" else "Validating backup…"),
                                 color = colors.textSecondary,
-                                style = MaterialTheme.typography.bodySmall
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
                             )
                         }
                     } else {

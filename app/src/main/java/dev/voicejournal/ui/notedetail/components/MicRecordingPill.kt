@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.theme.tabularNumbers
 import dev.voicejournal.ui.designsystem.tokens.ComponentDimens
@@ -182,7 +183,7 @@ fun MicRecordingPill(
                         Text(
                             text = formattedDuration,
                             color = colors.onPrimary,
-                            style = MaterialTheme.typography.labelLarge.tabularNumbers(),
+                            style = MaterialTheme.typography.labelLarge.tabularNumbers().copy(fontSize = 15.sp),
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center,
                             maxLines = 1,

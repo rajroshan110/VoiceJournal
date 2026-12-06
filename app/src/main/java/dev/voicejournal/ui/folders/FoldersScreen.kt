@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
@@ -189,7 +190,7 @@ fun FoldersScreen(
                         modifier = Modifier.fillMaxSize().padding(32.dp)
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("📁", style = MaterialTheme.typography.displayMedium)
+                            Text("📁", style = MaterialTheme.typography.displayMedium.copy(fontSize = 48.sp, lineHeight = 56.sp))
                             Spacer(modifier = Modifier.height(16.dp))
                             Text(
                                 text = "No notes in '${selectedFolder.name}'",
@@ -267,7 +268,7 @@ fun FoldersScreen(
                         modifier = Modifier.fillMaxSize().padding(32.dp)
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("📁", style = MaterialTheme.typography.displayMedium)
+                            Text("📁", style = MaterialTheme.typography.displayMedium.copy(fontSize = 48.sp, lineHeight = 56.sp))
                             Spacer(modifier = Modifier.height(16.dp))
                             Text(
                                 text = if (uiState.searchQuery.isBlank()) "No folders created yet" else "No matching folders",

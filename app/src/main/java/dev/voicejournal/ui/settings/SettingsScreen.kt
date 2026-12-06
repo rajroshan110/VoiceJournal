@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
@@ -73,7 +74,7 @@ fun SettingsScreen(
             title = {
                 Text(
                     text = "Set Custom PIN",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
                     color = colors.textPrimary,
                     fontWeight = FontWeight.Bold
                 )
@@ -82,7 +83,7 @@ fun SettingsScreen(
                 Column {
                     Text(
                         text = "Enter a 4-digit security PIN for locking your journal.",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                         color = colors.textSecondary
                     )
                     Spacer(modifier = Modifier.height(12.dp))
@@ -160,7 +161,7 @@ fun SettingsScreen(
             title = {
                 Text(
                     text = "Delete All Journal Entries?",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
                     color = colors.error,
                     fontWeight = FontWeight.Bold
                 )
@@ -169,7 +170,7 @@ fun SettingsScreen(
                 Column {
                     Text(
                         text = "This action will permanently erase all journal entries, tags, cross-references, and local audio recordings from storage.",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                         color = colors.textSecondary
                     )
                     Spacer(modifier = Modifier.height(14.dp))
