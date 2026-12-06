@@ -52,6 +52,7 @@ class UserPreferencesManager @Inject constructor(
     companion object {
         val AUDIO_FORMAT = stringPreferencesKey("audio_format")
         val WHISPER_MODEL = stringPreferencesKey("whisper_model")
+        val TRANSCRIPTION_LANGUAGE = stringPreferencesKey("transcription_language")
         val APP_THEME_MODE = stringPreferencesKey("app_theme_mode")
         val SORT_OPTION = stringPreferencesKey("sort_option")
         val FOLDER_IS_GRID_VIEW = booleanPreferencesKey("folder_is_grid_view")
@@ -108,7 +109,15 @@ class UserPreferencesManager @Inject constructor(
     }
 
     val whisperModel: Flow<String> = dataStore.data.map { prefs ->
-        prefs[WHISPER_MODEL] ?: "NONE"
+        val raw = prefs[WHISPER_MODEL]
+        when {
+            raw.isNullOrBlank() || raw == "base.en" || raw == "ggml-base-q5_1" -> "NONE"
+            else -> raw
+        }
+    }
+
+    val transcriptionLanguage: Flow<String> = dataStore.data.map { prefs ->
+        prefs[TRANSCRIPTION_LANGUAGE]?.takeIf { it.isNotBlank() } ?: "auto"
     }
 
     val appThemeMode: StateFlow<AppThemeMode> = dataStore.data.map { prefs ->
@@ -318,6 +327,13 @@ class UserPreferencesManager @Inject constructor(
     suspend fun setWhisperModel(model: String) {
         dataStore.edit { prefs ->
             prefs[WHISPER_MODEL] = model
+        }
+    }
+
+    suspend fun setTranscriptionLanguage(code: String) {
+        val normalized = code.trim().lowercase().ifBlank { "auto" }
+        dataStore.edit { prefs ->
+            prefs[TRANSCRIPTION_LANGUAGE] = normalized
         }
     }
 

@@ -37,9 +37,17 @@ object SettingRegistry {
         SearchResultItem(
             id = "whisper_model",
             title = "Local Speech-to-Text Model",
-            subtitle = "Whisper Base Q5 offline model binary download and status",
+            subtitle = "Whisper Small (Q5) and Large v3 Turbo (Q5) offline models",
             parentCategory = "General Settings > Recording & AI Models",
             targetPreferenceKey = "whisper_model",
+            targetSubScreen = SettingsSubScreen.GENERAL
+        ),
+        SearchResultItem(
+            id = "transcription_language",
+            title = "Transcription Language",
+            subtitle = "Auto-Detect, English, Hindi, and 99 Whisper languages",
+            parentCategory = "General Settings > Recording & AI Models",
+            targetPreferenceKey = "transcription_language",
             targetSubScreen = SettingsSubScreen.GENERAL
         ),
         SearchResultItem(

@@ -187,8 +187,9 @@ class BackupDeserializer {
                 autoTranscribe = recObj.optBoolean("auto_transcribe", true)
             ),
             transcription = TranscriptionPreferences(
-                whisperModel = transObj.optString("whisper_model", "ggml-base-q5_1"),
-                speechToTextEnabled = transObj.optBoolean("speech_to_text_enabled", true)
+                whisperModel = transObj.optString("whisper_model", "small-q5_1"),
+                speechToTextEnabled = transObj.optBoolean("speech_to_text_enabled", true),
+                transcriptionLanguage = transObj.optString("transcription_language", "auto")
             ),
             appearance = AppearancePreferences(
                 themeMode = appObj.optString("theme_mode", "system"),

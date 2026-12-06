@@ -33,6 +33,7 @@ import dev.voicejournal.domain.usecase.SaveEntryUseCase
 import dev.voicejournal.domain.usecase.GenerateTranscriptUseCase
 import dev.voicejournal.transcription.AudioFileResolver
 import dev.voicejournal.transcription.engine.SpeechToTextEngine
+import dev.voicejournal.transcription.model.WhisperModelSpec
 import dev.voicejournal.ui.notedetail.components.MicFabState
 import dev.voicejournal.ui.notedetail.editor.engine.RichTextState
 import dev.voicejournal.ui.notedetail.editor.model.RichTextDocument
@@ -105,8 +106,12 @@ data class NoteDetailUiState(
     val transcribingTrackId: String? = null,
     val showTranscriptConfirmTrack: AudioTrack? = null,
     val showModelDownloadPromptTrack: AudioTrack? = null,
+    val selectedModelSpec: WhisperModelSpec = WhisperModelSpec.SMALL_Q5_1,
+    val transcriptionLanguageCode: String = "auto",
+    val pendingTranscriptLanguageCode: String = "auto",
     val isModelDownloaded: Boolean = false,
     val modelDownloadProgress: Float? = null,
+    val isDownloadingModel: Boolean = false,
     val hasUnsavedChanges: Boolean = false,
     val isDraft: Boolean = false,
     val errorMessage: String? = null
@@ -174,6 +179,7 @@ class NoteDetailViewModel internal constructor(
     private val pendingFileDeletions = mutableSetOf<String>()
     private val pendingFileAdditions = mutableSetOf<String>()
     @Volatile private var isSaving = false
+    @Volatile private var isModelDownloadCancelled = false
 
     private var isInitialized = false
     private var loadedEntryId: Long? = null
@@ -216,7 +222,26 @@ class NoteDetailViewModel internal constructor(
                 _uiState.update { it.copy(isMoodEnabled = enabled) }
             }
         }
-        // Observe SpeechToTextEngine model download state and progress
+        viewModelScope.launch {
+            userPreferencesManager.transcriptionLanguage.collect { code ->
+                _uiState.update { state ->
+                    state.copy(
+                        transcriptionLanguageCode = code,
+                        pendingTranscriptLanguageCode = if (state.showTranscriptConfirmTrack == null) {
+                            code
+                        } else {
+                            state.pendingTranscriptLanguageCode
+                        }
+                    )
+                }
+            }
+        }
+        // Observe SpeechToTextEngine selected model, download state, and progress
+        viewModelScope.launch {
+            speechToTextEngine.selectedModel.collect { spec ->
+                _uiState.update { it.copy(selectedModelSpec = spec) }
+            }
+        }
         viewModelScope.launch {
             speechToTextEngine.isModelDownloaded.collect { downloaded ->
                 _uiState.update { it.copy(isModelDownloaded = downloaded) }
@@ -507,21 +532,37 @@ class NoteDetailViewModel internal constructor(
             }
             initialTags.add(Tag(name = initialTag, type = type))
         }
-        _uiState.value = NoteDetailUiState(
-            entryId = -1L,
-            entry = null,
-            createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis(),
-            micFabState = MicFabState.IDLE,
-            isRecording = false,
-            isPlaying = false,
-            titleText = "",
-            userText = "",
-            attachedImages = emptyList(),
-            tags = initialTags,
-            audioTracks = emptyList(),
-            hasUnsavedChanges = false
-        )
+        _uiState.update { current ->
+            NoteDetailUiState(
+                entryId = -1L,
+                entry = null,
+                createdAt = System.currentTimeMillis(),
+                updatedAt = System.currentTimeMillis(),
+                micFabState = MicFabState.IDLE,
+                isRecording = false,
+                isPlaying = false,
+                titleText = "",
+                userText = "",
+                attachedImages = emptyList(),
+                tags = initialTags,
+                allAvailableTags = current.allAvailableTags,
+                timeFormat = current.timeFormat,
+                isMarkdownEnabled = current.isMarkdownEnabled,
+                isSpeechToTextEnabled = current.isSpeechToTextEnabled,
+                isFolderEnabled = current.isFolderEnabled,
+                isTopicsEnabled = current.isTopicsEnabled,
+                isPeopleEnabled = current.isPeopleEnabled,
+                isMoodEnabled = current.isMoodEnabled,
+                audioTracks = emptyList(),
+                selectedModelSpec = current.selectedModelSpec,
+                transcriptionLanguageCode = current.transcriptionLanguageCode,
+                pendingTranscriptLanguageCode = current.transcriptionLanguageCode,
+                isModelDownloaded = current.isModelDownloaded,
+                modelDownloadProgress = current.modelDownloadProgress,
+                isDownloadingModel = current.isDownloadingModel,
+                hasUnsavedChanges = false
+            )
+        }
         initialSnapshot = createCurrentSnapshot()
     }
 
@@ -797,43 +838,78 @@ class NoteDetailViewModel internal constructor(
                 _uiState.value = _uiState.value.copy(expandedTrackId = track.id)
             } else {
                 val isDownloaded = generateTranscriptUseCase.isModelDownloadedSync()
-                _uiState.value = _uiState.value.copy(isModelDownloaded = isDownloaded)
+                _uiState.update { it.copy(isModelDownloaded = isDownloaded) }
                 if (isDownloaded) {
-                    _uiState.value = _uiState.value.copy(showTranscriptConfirmTrack = track)
+                    _uiState.update {
+                        it.copy(
+                            showTranscriptConfirmTrack = track,
+                            pendingTranscriptLanguageCode = it.transcriptionLanguageCode
+                        )
+                    }
                 } else {
-                    _uiState.value = _uiState.value.copy(showModelDownloadPromptTrack = track)
+                    _uiState.update { it.copy(showModelDownloadPromptTrack = track) }
                 }
             }
         }
     }
 
+    fun setPendingTranscriptLanguage(code: String) {
+        _uiState.update { it.copy(pendingTranscriptLanguageCode = code) }
+    }
+
     fun confirmGenerateTranscript() {
-        val track = _uiState.value.showTranscriptConfirmTrack ?: return
-        _uiState.value = _uiState.value.copy(showTranscriptConfirmTrack = null)
-        startTranscriptionForTrack(track)
+        val state = _uiState.value
+        val track = state.showTranscriptConfirmTrack ?: return
+        val languageCode = state.pendingTranscriptLanguageCode.ifBlank { state.transcriptionLanguageCode }
+        _uiState.update { it.copy(showTranscriptConfirmTrack = null) }
+        startTranscriptionForTrack(track, languageCode)
     }
 
     fun dismissTranscriptConfirmDialog() {
-        _uiState.value = _uiState.value.copy(showTranscriptConfirmTrack = null)
+        _uiState.update { it.copy(showTranscriptConfirmTrack = null) }
     }
 
     fun confirmDownloadModel() {
         val track = _uiState.value.showModelDownloadPromptTrack ?: return
+        isModelDownloadCancelled = false
+        _uiState.update { it.copy(isDownloadingModel = true) }
         viewModelScope.launch {
             val success = generateTranscriptUseCase.ensureModelDownloaded()
-            _uiState.value = _uiState.value.copy(showModelDownloadPromptTrack = null, isModelDownloaded = success)
+            val wasCancelled = isModelDownloadCancelled
+            _uiState.update {
+                it.copy(
+                    showModelDownloadPromptTrack = null,
+                    isModelDownloaded = success,
+                    isDownloadingModel = false
+                )
+            }
             if (success) {
                 startTranscriptionForTrack(track)
-            } else {
-                _uiState.value = _uiState.value.copy(
-                    errorMessage = "Failed to download Whisper model. Please check network connection."
-                )
+            } else if (!wasCancelled) {
+                _uiState.update {
+                    it.copy(
+                        errorMessage = "Failed to download ${it.selectedModelSpec.displayName}. Please check network connection."
+                    )
+                }
             }
         }
     }
 
+    fun cancelModelDownload() {
+        isModelDownloadCancelled = true
+        speechToTextEngine.cancelDownload()
+        _uiState.update {
+            it.copy(
+                showModelDownloadPromptTrack = null,
+                modelDownloadProgress = null,
+                isDownloadingModel = false
+            )
+        }
+    }
+
     fun dismissModelDownloadPrompt() {
-        _uiState.value = _uiState.value.copy(showModelDownloadPromptTrack = null)
+        if (_uiState.value.isDownloadingModel) return
+        _uiState.update { it.copy(showModelDownloadPromptTrack = null) }
     }
 
     fun regenerateTranscriptForTrack(track: AudioTrack) {
@@ -851,7 +927,10 @@ class NoteDetailViewModel internal constructor(
         _uiState.value = _uiState.value.copy(errorMessage = null)
     }
 
-    private fun startTranscriptionForTrack(track: AudioTrack) {
+    private fun startTranscriptionForTrack(
+        track: AudioTrack,
+        languageCode: String = _uiState.value.transcriptionLanguageCode
+    ) {
         val totalPipelineStart = System.currentTimeMillis()
         Log.i("WhisperProfile", "=== [Pipeline Profiler] Starting Transcription User Request ===")
 
@@ -878,9 +957,10 @@ class NoteDetailViewModel internal constructor(
                 return@launch
             }
 
+            val resolvedLanguage = languageCode.trim().ifBlank { "auto" }
             val result = generateTranscriptUseCase(
                 audioFile = resolvedFile,
-                language = null,
+                language = resolvedLanguage,
                 onPartialResult = { liveText ->
                     val updatedTracks = _uiState.value.audioTracks.map { t ->
                         if (t.id == track.id) {

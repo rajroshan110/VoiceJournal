@@ -65,6 +65,7 @@ class BackupExporter @Inject constructor(
             // 3. Collect DataStore preferences
             val audioFormat = prefsManager.audioFormat.first().name
             val whisperModel = prefsManager.whisperModel.first()
+            val transcriptionLanguage = prefsManager.transcriptionLanguage.first()
             val themeMode = prefsManager.appThemeMode.first().name
             val timeFormat = prefsManager.timeFormat.first().name
             val startOfWeek = prefsManager.startOfWeek.first().name
@@ -113,7 +114,8 @@ class BackupExporter @Inject constructor(
                 isNotesOrganisationEnabled = isNotesOrganisationEnabled,
                 isTopicsEnabled = isTopicsEnabled,
                 isPeopleEnabled = isPeopleEnabled,
-                isMoodEnabled = isMoodEnabled
+                isMoodEnabled = isMoodEnabled,
+                transcriptionLanguage = transcriptionLanguage
             )
 
             val entriesJsonBytes = entriesJsonStr.toByteArray(StandardCharsets.UTF_8)

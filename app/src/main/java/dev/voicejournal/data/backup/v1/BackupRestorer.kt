@@ -370,9 +370,16 @@ class BackupRestorer(
         } catch (e: Exception) { AudioFormat.M4A_AAC_128KBPS }
         prefsManager.setAudioFormat(audioFormat)
 
-        // Whisper model & speech to text
+        // Whisper model, language & speech to text
         if (p.transcription.whisperModel.isNotBlank()) {
-            prefsManager.setWhisperModel(p.transcription.whisperModel)
+            val restoredModel = when (p.transcription.whisperModel) {
+                "ggml-base-q5_1", "base.en" -> "small-q5_1"
+                else -> p.transcription.whisperModel
+            }
+            prefsManager.setWhisperModel(restoredModel)
+        }
+        if (p.transcription.transcriptionLanguage.isNotBlank()) {
+            prefsManager.setTranscriptionLanguage(p.transcription.transcriptionLanguage)
         }
         prefsManager.setSpeechToTextEnabled(p.transcription.speechToTextEnabled)
 

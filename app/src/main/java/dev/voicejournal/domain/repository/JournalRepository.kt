@@ -44,9 +44,11 @@ interface JournalRepository {
     
     val audioFormat: Flow<AudioFormat>
     val whisperModel: Flow<String>
+    val transcriptionLanguage: Flow<String>
     
     suspend fun setAudioFormat(format: AudioFormat)
     suspend fun setWhisperModel(model: String)
+    suspend fun setTranscriptionLanguage(language: String)
 
     suspend fun refreshAndHealData()
 }

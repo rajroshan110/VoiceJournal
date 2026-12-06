@@ -226,12 +226,14 @@ data class RecordingPreferences(
 }
 
 data class TranscriptionPreferences(
-    val whisperModel: String = "ggml-base-q5_1",
-    val speechToTextEnabled: Boolean = true
+    val whisperModel: String = "small-q5_1",
+    val speechToTextEnabled: Boolean = true,
+    val transcriptionLanguage: String = "auto"
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("whisper_model", whisperModel)
         put("speech_to_text_enabled", speechToTextEnabled)
+        put("transcription_language", transcriptionLanguage)
     }
 }
 

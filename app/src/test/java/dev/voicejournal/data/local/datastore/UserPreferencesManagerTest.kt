@@ -236,4 +236,48 @@ class UserPreferencesManagerTest {
         assertFalse(isAllowedExternalUrl("   "))
         assertFalse(isAllowedExternalUrl("https://example.com\n"))
     }
+
+    @Test
+    fun transcriptionLanguage_defaultsToAutoAndUpdatesCleanly() = runBlocking {
+        val manager = createPrefsManager()
+        assertEquals("auto", manager.transcriptionLanguage.first())
+
+        manager.setTranscriptionLanguage("hi")
+        assertEquals("hi", manager.transcriptionLanguage.first())
+
+        manager.setTranscriptionLanguage("  EN ")
+        assertEquals("en", manager.transcriptionLanguage.first())
+
+        manager.setTranscriptionLanguage("   ")
+        assertEquals("auto", manager.transcriptionLanguage.first())
+    }
+
+    @Test
+    fun whisperModel_mapsLegacyValuesToNoneAndRoundtripsValidSpecs() = runBlocking {
+        val dataStore = PreferenceDataStoreFactory.create(
+            produceFile = { File(tmpFolder.newFolder(), "whisper_model_prefs_test.preferences_pb") }
+        )
+        val manager = UserPreferencesManager(dataStore)
+
+        // Default when unset
+        assertEquals("NONE", manager.whisperModel.first())
+
+        // Legacy values map to NONE
+        dataStore.edit { prefs ->
+            prefs[UserPreferencesManager.WHISPER_MODEL] = "base.en"
+        }
+        assertEquals("NONE", manager.whisperModel.first())
+
+        dataStore.edit { prefs ->
+            prefs[UserPreferencesManager.WHISPER_MODEL] = "ggml-base-q5_1"
+        }
+        assertEquals("NONE", manager.whisperModel.first())
+
+        // Valid v2 model IDs roundtrip accurately
+        manager.setWhisperModel("small-q5_1")
+        assertEquals("small-q5_1", manager.whisperModel.first())
+
+        manager.setWhisperModel("large-v3-turbo-q5_0")
+        assertEquals("large-v3-turbo-q5_0", manager.whisperModel.first())
+    }
 }

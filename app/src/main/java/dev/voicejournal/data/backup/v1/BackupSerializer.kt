@@ -111,7 +111,8 @@ class BackupSerializer {
         isNotesOrganisationEnabled: Boolean = false,
         isTopicsEnabled: Boolean = true,
         isPeopleEnabled: Boolean = true,
-        isMoodEnabled: Boolean = true
+        isMoodEnabled: Boolean = true,
+        transcriptionLanguage: String = "auto"
     ): String {
         val prefs = BackupPreferences(
             schemaVersion = 1,
@@ -121,7 +122,8 @@ class BackupSerializer {
             ),
             transcription = TranscriptionPreferences(
                 whisperModel = whisperModel,
-                speechToTextEnabled = speechToTextEnabled
+                speechToTextEnabled = speechToTextEnabled,
+                transcriptionLanguage = transcriptionLanguage
             ),
             appearance = AppearancePreferences(
                 themeMode = themeMode.lowercase(Locale.ROOT),

@@ -18,6 +18,8 @@ import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.domain.repository.JournalRepository
 import dev.voicejournal.transcription.WhisperManager
+import dev.voicejournal.transcription.model.DeviceCapabilityAdvisor
+import dev.voicejournal.transcription.model.WhisperModelSpec
 import dev.voicejournal.ui.settings.model.SearchResultItem
 import dev.voicejournal.ui.settings.model.SettingRegistry
 import dev.voicejournal.ui.settings.model.SettingsSubScreen
@@ -44,7 +46,14 @@ data class SettingsUiState(
     val audioFormat: AudioFormat = AudioFormat.M4A_AAC_128KBPS,
     val appThemeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val insightDateRangeMode: InsightDateRangeMode = InsightDateRangeMode.LAST_DAYS,
-    val whisperModel: String = "base.en",
+    val selectedModelSpec: WhisperModelSpec = WhisperModelSpec.SMALL_Q5_1,
+    val recommendedModelSpec: WhisperModelSpec = WhisperModelSpec.SMALL_Q5_1,
+    val downloadedModels: Set<WhisperModelSpec> = emptySet(),
+    val downloadingModelSpec: WhisperModelSpec? = null,
+    val downloadErrorModelSpec: WhisperModelSpec? = null,
+    val downloadErrorMessage: String? = null,
+    val isLowMemoryWarningForSelected: Boolean = false,
+    val transcriptionLanguageCode: String = "auto",
     val isMarkdownEnabled: Boolean = true,
     val timeFormat: TimeFormat = TimeFormat.SYSTEM_DEFAULT,
     val startOfWeek: StartOfWeek = StartOfWeek.SYSTEM_DEFAULT,
@@ -81,10 +90,24 @@ class SettingsViewModel @Inject constructor(
     private val whisperManager: WhisperManager
 ) : ViewModel() {
 
+    private val recommendedSpec: WhisperModelSpec by lazy {
+        DeviceCapabilityAdvisor.recommendedModel(context)
+    }
+
+    @Volatile
+    private var downloadCancelledByUser = false
+
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
     init {
+        _uiState.update { state ->
+            state.copy(
+                recommendedModelSpec = recommendedSpec,
+                selectedModelSpec = recommendedSpec,
+                isLowMemoryWarningForSelected = DeviceCapabilityAdvisor.isLowMemoryWarning(context, recommendedSpec)
+            )
+        }
         viewModelScope.launch {
             userPreferencesManager.audioFormat.collect { format ->
                 _uiState.update { it.copy(audioFormat = format) }
@@ -101,8 +124,8 @@ class SettingsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            userPreferencesManager.whisperModel.collect { model ->
-                _uiState.update { it.copy(whisperModel = model) }
+            userPreferencesManager.transcriptionLanguage.collect { code ->
+                _uiState.update { it.copy(transcriptionLanguageCode = code) }
             }
         }
         viewModelScope.launch {
@@ -171,12 +194,65 @@ class SettingsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            whisperManager.selectedModel.collect { spec ->
+                _uiState.update { state ->
+                    val isSelectedDownloaded = spec in state.downloadedModels
+                    state.copy(
+                        selectedModelSpec = spec,
+                        isModelDownloaded = isSelectedDownloaded,
+                        isLowMemoryWarningForSelected = DeviceCapabilityAdvisor.isLowMemoryWarning(context, spec),
+                        sttModelDownloadState = when {
+                            state.downloadingModelSpec == spec -> ModelDownloadState.Downloading(state.downloadProgress ?: 0f)
+                            state.downloadingModelSpec != null -> state.sttModelDownloadState
+                            isSelectedDownloaded -> ModelDownloadState.Downloaded
+                            state.downloadErrorModelSpec == spec && state.downloadErrorMessage != null ->
+                                ModelDownloadState.Error(state.downloadErrorMessage)
+                            else -> ModelDownloadState.Idle
+                        }
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            whisperManager.downloadedModels.collect { downloaded ->
+                _uiState.update { state ->
+                    val isSelectedDownloaded = state.selectedModelSpec in downloaded
+                    state.copy(
+                        downloadedModels = downloaded,
+                        isModelDownloaded = isSelectedDownloaded,
+                        sttModelDownloadState = when {
+                            state.downloadingModelSpec != null -> state.sttModelDownloadState
+                            isSelectedDownloaded -> ModelDownloadState.Downloaded
+                            state.downloadErrorModelSpec == state.selectedModelSpec && state.downloadErrorMessage != null ->
+                                ModelDownloadState.Error(state.downloadErrorMessage)
+                            else -> ModelDownloadState.Idle
+                        }
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            whisperManager.downloadingModel.collect { downloading ->
+                _uiState.update { state ->
+                    state.copy(downloadingModelSpec = downloading)
+                }
+            }
+        }
+        viewModelScope.launch {
             whisperManager.isModelDownloaded.collect { downloaded ->
-                val state = if (downloaded) ModelDownloadState.Downloaded else ModelDownloadState.Idle
-                _uiState.update {
-                    it.copy(
+                _uiState.update { state ->
+                    val updatedState = if (state.downloadingModelSpec != null) {
+                        state.sttModelDownloadState
+                    } else if (downloaded) {
+                        ModelDownloadState.Downloaded
+                    } else if (state.downloadErrorModelSpec == state.selectedModelSpec && state.downloadErrorMessage != null) {
+                        ModelDownloadState.Error(state.downloadErrorMessage)
+                    } else {
+                        ModelDownloadState.Idle
+                    }
+                    state.copy(
                         isModelDownloaded = downloaded,
-                        sttModelDownloadState = state
+                        sttModelDownloadState = updatedState
                     )
                 }
             }
@@ -354,42 +430,94 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun downloadWhisperModel() {
+    fun selectWhisperModel(spec: WhisperModelSpec) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                sttModelDownloadState = ModelDownloadState.Downloading(0f)
-            )
-            val success = whisperManager.ensureModelDownloaded()
-            if (success) {
-                userPreferencesManager.setWhisperModel("base.en")
-                _uiState.value = _uiState.value.copy(
-                    isModelDownloaded = true,
-                    sttModelDownloadState = ModelDownloadState.Downloaded
+            whisperManager.selectModel(spec)
+        }
+    }
+
+    fun setTranscriptionLanguage(code: String) {
+        viewModelScope.launch {
+            userPreferencesManager.setTranscriptionLanguage(code)
+        }
+    }
+
+    fun downloadWhisperModel(spec: WhisperModelSpec = _uiState.value.selectedModelSpec) {
+        viewModelScope.launch {
+            downloadCancelledByUser = false
+            whisperManager.selectModel(spec)
+            _uiState.update {
+                it.copy(
+                    downloadingModelSpec = spec,
+                    downloadProgress = 0f,
+                    downloadErrorModelSpec = null,
+                    downloadErrorMessage = null,
+                    sttModelDownloadState = ModelDownloadState.Downloading(0f)
                 )
-            } else {
-                _uiState.value = _uiState.value.copy(
-                    sttModelDownloadState = ModelDownloadState.Error("Download failed — Insufficient storage or network error")
+            }
+            val success = whisperManager.ensureModelDownloaded(spec)
+            if (success) {
+                _uiState.update {
+                    it.copy(
+                        downloadingModelSpec = null,
+                        downloadProgress = null,
+                        downloadErrorModelSpec = null,
+                        downloadErrorMessage = null,
+                        isModelDownloaded = true,
+                        sttModelDownloadState = ModelDownloadState.Downloaded
+                    )
+                }
+            } else if (!downloadCancelledByUser) {
+                val errMsg = "Download failed — Insufficient storage or network error"
+                _uiState.update {
+                    it.copy(
+                        downloadingModelSpec = null,
+                        downloadProgress = null,
+                        downloadErrorModelSpec = spec,
+                        downloadErrorMessage = errMsg,
+                        sttModelDownloadState = ModelDownloadState.Error(errMsg)
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteWhisperModel(spec: WhisperModelSpec = _uiState.value.selectedModelSpec) {
+        viewModelScope.launch {
+            whisperManager.deleteModel(spec)
+            val remaining = whisperManager.downloadedModels.value
+            if (spec == _uiState.value.selectedModelSpec) {
+                val fallback = remaining.firstOrNull()
+                if (fallback != null) {
+                    whisperManager.selectModel(fallback)
+                } else {
+                    userPreferencesManager.setWhisperModel("NONE")
+                }
+            }
+            _uiState.update { state ->
+                val isSelectedDownloaded = state.selectedModelSpec in remaining
+                state.copy(
+                    downloadErrorModelSpec = if (state.downloadErrorModelSpec == spec) null else state.downloadErrorModelSpec,
+                    downloadErrorMessage = if (state.downloadErrorModelSpec == spec) null else state.downloadErrorMessage,
+                    isModelDownloaded = isSelectedDownloaded,
+                    sttModelDownloadState = if (isSelectedDownloaded) ModelDownloadState.Downloaded else ModelDownloadState.Idle
                 )
             }
         }
     }
 
-    fun deleteWhisperModel() {
-        viewModelScope.launch {
-            whisperManager.deleteModel()
-            userPreferencesManager.setWhisperModel("NONE")
-            _uiState.value = _uiState.value.copy(
-                isModelDownloaded = false,
-                sttModelDownloadState = ModelDownloadState.Idle
+    fun cancelModelDownload() {
+        downloadCancelledByUser = true
+        whisperManager.cancelDownload()
+        _uiState.update {
+            it.copy(
+                downloadingModelSpec = null,
+                downloadProgress = null,
+                downloadErrorModelSpec = null,
+                downloadErrorMessage = null,
+                sttModelDownloadState = if (it.isModelDownloaded) ModelDownloadState.Downloaded else ModelDownloadState.Idle
             )
         }
-    }
-
-    fun cancelModelDownload() {
-        _uiState.value = _uiState.value.copy(
-            sttModelDownloadState = ModelDownloadState.Idle,
-            downloadProgress = null
-        )
     }
 
     fun initiateDeleteAllJournals() {

@@ -23,7 +23,9 @@ object WhisperLib {
         audioSamples: FloatArray,
         numThreads: Int,
         language: String = "auto",
+        initialPrompt: String? = null,
         callback: SegmentCallback? = null
     ): String
+    external fun getLastDetectedLanguage(contextPtr: Long): String
     external fun freeContext(contextPtr: Long)
 }

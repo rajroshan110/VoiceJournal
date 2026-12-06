@@ -1,36 +1,16 @@
 #include <jni.h>
 #include <string>
 #include <vector>
-#include <unordered_set>
-#include <algorithm>
-#include <utility>
+#include <cstring>
 #include <chrono>
+#include <new>
+#include <exception>
 #include <android/log.h>
-#include "whisper/whisper.h"
+#include "whisper.h"
 
 #define LOG_TAG "WhisperJNI"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
-
-// Configurable Hindi Language Group
-static const std::unordered_set<std::string> HINDI_LANGUAGE_GROUP = {
-    "hi", // Hindi
-    "ur"  // Urdu
-};
-
-// Routing Logic:
-// 1. If detected is "en" -> "en"
-// 2. If detected is in HINDI_LANGUAGE_GROUP ("hi", "ur", etc.) -> "hi"
-// 3. Any other detected language -> "unsupported" (Return unsupported language error)
-static std::string routeTargetLanguage(const std::string &detected_code) {
-    if (detected_code == "en") {
-        return "en";
-    }
-    if (HINDI_LANGUAGE_GROUP.count(detected_code) > 0) {
-        return "hi";
-    }
-    return "unsupported";
-}
 
 // Safe conversion from standard UTF-8 C++ string to Java String (handles 4-byte UTF-8, emojis, and invalid sequences without JNI abort)
 static jstring createJavaStringFromUtf8(JNIEnv *env, const char *bytes, size_t len) {
@@ -108,12 +88,21 @@ struct CallbackData {
 extern "C"
 JNIEXPORT jlong JNICALL
 Java_dev_voicejournal_transcription_WhisperLib_initContext(JNIEnv *env, jobject thiz, jstring model_path) {
+    if (model_path == nullptr) {
+        LOGE("initContext failed: model_path is null");
+        return 0;
+    }
+
     auto start_time = std::chrono::high_resolution_clock::now();
     const char *path = env->GetStringUTFChars(model_path, nullptr);
-    LOGI("=== JNI initContext Called ===");
+    if (path == nullptr) {
+        LOGE("initContext failed: GetStringUTFChars returned nullptr");
+        return 0;
+    }
+
+    LOGI("=== JNI initContext Called (whisper.cpp %s) ===", whisper_version());
     LOGI("Model Path: %s", path);
 
-    // 1. Verify C++ Compiler & CPU Vectorization Features
 #ifdef __OPTIMIZE__
     LOGI("Build Verification: C++ Compiler Optimization = ENABLED (__OPTIMIZE__)");
 #else
@@ -142,7 +131,7 @@ Java_dev_voicejournal_transcription_WhisperLib_initContext(JNIEnv *env, jobject 
 
     whisper_context_params cparams = whisper_context_default_params();
     struct whisper_context *ctx = whisper_init_from_file_with_params(path, cparams);
-    
+
     std::string path_str(path);
     env->ReleaseStringUTFChars(model_path, path);
 
@@ -161,8 +150,14 @@ Java_dev_voicejournal_transcription_WhisperLib_initContext(JNIEnv *env, jobject 
 extern "C"
 JNIEXPORT jstring JNICALL
 Java_dev_voicejournal_transcription_WhisperLib_fullTranscribe(
-    JNIEnv *env, jobject thiz, jlong context_ptr, jfloatArray audio_samples, jint num_threads, jstring language, jobject callback) {
-    auto jni_start = std::chrono::high_resolution_clock::now();
+    JNIEnv *env,
+    jobject thiz,
+    jlong context_ptr,
+    jfloatArray audio_samples,
+    jint num_threads,
+    jstring language,
+    jstring initial_prompt,
+    jobject callback) {
 
     struct whisper_context *ctx = reinterpret_cast<struct whisper_context *>(context_ptr);
     if (ctx == nullptr) {
@@ -175,10 +170,24 @@ Java_dev_voicejournal_transcription_WhisperLib_fullTranscribe(
         return createJavaStringFromUtf8(env, "Error: Audio samples array is null");
     }
 
-    const char *lang_str = env->GetStringUTFChars(language, nullptr);
-    std::string req_lang = (lang_str != nullptr && strlen(lang_str) > 0) ? lang_str : "auto";
-    if (lang_str != nullptr) {
-        env->ReleaseStringUTFChars(language, lang_str);
+    std::string req_lang = "auto";
+    if (language != nullptr) {
+        const char *lang_str = env->GetStringUTFChars(language, nullptr);
+        if (lang_str != nullptr) {
+            if (std::strlen(lang_str) > 0) {
+                req_lang = lang_str;
+            }
+            env->ReleaseStringUTFChars(language, lang_str);
+        }
+    }
+
+    std::string prompt_str;
+    if (initial_prompt != nullptr) {
+        const char *p_str = env->GetStringUTFChars(initial_prompt, nullptr);
+        if (p_str != nullptr) {
+            prompt_str = p_str;
+            env->ReleaseStringUTFChars(initial_prompt, p_str);
+        }
     }
 
     jsize num_samples = env->GetArrayLength(audio_samples);
@@ -198,81 +207,28 @@ Java_dev_voicejournal_transcription_WhisperLib_fullTranscribe(
     LOGI("Requested Threads: %d", num_threads);
     LOGI("Requested Language Setting: '%s'", req_lang.c_str());
 
-    std::string detected_code = req_lang;
-    float top_prob = 0.0f;
-
     try {
-        // Automatic Language Detection Pipeline
-        if (req_lang == "auto") {
-            LOGI("Running automatic language detection...");
-            if (whisper_pcm_to_mel(ctx, samples, num_samples, num_threads) == 0) {
-                int max_lang_id = whisper_lang_max_id();
-                std::vector<float> lang_probs(max_lang_id + 1, 0.0f);
-                int det_id = whisper_lang_auto_detect(ctx, 0, num_threads, lang_probs.data());
-                if (det_id >= 0) {
-                    const char * det_str = whisper_lang_str(det_id);
-                    if (det_str != nullptr) {
-                        detected_code = det_str;
-                    }
-                    top_prob = lang_probs[det_id];
-
-                    // Collect and sort all language probabilities to log Top 5
-                    std::vector<std::pair<float, int>> sorted_langs;
-                    sorted_langs.reserve(max_lang_id + 1);
-                    for (int i = 0; i <= max_lang_id; ++i) {
-                        sorted_langs.push_back({lang_probs[i], i});
-                    }
-                    std::sort(sorted_langs.rbegin(), sorted_langs.rend());
-
-                    LOGI("=== Top 5 Detected Spoken Language Probabilities ===");
-                    for (int i = 0; i < 5 && i < (int)sorted_langs.size(); ++i) {
-                        float prob = sorted_langs[i].first;
-                        int lang_id = sorted_langs[i].second;
-                        const char * lstr = whisper_lang_str(lang_id);
-                        const char * fname = whisper_lang_str_full(lang_id);
-                        LOGI("  #%d: '%s' (%s) -> prob=%.4f (%.2f%%)",
-                             i + 1,
-                             (lstr ? lstr : "unknown"),
-                             (fname ? fname : "unknown"),
-                             prob,
-                             prob * 100.0f);
-                    }
-                } else {
-                    LOGE("whisper_lang_auto_detect failed!");
-                }
-            } else {
-                LOGE("whisper_pcm_to_mel failed during auto-detection!");
-            }
-        }
-
-        // Language Routing Logic (Hindi Group -> "hi", English -> "en", All Others -> "unsupported")
-        std::string final_lang = routeTargetLanguage(detected_code);
-
-        LOGI("Detected language: '%s' (prob=%.4f)", detected_code.c_str(), top_prob);
-        LOGI("Final language passed to whisper_full(): '%s'", final_lang.c_str());
-
-        if (final_lang == "unsupported") {
-            LOGE("Detected language '%s' is unsupported. Only English and Hindi are supported. Halting transcription.", detected_code.c_str());
-            env->ReleaseFloatArrayElements(audio_samples, samples, JNI_ABORT);
-            std::string err_msg = "Unsupported language detected (" + detected_code + ")";
-            return createJavaStringFromUtf8(env, err_msg);
-        }
-
         whisper_full_params params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
         params.greedy.best_of = 1;
         params.print_progress = false;
         params.print_special = false;
         params.print_realtime = false;
         params.print_timestamps = false;
-        params.translate = false; // Transcribe in native spoken script
-        params.language = final_lang.c_str();
+        params.translate = false;
+        params.language = req_lang.c_str();
         params.n_threads = num_threads;
-        params.no_context = true; // Phase 1: Disable past text context carryover
-        params.n_max_text_ctx = 0; // Phase 1: Zero max past text context tokens
+        params.no_context = false;
+        params.n_max_text_ctx = 16384;
+        params.temperature = 0.0f;
+        params.temperature_inc = 0.2f;
+        params.entropy_thold = 2.4f;
+        params.logprob_thold = -1.0f;
         params.suppress_blank = true;
-        params.suppress_non_speech_tokens = true;
-        params.temperature = 0.0f; // Deterministic greedy decoding
-        params.temperature_inc = 0.0f; // Phase 1: Disable temperature fallback loop
+        params.suppress_nst = true;
+
+        if (!prompt_str.empty()) {
+            params.initial_prompt = prompt_str.c_str();
+        }
 
         CallbackData cb_data;
         cb_data.env = env;
@@ -291,7 +247,7 @@ Java_dev_voicejournal_transcription_WhisperLib_fullTranscribe(
                     if (data && data->env && data->callback_obj && data->method_id) {
                         int n_segments = whisper_full_n_segments(ctx);
                         int start_idx = n_segments - n_new;
-                        std::string new_text = "";
+                        std::string new_text;
                         for (int i = start_idx; i < n_segments; ++i) {
                             const char *seg_text = whisper_full_get_segment_text(ctx, i);
                             if (seg_text != nullptr) {
@@ -316,7 +272,6 @@ Java_dev_voicejournal_transcription_WhisperLib_fullTranscribe(
             }
         }
 
-        // Measure Whisper Native Full Engine Inference Time
         auto infer_start = std::chrono::high_resolution_clock::now();
         int ret = whisper_full(ctx, params, samples, num_samples);
         auto infer_end = std::chrono::high_resolution_clock::now();
@@ -328,9 +283,13 @@ Java_dev_voicejournal_transcription_WhisperLib_fullTranscribe(
             return createJavaStringFromUtf8(env, "Error: Native transcription failed");
         }
 
-        LOGI("whisper_full Completed Successfully in %lld ms", (long long)infer_ms);
+        int detected_lang_id = whisper_full_lang_id(ctx);
+        const char *detected_lang_str = (detected_lang_id >= 0) ? whisper_lang_str(detected_lang_id) : nullptr;
+        LOGI("whisper_full Completed Successfully in %lld ms (language='%s')",
+             (long long)infer_ms,
+             detected_lang_str ? detected_lang_str : "unknown");
 
-        std::string result_text = "";
+        std::string result_text;
         int n_segments = whisper_full_n_segments(ctx);
         for (int i = 0; i < n_segments; ++i) {
             const char *text = whisper_full_get_segment_text(ctx, i);
@@ -363,6 +322,24 @@ Java_dev_voicejournal_transcription_WhisperLib_fullTranscribe(
         env->ReleaseFloatArrayElements(audio_samples, samples, JNI_ABORT);
         return createJavaStringFromUtf8(env, "Error: Unknown native transcription error");
     }
+}
+
+extern "C"
+JNIEXPORT jstring JNICALL
+Java_dev_voicejournal_transcription_WhisperLib_getLastDetectedLanguage(
+    JNIEnv *env,
+    jobject thiz,
+    jlong context_ptr) {
+    struct whisper_context *ctx = reinterpret_cast<struct whisper_context *>(context_ptr);
+    if (ctx == nullptr) {
+        return createJavaStringFromUtf8(env, "unknown");
+    }
+    int lang_id = whisper_full_lang_id(ctx);
+    const char *lang_str = (lang_id >= 0) ? whisper_lang_str(lang_id) : nullptr;
+    if (lang_str == nullptr) {
+        return createJavaStringFromUtf8(env, "unknown");
+    }
+    return createJavaStringFromUtf8(env, lang_str);
 }
 
 extern "C"

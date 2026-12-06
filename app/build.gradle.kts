@@ -28,7 +28,7 @@ android {
         }
         externalNativeBuild {
             cmake {
-                cppFlags("-O3", "-ffast-math", "-flto")
+                cppFlags("-std=c++17", "-O3")
                 arguments("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_ARM_NEON=TRUE")
             }
         }
@@ -68,6 +68,8 @@ android {
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }

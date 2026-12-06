@@ -18,6 +18,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,8 +27,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.*
@@ -53,6 +57,7 @@ import androidx.navigation.NavController
 import dev.voicejournal.ui.notedetail.components.AddItemSheet
 import dev.voicejournal.data.storage.MediaStorageManager
 import dev.voicejournal.domain.model.TagType
+import dev.voicejournal.transcription.model.WhisperLanguage
 import dev.voicejournal.ui.util.findActivity
 import dev.voicejournal.ui.designsystem.components.audio.UnifiedAudioPlayerBar
 import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
@@ -102,6 +107,7 @@ fun NoteDetailScreen(
     var showUnsavedPromptDialog by rememberSaveable { mutableStateOf(false) }
     var showDraftOrDiscardDialog by rememberSaveable { mutableStateOf(false) }
     var showDiscardRecordingConfirmDialog by rememberSaveable { mutableStateOf(false) }
+    var showTranscriptLanguagePicker by rememberSaveable { mutableStateOf(false) }
 
     fun handleExit() {
         if (trackSelectionState.isSelectionMode) {
@@ -902,6 +908,16 @@ fun NoteDetailScreen(
 
     // Generate Transcript Confirmation Dialog
     if (uiState.showTranscriptConfirmTrack != null) {
+        val activePendingLang = WhisperLanguage.fromCode(uiState.pendingTranscriptLanguageCode)
+        val pinnedLanguages = listOf(
+            WhisperLanguage.AUTO,
+            WhisperLanguage.ENGLISH,
+            WhisperLanguage.HINDI
+        )
+        val isCustomSelected = pinnedLanguages.none {
+            it.code.equals(activePendingLang.code, ignoreCase = true)
+        }
+
         AppAlertDialog(
             onDismissRequest = { viewModel.dismissTranscriptConfirmDialog() },
             title = {
@@ -913,11 +929,48 @@ fun NoteDetailScreen(
                 )
             },
             text = {
-                Text(
-                    text = "This will transcribe the audio locally on your device. No internet connection is required.",
-                    color = colors.textSecondary,
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.SpaceMd)) {
+                    Text(
+                        text = "Transcribes audio locally on your device using ${uiState.selectedModelSpec.displayName}. No internet connection is required.",
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)) {
+                        Text(
+                            text = "Language",
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs),
+                            verticalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)
+                        ) {
+                            pinnedLanguages.forEach { lang ->
+                                val isSelected = activePendingLang.code.equals(lang.code, ignoreCase = true)
+                                TranscriptLanguageChip(
+                                    label = lang.displayName,
+                                    selected = isSelected,
+                                    onClick = { viewModel.setPendingTranscriptLanguage(lang.code) }
+                                )
+                            }
+                            if (isCustomSelected) {
+                                TranscriptLanguageChip(
+                                    label = activePendingLang.displayName,
+                                    selected = true,
+                                    onClick = { showTranscriptLanguagePicker = true }
+                                )
+                            }
+                            TranscriptLanguageChip(
+                                label = "More...",
+                                selected = false,
+                                onClick = { showTranscriptLanguagePicker = true }
+                            )
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = { viewModel.confirmGenerateTranscript() }) {
@@ -941,11 +994,26 @@ fun NoteDetailScreen(
         )
     }
 
+    if (showTranscriptLanguagePicker) {
+        NoteDetailLanguagePickerDialog(
+            selectedLanguageCode = uiState.pendingTranscriptLanguageCode,
+            onLanguageSelected = { code ->
+                viewModel.setPendingTranscriptLanguage(code)
+                showTranscriptLanguagePicker = false
+            },
+            onDismiss = { showTranscriptLanguagePicker = false }
+        )
+    }
+
     // Whisper Model Download Prompt Dialog
     if (uiState.showModelDownloadPromptTrack != null) {
+        val activeSpec = uiState.selectedModelSpec
+        val sizeMb = (activeSpec.sizeBytes + 500_000L) / 1_000_000L
+        val isDownloading = uiState.isDownloadingModel || uiState.modelDownloadProgress != null
+
         AppAlertDialog(
             onDismissRequest = {
-                if (uiState.modelDownloadProgress == null) viewModel.dismissModelDownloadPrompt()
+                if (!isDownloading) viewModel.dismissModelDownloadPrompt()
             },
             title = {
                 Text(
@@ -958,28 +1026,42 @@ fun NoteDetailScreen(
             text = {
                 Column {
                     Text(
-                        text = "Whisper Base Q5 model (~59 MB - English & Hindi) is required for offline audio transcription. Would you like to download it now?",
+                        text = "${activeSpec.displayName} (~${sizeMb} MB) is required for offline audio transcription across 99 languages. Would you like to download it now?",
                         color = colors.textSecondary,
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    if (uiState.modelDownloadProgress != null) {
+                    if (isDownloading) {
                         Spacer(modifier = Modifier.height(Spacing.SpaceLg))
-                        LinearProgressIndicator(
-                            progress = { uiState.modelDownloadProgress ?: 0f },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = colors.primary
-                        )
-                        Spacer(modifier = Modifier.height(Spacing.SpaceX2s))
-                        Text(
-                            text = "Downloading: ${(uiState.modelDownloadProgress!! * 100).toInt()}%",
-                            color = colors.textSecondary,
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        val progress = uiState.modelDownloadProgress
+                        if (progress != null) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = colors.primary
+                            )
+                            Spacer(modifier = Modifier.height(Spacing.SpaceX2s))
+                            Text(
+                                text = "Downloading: ${(progress * 100).toInt()}%",
+                                color = colors.textSecondary,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = colors.primary
+                            )
+                            Spacer(modifier = Modifier.height(Spacing.SpaceX2s))
+                            Text(
+                                text = "Starting download...",
+                                color = colors.textSecondary,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     }
                 }
             },
             confirmButton = {
-                if (uiState.modelDownloadProgress == null) {
+                if (!isDownloading) {
                     TextButton(onClick = { viewModel.confirmDownloadModel() }) {
                         Text(
                             text = "Download",
@@ -991,7 +1073,16 @@ fun NoteDetailScreen(
                 }
             },
             dismissButton = {
-                if (uiState.modelDownloadProgress == null) {
+                if (isDownloading) {
+                    TextButton(onClick = { viewModel.cancelModelDownload() }) {
+                        Text(
+                            text = "Cancel",
+                            color = colors.error,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else {
                     TextButton(onClick = { viewModel.dismissModelDownloadPrompt() }) {
                         Text(
                             text = "Cancel",
@@ -1206,4 +1297,184 @@ fun NoteDetailScreen(
             }
         )
     }
+}
+
+@Composable
+private fun TranscriptLanguageChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = AppTheme.colors
+    val shape = RoundedCornerShape(Radius.RadiusPill)
+    Surface(
+        color = if (selected) colors.primaryContainer else colors.surfaceVariant,
+        shape = shape,
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = if (selected) colors.primary else colors.border
+        ),
+        modifier = Modifier
+            .clip(shape)
+            .clickable(onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) colors.primary else colors.textPrimary,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = Spacing.SpaceMd, vertical = 6.dp)
+        )
+    }
+}
+
+@Composable
+private fun NoteDetailLanguagePickerDialog(
+    selectedLanguageCode: String,
+    onLanguageSelected: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = AppTheme.colors
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val filteredLanguages = remember(searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            WhisperLanguage.ALL
+        } else {
+            WhisperLanguage.ALL.filter { lang ->
+                lang.displayName.lowercase().contains(q) ||
+                    (lang.nativeName?.lowercase()?.contains(q) == true) ||
+                    lang.code.lowercase().contains(q)
+            }
+        }
+    }
+
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Select Language",
+                color = colors.textPrimary,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = {
+                        Text(
+                            text = "Search 99 languages...",
+                            color = colors.textSecondary
+                        )
+                    },
+                    singleLine = true,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = colors.textSecondary
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Clear",
+                                    tint = colors.textSecondary
+                                )
+                            }
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.border,
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (filteredLanguages.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No matching languages",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textSecondary
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(filteredLanguages, key = { it.code }) { language ->
+                            val isSelected = language.code.equals(selectedLanguageCode, ignoreCase = true)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(Radius.RadiusSm))
+                                    .background(
+                                        if (isSelected) colors.primaryContainer.copy(alpha = 0.4f)
+                                        else colors.surfaceVariant.copy(alpha = 0.5f)
+                                    )
+                                    .clickable { onLanguageSelected(language.code) }
+                                    .padding(horizontal = Spacing.SpaceMd, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = language.displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (isSelected) colors.primary else colors.textPrimary,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                    if (!language.nativeName.isNullOrBlank() &&
+                                        language.nativeName != language.displayName
+                                    ) {
+                                        Text(
+                                            text = language.nativeName,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary
+                                        )
+                                    }
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Selected",
+                                        tint = colors.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(
+                    text = "Close",
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
+    )
 }
