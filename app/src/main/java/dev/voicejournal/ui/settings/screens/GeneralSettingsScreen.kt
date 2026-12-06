@@ -29,7 +29,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,9 +37,8 @@ import dev.voicejournal.domain.model.AudioFormat
 import dev.voicejournal.domain.model.InsightDateRangeMode
 import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
-import dev.voicejournal.transcription.model.DeviceCapabilityAdvisor
+import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.transcription.model.WhisperLanguage
-import dev.voicejournal.transcription.model.WhisperModelSpec
 import dev.voicejournal.ui.designsystem.components.buttons.AppPrimaryButton
 import dev.voicejournal.ui.designsystem.components.buttons.AppSecondaryOutlinedButton
 import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
@@ -61,9 +59,7 @@ fun GeneralSettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = AppTheme.colors
-    val context = LocalContext.current
     var modelPendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
-    var lowMemoryDownloadSpecId by rememberSaveable { mutableStateOf<String?>(null) }
     var showLanguagePickerDialog by rememberSaveable { mutableStateOf(false) }
 
     val selectedLanguage = remember(uiState.transcriptionLanguageCode) {
@@ -263,33 +259,23 @@ fun GeneralSettingsScreen(
                     Spacer(modifier = Modifier.height(Spacing.SpaceMd))
 
                     Column(verticalArrangement = Arrangement.spacedBy(Spacing.SpaceMd)) {
-                        WhisperModelSpec.entries.forEach { spec ->
+                        SttModelSpec.entries.forEach { spec ->
                             val isSelected = spec == uiState.selectedModelSpec
-                            val isRecommended = spec == uiState.recommendedModelSpec
                             val isDownloaded = spec in uiState.downloadedModels
                             val isDownloading = uiState.downloadingModelSpec == spec
                             val isAnotherDownloading = uiState.downloadingModelSpec != null && !isDownloading
                             val isError = uiState.downloadErrorModelSpec == spec
-                            val isLowMemory = DeviceCapabilityAdvisor.isLowMemoryWarning(context, spec)
 
-                            WhisperModelOptionCard(
+                            SttModelOptionCard(
                                 spec = spec,
                                 isSelected = isSelected,
-                                isRecommended = isRecommended,
                                 isDownloaded = isDownloaded,
                                 isDownloading = isDownloading,
                                 isAnotherDownloading = isAnotherDownloading,
                                 downloadProgress = if (isDownloading) uiState.downloadProgress ?: 0f else 0f,
                                 isError = isError,
-                                isLowMemory = isLowMemory,
                                 onSelect = { viewModel.selectWhisperModel(spec) },
-                                onDownload = {
-                                    if (isLowMemory) {
-                                        lowMemoryDownloadSpecId = spec.id
-                                    } else {
-                                        viewModel.downloadWhisperModel(spec)
-                                    }
-                                },
+                                onDownload = { viewModel.downloadWhisperModel(spec) },
                                 onCancelDownload = { viewModel.cancelModelDownload() },
                                 onDelete = { modelPendingDeleteId = spec.id }
                             )
@@ -355,6 +341,18 @@ fun GeneralSettingsScreen(
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                         color = colors.textSecondary
                     )
+                    if (uiState.isSpeechToTextEnabled &&
+                        !WhisperLanguage.isParakeetSupported(uiState.transcriptionLanguageCode) &&
+                        uiState.selectedModelSpec == SttModelSpec.PARAKEET_ULTRA &&
+                        SttModelSpec.WHISPER_SMALL in uiState.downloadedModels
+                    ) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Hindi & non-European languages automatically route to Whisper Small",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.primary
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.width(8.dp))
@@ -368,7 +366,7 @@ fun GeneralSettingsScreen(
         }
     }
 
-    WhisperModelSpec.fromId(modelPendingDeleteId)?.let { specToDelete ->
+    SttModelSpec.fromId(modelPendingDeleteId)?.let { specToDelete ->
         AppAlertDialog(
             onDismissRequest = { modelPendingDeleteId = null },
             title = {
@@ -408,42 +406,6 @@ fun GeneralSettingsScreen(
         )
     }
 
-    WhisperModelSpec.fromId(lowMemoryDownloadSpecId)?.let { riskySpec ->
-        AppAlertDialog(
-            onDismissRequest = { lowMemoryDownloadSpecId = null },
-            title = {
-                Text(
-                    text = "Low Memory Warning",
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
-                    color = colors.textPrimary,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Text(
-                    text = "${riskySpec.displayName} (${formatModelSizeMb(riskySpec.sizeBytes)}) is recommended for 6 GB+ RAM 64-bit devices and may run slowly or fail on constrained memory. Whisper Small (Q5) is recommended for this device.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textSecondary
-                )
-            },
-            confirmButton = {
-                AppPrimaryButton(
-                    onClick = {
-                        lowMemoryDownloadSpecId = null
-                        viewModel.downloadWhisperModel(riskySpec)
-                    }
-                ) {
-                    Text("Download Anyway")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { lowMemoryDownloadSpecId = null }) {
-                    Text("Cancel", color = colors.textSecondary)
-                }
-            }
-        )
-    }
-
     if (showLanguagePickerDialog) {
         WhisperLanguagePickerDialog(
             selectedLanguageCode = uiState.transcriptionLanguageCode,
@@ -460,16 +422,14 @@ private fun formatModelSizeMb(sizeBytes: Long): String =
     "~${(sizeBytes + 500_000L) / 1_000_000L} MB"
 
 @Composable
-private fun WhisperModelOptionCard(
-    spec: WhisperModelSpec,
+private fun SttModelOptionCard(
+    spec: SttModelSpec,
     isSelected: Boolean,
-    isRecommended: Boolean,
     isDownloaded: Boolean,
     isDownloading: Boolean,
     isAnotherDownloading: Boolean,
     downloadProgress: Float,
     isError: Boolean,
-    isLowMemory: Boolean,
     onSelect: () -> Unit,
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
@@ -477,10 +437,11 @@ private fun WhisperModelOptionCard(
 ) {
     val colors = AppTheme.colors
     val sizeLabel = formatModelSizeMb(spec.sizeBytes)
-    val description = when (spec) {
-        WhisperModelSpec.SMALL_Q5_1 -> "Fast & lightweight, works on all devices"
-        WhisperModelSpec.LARGE_V3_TURBO_Q5_0 -> "Highest accuracy for Hindi, English & 99 languages"
+    val badgeLabel = when (spec) {
+        SttModelSpec.PARAKEET_ULTRA -> "Best Speed • EN + 24 EU"
+        SttModelSpec.WHISPER_SMALL -> "Hindi + 99 Languages"
     }
+    val description = spec.subtitle
 
     Surface(
         shape = RoundedCornerShape(Radius.RadiusMd),
@@ -537,20 +498,18 @@ private fun WhisperModelOptionCard(
                         )
                     }
 
-                    if (isRecommended) {
-                        Spacer(modifier = Modifier.height(Spacing.SpaceX2s))
-                        Surface(
-                            color = colors.primary.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(Radius.RadiusPill)
-                        ) {
-                            Text(
-                                text = "Recommended",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.primary,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = Spacing.SpaceXs, vertical = 2.dp)
-                            )
-                        }
+                    Spacer(modifier = Modifier.height(Spacing.SpaceX2s))
+                    Surface(
+                        color = colors.primary.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(Radius.RadiusPill)
+                    ) {
+                        Text(
+                            text = badgeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = Spacing.SpaceXs, vertical = 2.dp)
+                        )
                     }
                 }
             }
@@ -560,32 +519,6 @@ private fun WhisperModelOptionCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textSecondary
             )
-
-            if (isLowMemory && isSelected) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            color = colors.error.copy(alpha = 0.10f),
-                            shape = RoundedCornerShape(Radius.RadiusSm)
-                        )
-                        .padding(horizontal = Spacing.SpaceXs, vertical = Spacing.SpaceX2s),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Warning,
-                        contentDescription = null,
-                        tint = colors.error,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(Spacing.SpaceX2s))
-                    Text(
-                        text = "Low memory device: may run slowly. Whisper Small (Q5) is safer.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.error
-                    )
-                }
-            }
 
             when {
                 isDownloading -> {

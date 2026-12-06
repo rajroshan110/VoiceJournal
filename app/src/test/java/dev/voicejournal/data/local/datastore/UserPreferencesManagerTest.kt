@@ -273,11 +273,11 @@ class UserPreferencesManagerTest {
         }
         assertEquals("NONE", manager.whisperModel.first())
 
-        // Valid v2 model IDs roundtrip accurately
-        manager.setWhisperModel("small-q5_1")
-        assertEquals("small-q5_1", manager.whisperModel.first())
+        // Valid SttModelSpec IDs roundtrip accurately
+        manager.setWhisperModel("parakeet-ultra-v3")
+        assertEquals("parakeet-ultra-v3", manager.whisperModel.first())
 
-        manager.setWhisperModel("large-v3-turbo-q5_0")
-        assertEquals("large-v3-turbo-q5_0", manager.whisperModel.first())
+        manager.setWhisperModel("whisper-small-q8_0")
+        assertEquals("whisper-small-q8_0", manager.whisperModel.first())
     }
 }
