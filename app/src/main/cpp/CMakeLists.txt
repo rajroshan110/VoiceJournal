@@ -7,20 +7,30 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-# Force static ggml build and disable OpenMP / host-native tuning for Android portability
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+# Enable dynamic ggml backend dispatch and disable OpenMP / host-native tuning for Android portability
+set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
+set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    set(GGML_CPU_ALL_VARIANTS ON CACHE BOOL "" FORCE)
+    set(GGML_LLAMAFILE ON CACHE BOOL "" FORCE)
+else()
+    set(GGML_CPU_ALL_VARIANTS OFF CACHE BOOL "" FORCE)
+    set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
+endif()
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
-set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
 set(GGML_CCACHE OFF CACHE BOOL "" FORCE)
+
+# Ensure ggml_add_backend_library (MODULE targets) outputs .so files into AGP's jniLibs directory
+if(CMAKE_LIBRARY_OUTPUT_DIRECTORY AND NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}")
+endif()
 
 # Global optimization flags (avoid -ffast-math so ggml isnan/isinf remain exact)
 add_compile_options(-O3 -DNDEBUG)
 
-# Safe Android 10+ (minSdk 29) CPU baseline flags; avoid forcing armv8.2-a+fp16 to prevent SIGILL on ARMv8.0 devices
-if(ANDROID_ABI STREQUAL "arm64-v8a")
-    add_compile_options(-march=armv8-a)
-elseif(ANDROID_ABI STREQUAL "armeabi-v7a")
+# Keep NEON enabled on 32-bit armeabi-v7a; arm64-v8a uses per-variant -march flags in ggml-cpu
+if(ANDROID_ABI STREQUAL "armeabi-v7a")
     add_compile_options(-mfpu=neon)
 endif()
 

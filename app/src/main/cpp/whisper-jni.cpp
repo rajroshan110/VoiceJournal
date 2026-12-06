@@ -3,9 +3,11 @@
 #include <vector>
 #include <cstring>
 #include <chrono>
+#include <mutex>
 #include <new>
 #include <exception>
 #include <android/log.h>
+#include "ggml-backend.h"
 #include "whisper.h"
 
 #define LOG_TAG "WhisperJNI"
@@ -79,6 +81,21 @@ static jstring createJavaStringFromUtf8(JNIEnv *env, const std::string &str) {
     return createJavaStringFromUtf8(env, str.data(), str.length());
 }
 
+static std::once_flag g_backend_init_once;
+
+static void whisperJniLogCallback(enum ggml_log_level level, const char * text, void * /*user_data*/) {
+    if (text == nullptr) return;
+    int prio = ANDROID_LOG_INFO;
+    if (level == GGML_LOG_LEVEL_ERROR) {
+        prio = ANDROID_LOG_ERROR;
+    } else if (level == GGML_LOG_LEVEL_WARN) {
+        prio = ANDROID_LOG_WARN;
+    } else if (level == GGML_LOG_LEVEL_DEBUG) {
+        prio = ANDROID_LOG_DEBUG;
+    }
+    __android_log_print(prio, LOG_TAG, "%s", text);
+}
+
 struct CallbackData {
     JNIEnv *env;
     jobject callback_obj;
@@ -87,13 +104,38 @@ struct CallbackData {
 
 extern "C"
 JNIEXPORT jlong JNICALL
-Java_dev_voicejournal_transcription_WhisperLib_initContext(JNIEnv *env, jobject thiz, jstring model_path) {
+Java_dev_voicejournal_transcription_WhisperLib_initContext(
+    JNIEnv *env,
+    jobject thiz,
+    jstring model_path,
+    jstring native_lib_dir) {
     if (model_path == nullptr) {
         LOGE("initContext failed: model_path is null");
         return 0;
     }
 
     auto start_time = std::chrono::high_resolution_clock::now();
+
+    std::string lib_dir_str;
+    if (native_lib_dir != nullptr) {
+        const char *dir_chars = env->GetStringUTFChars(native_lib_dir, nullptr);
+        if (dir_chars != nullptr) {
+            lib_dir_str = dir_chars;
+            env->ReleaseStringUTFChars(native_lib_dir, dir_chars);
+        }
+    }
+
+    std::call_once(g_backend_init_once, [&lib_dir_str]() {
+        whisper_log_set(whisperJniLogCallback, nullptr);
+        if (!lib_dir_str.empty()) {
+            LOGI("Loading ggml backends from: %s", lib_dir_str.c_str());
+            ggml_backend_load_all_from_path(lib_dir_str.c_str());
+        } else {
+            LOGI("Loading ggml backends from default search path");
+            ggml_backend_load_all();
+        }
+    });
+
     const char *path = env->GetStringUTFChars(model_path, nullptr);
     if (path == nullptr) {
         LOGE("initContext failed: GetStringUTFChars returned nullptr");
@@ -157,6 +199,7 @@ Java_dev_voicejournal_transcription_WhisperLib_fullTranscribe(
     jint num_threads,
     jstring language,
     jstring initial_prompt,
+    jstring vad_model_path,
     jobject callback) {
 
     struct whisper_context *ctx = reinterpret_cast<struct whisper_context *>(context_ptr);
@@ -190,6 +233,15 @@ Java_dev_voicejournal_transcription_WhisperLib_fullTranscribe(
         }
     }
 
+    std::string vad_str;
+    if (vad_model_path != nullptr) {
+        const char *v_str = env->GetStringUTFChars(vad_model_path, nullptr);
+        if (v_str != nullptr) {
+            vad_str = v_str;
+            env->ReleaseStringUTFChars(vad_model_path, v_str);
+        }
+    }
+
     jsize num_samples = env->GetArrayLength(audio_samples);
     if (num_samples <= 0) {
         LOGE("fullTranscribe failed: audio_samples array is empty!");
@@ -217,10 +269,10 @@ Java_dev_voicejournal_transcription_WhisperLib_fullTranscribe(
         params.translate = false;
         params.language = req_lang.c_str();
         params.n_threads = num_threads;
-        params.no_context = false;
-        params.n_max_text_ctx = 16384;
+        params.no_context = true;
+        params.n_max_text_ctx = 0;
         params.temperature = 0.0f;
-        params.temperature_inc = 0.2f;
+        params.temperature_inc = 0.0f;
         params.entropy_thold = 2.4f;
         params.logprob_thold = -1.0f;
         params.suppress_blank = true;
@@ -228,6 +280,12 @@ Java_dev_voicejournal_transcription_WhisperLib_fullTranscribe(
 
         if (!prompt_str.empty()) {
             params.initial_prompt = prompt_str.c_str();
+        }
+        if (!vad_str.empty()) {
+            params.vad = true;
+            params.vad_model_path = vad_str.c_str();
+            params.vad_params = whisper_vad_default_params();
+            LOGI("VAD enabled with model: %s", vad_str.c_str());
         }
 
         CallbackData cb_data;
@@ -288,6 +346,7 @@ Java_dev_voicejournal_transcription_WhisperLib_fullTranscribe(
         LOGI("whisper_full Completed Successfully in %lld ms (language='%s')",
              (long long)infer_ms,
              detected_lang_str ? detected_lang_str : "unknown");
+        whisper_print_timings(ctx);
 
         std::string result_text;
         int n_segments = whisper_full_n_segments(ctx);
