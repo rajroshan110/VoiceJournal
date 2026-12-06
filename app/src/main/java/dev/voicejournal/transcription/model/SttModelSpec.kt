@@ -52,7 +52,7 @@ enum class SttModelSpec(
             ModelFileSpec(
                 fileName = "tokens.txt",
                 expectedSizeBytes = 93_939L,
-                sha256 = null,
+                sha256 = "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
                 downloadUrl = "https://huggingface.co/erponce/sherpa-onnx-parakeet-ultra-tdt-0.6b-v3-int8/resolve/main/tokens.txt"
             )
         )

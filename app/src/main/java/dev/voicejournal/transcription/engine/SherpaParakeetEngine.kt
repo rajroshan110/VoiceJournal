@@ -166,15 +166,25 @@ class SherpaParakeetEngine private constructor(
         if (_downloadingModel.value == targetSpec) {
             cancelDownload()
         }
-        releaseContext()
-        val dir = modelDir
-        val deleted = if (dir.exists()) {
-            dir.deleteRecursively()
-        } else {
-            true
+        if (!mutex.tryLock()) {
+            pendingContextRelease = true
+            if (!mutex.tryLock()) {
+                return false
+            }
         }
-        refreshModelStates()
-        return deleted
+        return try {
+            releaseContextLocked()
+            val dir = modelDir
+            val deleted = if (dir.exists()) {
+                dir.deleteRecursively()
+            } else {
+                true
+            }
+            refreshModelStates()
+            deleted
+        } finally {
+            mutex.unlock()
+        }
     }
 
     private fun calculateSha256(file: File): String {

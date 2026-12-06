@@ -360,8 +360,10 @@ class WhisperModelIntegrityTest {
         assertEquals(2, WhisperEngine.calculateNumThreads(2))
         assertEquals(3, WhisperEngine.calculateNumThreads(3))
         assertEquals(4, WhisperEngine.calculateNumThreads(4))
-        assertEquals(4, WhisperEngine.calculateNumThreads(8))
-        assertEquals(4, WhisperEngine.calculateNumThreads(16))
+        assertEquals(5, WhisperEngine.calculateNumThreads(5))
+        assertEquals(6, WhisperEngine.calculateNumThreads(6))
+        assertEquals(6, WhisperEngine.calculateNumThreads(8))
+        assertEquals(6, WhisperEngine.calculateNumThreads(16))
     }
 
     @Test

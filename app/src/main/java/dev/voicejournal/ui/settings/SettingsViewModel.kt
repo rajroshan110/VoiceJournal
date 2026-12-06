@@ -430,7 +430,6 @@ class SettingsViewModel @Inject constructor(
     fun downloadWhisperModel(spec: SttModelSpec = _uiState.value.selectedModelSpec) {
         viewModelScope.launch {
             downloadCancelledByUser = false
-            whisperManager.selectModel(spec)
             _uiState.update {
                 it.copy(
                     downloadingModelSpec = spec,
@@ -442,6 +441,7 @@ class SettingsViewModel @Inject constructor(
             }
             val success = whisperManager.ensureModelDownloaded(spec)
             if (success) {
+                whisperManager.selectModel(spec)
                 _uiState.update {
                     it.copy(
                         downloadingModelSpec = null,
@@ -470,7 +470,9 @@ class SettingsViewModel @Inject constructor(
     fun deleteWhisperModel(spec: SttModelSpec = _uiState.value.selectedModelSpec) {
         viewModelScope.launch {
             whisperManager.deleteModel(spec)
-            val remaining = whisperManager.downloadedModels.value
+            val remaining = SttModelSpec.entries.filter {
+                it != spec && whisperManager.isModelDownloadedSync(it)
+            }
             if (spec == _uiState.value.selectedModelSpec) {
                 val fallback = remaining.firstOrNull()
                 if (fallback != null) {

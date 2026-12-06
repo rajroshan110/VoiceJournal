@@ -204,19 +204,29 @@ class WhisperEngine private constructor(
         if (_downloadingModel.value == targetSpec) {
             cancelDownload()
         }
-        releaseContext()
-        val targetFile = modelFileFor(targetSpec)
-        val tempFile = File(modelsDir, "${targetSpec.fileName}.tmp")
-        if (tempFile.exists()) {
-            tempFile.delete()
+        if (!mutex.tryLock()) {
+            pendingContextRelease = true
+            if (!mutex.tryLock()) {
+                return false
+            }
         }
-        val deleted = if (targetFile.exists()) {
-            targetFile.delete()
-        } else {
-            true
+        return try {
+            releaseContextLocked()
+            val targetFile = modelFileFor(targetSpec)
+            val tempFile = File(modelsDir, "${targetSpec.fileName}.tmp")
+            if (tempFile.exists()) {
+                tempFile.delete()
+            }
+            val deleted = if (targetFile.exists()) {
+                targetFile.delete()
+            } else {
+                true
+            }
+            refreshModelStates()
+            deleted
+        } finally {
+            mutex.unlock()
         }
-        refreshModelStates()
-        return deleted
     }
 
     override fun cancelDownload() {

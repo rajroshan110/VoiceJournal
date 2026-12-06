@@ -871,6 +871,7 @@ class NoteDetailViewModel internal constructor(
                     _uiState.update {
                         it.copy(
                             showModelDownloadPromptTrack = track,
+                            pendingTranscriptLanguageCode = lang,
                             targetDownloadModelSpec = effectiveSpec
                         )
                     }
@@ -971,6 +972,7 @@ class NoteDetailViewModel internal constructor(
         } else {
             _uiState.value = _uiState.value.copy(
                 showModelDownloadPromptTrack = track,
+                pendingTranscriptLanguageCode = lang,
                 targetDownloadModelSpec = effectiveSpec
             )
         }
