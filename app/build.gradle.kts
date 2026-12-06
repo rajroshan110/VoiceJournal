@@ -124,8 +124,9 @@ android {
         }
     }
     packaging {
-        if (isReleaseTaskRequested) {
-            jniLibs {
+        jniLibs {
+            useLegacyPackaging = true
+            if (isReleaseTaskRequested) {
                 excludes += listOf("**/x86/*.so", "**/x86_64/*.so")
             }
         }

@@ -136,6 +136,40 @@ Java_dev_voicejournal_transcription_WhisperLib_initContext(
         }
     });
 
+    ggml_backend_dev_t cpu_dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+    if (cpu_dev == nullptr) {
+        static std::mutex g_backend_fallback_mutex;
+        std::lock_guard<std::mutex> lock(g_backend_fallback_mutex);
+        cpu_dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+        if (cpu_dev == nullptr) {
+            LOGE("No CPU backend found after ggml_backend_load_all; attempting direct soname fallback");
+            static const char *kCpuBackendSonames[] = {
+                "libggml-cpu-android_armv8.6_1.so",
+                "libggml-cpu-android_armv8.2_2.so",
+                "libggml-cpu-android_armv8.2_1.so",
+                "libggml-cpu-android_armv8.0_1.so",
+                "libggml-cpu.so",
+            };
+            for (const char *soname : kCpuBackendSonames) {
+                if (ggml_backend_load(soname) != nullptr) {
+                    cpu_dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+                    if (cpu_dev != nullptr) {
+                        LOGI("Loaded fallback CPU backend via soname: %s", soname);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if (cpu_dev == nullptr) {
+        LOGE("initContext failed: no GGML CPU backend device available; aborting init to avoid SIGABRT");
+        return 0;
+    }
+
+    const char *cpu_desc = ggml_backend_dev_description(cpu_dev);
+    LOGI("GGML CPU backend loaded: %s", cpu_desc != nullptr ? cpu_desc : "unknown");
+
     const char *path = env->GetStringUTFChars(model_path, nullptr);
     if (path == nullptr) {
         LOGE("initContext failed: GetStringUTFChars returned nullptr");
