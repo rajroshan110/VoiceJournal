@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.voicejournal.ui.calendar.CalendarUtils
@@ -623,7 +624,7 @@ private fun LandscapeTimePicker(
                     ) {
                         Text(
                             text = h.toString(),
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             color = if (isSelected) colors.onPrimary else colors.textPrimary
                         )
@@ -650,7 +651,7 @@ private fun LandscapeTimePicker(
                     ) {
                         Text(
                             text = m.toString().padStart(2, '0'),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             color = if (isSelected) colors.onPrimary else colors.textPrimary
                         )

@@ -33,6 +33,10 @@ import dev.voicejournal.domain.usecase.SaveEntryUseCase
 import dev.voicejournal.domain.usecase.GenerateTranscriptUseCase
 import dev.voicejournal.transcription.AudioFileResolver
 import dev.voicejournal.transcription.engine.SpeechToTextEngine
+import dev.voicejournal.transcription.engine.SttFailureGuidance
+import dev.voicejournal.transcription.model.IndicConformerVariant
+import dev.voicejournal.transcription.model.SttModelSpec
+import kotlinx.coroutines.CancellationException
 import dev.voicejournal.ui.notedetail.components.MicFabState
 import dev.voicejournal.ui.notedetail.editor.engine.RichTextState
 import dev.voicejournal.ui.notedetail.editor.model.RichTextDocument
@@ -73,6 +77,13 @@ data class NoteSnapshot(
     val audioTrackPaths: List<String> = emptyList()
 )
 
+data class DownloadedModelOption(
+    val spec: SttModelSpec,
+    val indicVariant: IndicConformerVariant? = null,
+    val displayLabel: String,
+    val isActive: Boolean
+)
+
 data class NoteDetailUiState(
     val entryId: Long = -1L,
     val entry: JournalEntry? = null,
@@ -103,14 +114,52 @@ data class NoteDetailUiState(
     val audioTracks: List<AudioTrack> = emptyList(),
     val isTranscribing: Boolean = false,
     val transcribingTrackId: String? = null,
-    val showTranscriptConfirmTrack: AudioTrack? = null,
     val showModelDownloadPromptTrack: AudioTrack? = null,
+    val selectedModelSpec: SttModelSpec = SttModelSpec.PARAKEET_ULTRA,
+    val downloadedModels: Set<SttModelSpec> = emptySet(),
+    val targetDownloadModelSpec: SttModelSpec = SttModelSpec.PARAKEET_ULTRA,
+    val selectedIndicVariant: IndicConformerVariant = IndicConformerVariant.HI,
+    val downloadedIndicVariants: Set<IndicConformerVariant> = emptySet(),
+    val targetDownloadIndicVariant: IndicConformerVariant? = null,
     val isModelDownloaded: Boolean = false,
     val modelDownloadProgress: Float? = null,
+    val isDownloadingModel: Boolean = false,
     val hasUnsavedChanges: Boolean = false,
     val isDraft: Boolean = false,
+    val errorTitle: String? = null,
     val errorMessage: String? = null
-)
+) {
+    /**
+     * Lists all locally downloaded STT model options (and IndicConformer variants)
+     * for quick switching from the NoteDetail long-press model picker.
+     */
+    fun availableDownloadedModelOptions(): List<DownloadedModelOption> {
+        val options = mutableListOf<DownloadedModelOption>()
+        SttModelSpec.entries.forEach { spec ->
+            if (spec == SttModelSpec.INDIC_CONFORMER) {
+                downloadedIndicVariants
+                    .sortedBy { it.displayName }
+                    .forEach { variant ->
+                        options += DownloadedModelOption(
+                            spec = SttModelSpec.INDIC_CONFORMER,
+                            indicVariant = variant,
+                            displayLabel = "IndicConformer · ${variant.displayName} (${variant.code})",
+                            isActive = selectedModelSpec == SttModelSpec.INDIC_CONFORMER &&
+                                selectedIndicVariant == variant
+                        )
+                    }
+            } else if (spec in downloadedModels) {
+                options += DownloadedModelOption(
+                    spec = spec,
+                    indicVariant = null,
+                    displayLabel = spec.displayName,
+                    isActive = selectedModelSpec == spec
+                )
+            }
+        }
+        return options
+    }
+}
 
 @HiltViewModel
 class NoteDetailViewModel internal constructor(
@@ -174,6 +223,7 @@ class NoteDetailViewModel internal constructor(
     private val pendingFileDeletions = mutableSetOf<String>()
     private val pendingFileAdditions = mutableSetOf<String>()
     @Volatile private var isSaving = false
+    @Volatile private var isModelDownloadCancelled = false
 
     private var isInitialized = false
     private var loadedEntryId: Long? = null
@@ -216,7 +266,35 @@ class NoteDetailViewModel internal constructor(
                 _uiState.update { it.copy(isMoodEnabled = enabled) }
             }
         }
-        // Observe SpeechToTextEngine model download state and progress
+        // Observe SpeechToTextEngine selected model, downloaded models, and progress
+        viewModelScope.launch {
+            speechToTextEngine.selectedModel.collect { spec ->
+                _uiState.update { state ->
+                    state.copy(selectedModelSpec = spec)
+                }
+            }
+        }
+        viewModelScope.launch {
+            speechToTextEngine.downloadedModels.collect { downloaded ->
+                _uiState.update { state ->
+                    state.copy(downloadedModels = downloaded)
+                }
+            }
+        }
+        viewModelScope.launch {
+            generateTranscriptUseCase.selectedIndicVariant.collect { variant ->
+                _uiState.update { state ->
+                    state.copy(selectedIndicVariant = variant)
+                }
+            }
+        }
+        viewModelScope.launch {
+            speechToTextEngine.downloadedIndicVariants.collect { variants ->
+                _uiState.update { state ->
+                    state.copy(downloadedIndicVariants = variants)
+                }
+            }
+        }
         viewModelScope.launch {
             speechToTextEngine.isModelDownloaded.collect { downloaded ->
                 _uiState.update { it.copy(isModelDownloaded = downloaded) }
@@ -507,21 +585,40 @@ class NoteDetailViewModel internal constructor(
             }
             initialTags.add(Tag(name = initialTag, type = type))
         }
-        _uiState.value = NoteDetailUiState(
-            entryId = -1L,
-            entry = null,
-            createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis(),
-            micFabState = MicFabState.IDLE,
-            isRecording = false,
-            isPlaying = false,
-            titleText = "",
-            userText = "",
-            attachedImages = emptyList(),
-            tags = initialTags,
-            audioTracks = emptyList(),
-            hasUnsavedChanges = false
-        )
+        _uiState.update { current ->
+            NoteDetailUiState(
+                entryId = -1L,
+                entry = null,
+                createdAt = System.currentTimeMillis(),
+                updatedAt = System.currentTimeMillis(),
+                micFabState = MicFabState.IDLE,
+                isRecording = false,
+                isPlaying = false,
+                titleText = "",
+                userText = "",
+                attachedImages = emptyList(),
+                tags = initialTags,
+                allAvailableTags = current.allAvailableTags,
+                timeFormat = current.timeFormat,
+                isMarkdownEnabled = current.isMarkdownEnabled,
+                isSpeechToTextEnabled = current.isSpeechToTextEnabled,
+                isFolderEnabled = current.isFolderEnabled,
+                isTopicsEnabled = current.isTopicsEnabled,
+                isPeopleEnabled = current.isPeopleEnabled,
+                isMoodEnabled = current.isMoodEnabled,
+                audioTracks = emptyList(),
+                selectedModelSpec = current.selectedModelSpec,
+                downloadedModels = current.downloadedModels,
+                targetDownloadModelSpec = current.targetDownloadModelSpec,
+                selectedIndicVariant = current.selectedIndicVariant,
+                downloadedIndicVariants = current.downloadedIndicVariants,
+                targetDownloadIndicVariant = current.targetDownloadIndicVariant,
+                isModelDownloaded = current.isModelDownloaded,
+                modelDownloadProgress = current.modelDownloadProgress,
+                isDownloadingModel = current.isDownloadingModel,
+                hasUnsavedChanges = false
+            )
+        }
         initialSnapshot = createCurrentSnapshot()
     }
 
@@ -796,64 +893,187 @@ class NoteDetailViewModel internal constructor(
             if (!track.transcript.isNullOrEmpty()) {
                 _uiState.value = _uiState.value.copy(expandedTrackId = track.id)
             } else {
-                val isDownloaded = generateTranscriptUseCase.isModelDownloadedSync()
-                _uiState.value = _uiState.value.copy(isModelDownloaded = isDownloaded)
-                if (isDownloaded) {
-                    _uiState.value = _uiState.value.copy(showTranscriptConfirmTrack = track)
+                val targetSpec = _uiState.value.selectedModelSpec
+                val targetVariant = if (targetSpec == SttModelSpec.INDIC_CONFORMER) {
+                    _uiState.value.selectedIndicVariant
                 } else {
-                    _uiState.value = _uiState.value.copy(showModelDownloadPromptTrack = track)
+                    null
+                }
+                val isDownloaded = if (targetVariant != null) {
+                    generateTranscriptUseCase.isIndicVariantDownloadedSync(targetVariant)
+                } else {
+                    generateTranscriptUseCase.isModelDownloadedSync(targetSpec)
+                }
+                _uiState.update { it.copy(isModelDownloaded = isDownloaded) }
+                if (isDownloaded) {
+                    startTranscriptionForTrack(track)
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            showModelDownloadPromptTrack = track,
+                            targetDownloadModelSpec = targetSpec,
+                            targetDownloadIndicVariant = targetVariant
+                        )
+                    }
                 }
             }
         }
     }
 
-    fun confirmGenerateTranscript() {
-        val track = _uiState.value.showTranscriptConfirmTrack ?: return
-        _uiState.value = _uiState.value.copy(showTranscriptConfirmTrack = null)
-        startTranscriptionForTrack(track)
-    }
-
-    fun dismissTranscriptConfirmDialog() {
-        _uiState.value = _uiState.value.copy(showTranscriptConfirmTrack = null)
-    }
-
     fun confirmDownloadModel() {
-        val track = _uiState.value.showModelDownloadPromptTrack ?: return
+        val state = _uiState.value
+        val track = state.showModelDownloadPromptTrack ?: return
+        val targetSpec = state.targetDownloadModelSpec
+        val targetVariant = state.targetDownloadIndicVariant
+        isModelDownloadCancelled = false
+        _uiState.update { it.copy(isDownloadingModel = true) }
         viewModelScope.launch {
-            val success = generateTranscriptUseCase.ensureModelDownloaded()
-            _uiState.value = _uiState.value.copy(showModelDownloadPromptTrack = null, isModelDownloaded = success)
+            val success = if (targetSpec == SttModelSpec.INDIC_CONFORMER && targetVariant != null) {
+                generateTranscriptUseCase.ensureIndicVariantDownloaded(targetVariant)
+            } else {
+                generateTranscriptUseCase.ensureModelDownloaded(targetSpec)
+            }
+            val wasCancelled = isModelDownloadCancelled
+            _uiState.update {
+                it.copy(
+                    showModelDownloadPromptTrack = null,
+                    targetDownloadIndicVariant = null,
+                    isModelDownloaded = success,
+                    isDownloadingModel = false
+                )
+            }
             if (success) {
                 startTranscriptionForTrack(track)
-            } else {
-                _uiState.value = _uiState.value.copy(
-                    errorMessage = "Failed to download Whisper model. Please check network connection."
-                )
+            } else if (!wasCancelled) {
+                val modelLabel = if (targetSpec == SttModelSpec.INDIC_CONFORMER && targetVariant != null) {
+                    "IndicConformer — ${targetVariant.displayName}"
+                } else {
+                    targetSpec.displayName
+                }
+                _uiState.update {
+                    it.copy(
+                        errorMessage = "Failed to download $modelLabel. Please check network connection."
+                    )
+                }
             }
         }
     }
 
+    fun cancelModelDownload() {
+        isModelDownloadCancelled = true
+        speechToTextEngine.cancelDownload()
+        _uiState.update {
+            it.copy(
+                showModelDownloadPromptTrack = null,
+                modelDownloadProgress = null,
+                isDownloadingModel = false
+            )
+        }
+    }
+
     fun dismissModelDownloadPrompt() {
-        _uiState.value = _uiState.value.copy(showModelDownloadPromptTrack = null)
+        if (_uiState.value.isDownloadingModel) return
+        _uiState.update { it.copy(showModelDownloadPromptTrack = null) }
     }
 
     fun regenerateTranscriptForTrack(track: AudioTrack) {
         if (_uiState.value.isTranscribing) return
-        val isDownloaded = generateTranscriptUseCase.isModelDownloadedSync()
+        val targetSpec = _uiState.value.selectedModelSpec
+        val targetVariant = if (targetSpec == SttModelSpec.INDIC_CONFORMER) {
+            _uiState.value.selectedIndicVariant
+        } else {
+            null
+        }
+        val isDownloaded = if (targetVariant != null) {
+            generateTranscriptUseCase.isIndicVariantDownloadedSync(targetVariant)
+        } else {
+            generateTranscriptUseCase.isModelDownloadedSync(targetSpec)
+        }
         _uiState.value = _uiState.value.copy(isModelDownloaded = isDownloaded)
         if (isDownloaded) {
             startTranscriptionForTrack(track)
         } else {
-            _uiState.value = _uiState.value.copy(showModelDownloadPromptTrack = track)
+            _uiState.value = _uiState.value.copy(
+                showModelDownloadPromptTrack = track,
+                targetDownloadModelSpec = targetSpec,
+                targetDownloadIndicVariant = targetVariant
+            )
+        }
+    }
+
+    fun switchModelAndTranscribeTrack(
+        track: AudioTrack,
+        spec: SttModelSpec,
+        indicVariant: IndicConformerVariant? = null
+    ) {
+        if (_uiState.value.isTranscribing) return
+        viewModelScope.launch {
+            speechToTextEngine.selectModel(spec)
+            if (spec == SttModelSpec.INDIC_CONFORMER && indicVariant != null) {
+                speechToTextEngine.selectIndicVariant(indicVariant)
+            }
+            _uiState.update { state ->
+                state.copy(
+                    selectedModelSpec = spec,
+                    selectedIndicVariant = indicVariant ?: state.selectedIndicVariant
+                )
+            }
+            val isDownloaded = if (spec == SttModelSpec.INDIC_CONFORMER) {
+                val targetVariant = indicVariant ?: _uiState.value.selectedIndicVariant
+                generateTranscriptUseCase.isIndicVariantDownloadedSync(targetVariant)
+            } else {
+                generateTranscriptUseCase.isModelDownloadedSync(spec)
+            }
+            _uiState.update { it.copy(isModelDownloaded = isDownloaded) }
+            if (isDownloaded) {
+                startTranscriptionForTrack(track)
+            } else {
+                _uiState.update {
+                    it.copy(
+                        showModelDownloadPromptTrack = track,
+                        targetDownloadModelSpec = spec,
+                        targetDownloadIndicVariant = if (spec == SttModelSpec.INDIC_CONFORMER) {
+                            indicVariant ?: _uiState.value.selectedIndicVariant
+                        } else {
+                            null
+                        }
+                    )
+                }
+            }
         }
     }
 
     fun clearErrorMessage() {
-        _uiState.value = _uiState.value.copy(errorMessage = null)
+        _uiState.value = _uiState.value.copy(errorTitle = null, errorMessage = null)
+    }
+
+    private fun handleTrackTranscriptionFailure(trackId: String, throwable: Throwable) {
+        val state = _uiState.value
+        val updatedTracks = state.audioTracks.map { t ->
+            if (t.id == trackId) t.copy(isTranscriptionFailed = true) else t
+        }
+        val activeVariant = if (state.selectedModelSpec == SttModelSpec.INDIC_CONFORMER) {
+            state.selectedIndicVariant
+        } else {
+            null
+        }
+        val friendlyMessage = SttFailureGuidance.buildFailureMessage(
+            spec = state.selectedModelSpec,
+            indicVariant = activeVariant,
+            cause = throwable
+        )
+        _uiState.value = state.copy(
+            audioTracks = updatedTracks,
+            isTranscribing = false,
+            transcribingTrackId = null,
+            errorTitle = "Transcription Failed",
+            errorMessage = friendlyMessage
+        )
     }
 
     private fun startTranscriptionForTrack(track: AudioTrack) {
         val totalPipelineStart = System.currentTimeMillis()
-        Log.i("WhisperProfile", "=== [Pipeline Profiler] Starting Transcription User Request ===")
+        Log.i("SttProfile", "=== [Pipeline Profiler] Starting Transcription User Request ===")
 
         viewModelScope.launch {
             val initialTracks = _uiState.value.audioTracks.map { t ->
@@ -866,70 +1086,67 @@ class NoteDetailViewModel internal constructor(
                 audioTracks = initialTracks
             )
 
-            val rawPath = track.path
-            val resolvedFile = AudioFileResolver.resolveAudioFile(context, rawPath)
+            try {
+                val rawPath = track.path
+                val resolvedFile = AudioFileResolver.resolveAudioFile(context, rawPath)
 
-            if (resolvedFile == null || !resolvedFile.exists() || resolvedFile.length() == 0L) {
-                _uiState.value = _uiState.value.copy(
-                    isTranscribing = false,
-                    transcribingTrackId = null,
-                    errorMessage = "Audio file could not be accessed or contains no data."
+                if (resolvedFile == null || !resolvedFile.exists() || resolvedFile.length() == 0L) {
+                    _uiState.value = _uiState.value.copy(
+                        isTranscribing = false,
+                        transcribingTrackId = null,
+                        errorTitle = "Transcription Failed",
+                        errorMessage = "Audio file could not be accessed or contains no data."
+                    )
+                    return@launch
+                }
+
+                val result = generateTranscriptUseCase(
+                    audioFile = resolvedFile,
+                    language = "auto",
+                    onPartialResult = { liveText ->
+                        val updatedTracks = _uiState.value.audioTracks.map { t ->
+                            if (t.id == track.id) {
+                                t.copy(transcript = liveText, isTranscriptionFailed = false)
+                            } else t
+                        }
+                        _uiState.value = _uiState.value.copy(audioTracks = updatedTracks)
+                    }
                 )
-                return@launch
-            }
-
-            val result = generateTranscriptUseCase(
-                audioFile = resolvedFile,
-                language = null,
-                onPartialResult = { liveText ->
+                result.onSuccess { transcriptRes ->
                     val updatedTracks = _uiState.value.audioTracks.map { t ->
                         if (t.id == track.id) {
-                            t.copy(transcript = liveText, isTranscriptionFailed = false)
+                            t.copy(
+                                transcript = transcriptRes.text,
+                                transcriptCreatedAt = transcriptRes.createdAt,
+                                transcriptModel = transcriptRes.model,
+                                transcriptLanguage = transcriptRes.language,
+                                transcriptVersion = transcriptRes.version,
+                                isTranscriptionFailed = false
+                            )
                         } else t
                     }
-                    _uiState.value = _uiState.value.copy(audioTracks = updatedTracks)
-                }
-            )
-            result.onSuccess { transcriptRes ->
-                val updatedTracks = _uiState.value.audioTracks.map { t ->
-                    if (t.id == track.id) {
-                        t.copy(
-                            transcript = transcriptRes.text,
-                            transcriptCreatedAt = transcriptRes.createdAt,
-                            transcriptModel = transcriptRes.model,
-                            transcriptLanguage = transcriptRes.language,
-                            transcriptVersion = transcriptRes.version,
-                            isTranscriptionFailed = false
-                        )
-                    } else t
-                }
-                _uiState.value = _uiState.value.copy(
-                    audioTracks = updatedTracks,
-                    isTranscribing = false,
-                    transcribingTrackId = null,
-                    expandedTrackId = track.id
-                )
-                updateUnsavedChangesState()
+                    _uiState.value = _uiState.value.copy(
+                        audioTracks = updatedTracks,
+                        isTranscribing = false,
+                        transcribingTrackId = null,
+                        expandedTrackId = track.id
+                    )
+                    updateUnsavedChangesState()
 
-                val totalPipelineTime = System.currentTimeMillis() - totalPipelineStart
-                Log.i("WhisperProfile", "=== [Pipeline Profiler] TOTAL PIPELINE ELAPSED TIME: ${totalPipelineTime}ms ===")
+                    val totalPipelineTime = System.currentTimeMillis() - totalPipelineStart
+                    Log.i("SttProfile", "=== [Pipeline Profiler] TOTAL PIPELINE ELAPSED TIME: ${totalPipelineTime}ms ===")
 
-                // Automatically persist transcript to database if entry exists
-                if (_uiState.value.entryId > 0) {
-                    saveCurrentEntryStateSilently()
+                    // Automatically persist transcript to database if entry exists
+                    if (_uiState.value.entryId > 0) {
+                        saveCurrentEntryStateSilently()
+                    }
+                }.onFailure { err ->
+                    handleTrackTranscriptionFailure(track.id, err)
                 }
-            }.onFailure { err ->
-                val updatedTracks = _uiState.value.audioTracks.map { t ->
-                    if (t.id == track.id) {
-                        t.copy(isTranscriptionFailed = true)
-                    } else t
-                }
-                _uiState.value = _uiState.value.copy(
-                    audioTracks = updatedTracks,
-                    isTranscribing = false,
-                    transcribingTrackId = null,
-                    errorMessage = "Transcription failed: ${err.message}"
-                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                handleTrackTranscriptionFailure(track.id, t)
             }
         }
     }

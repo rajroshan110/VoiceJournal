@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.voicejournal.ui.designsystem.components.buttons.AppCircleIconButton
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.tokens.IconSize
@@ -91,7 +92,7 @@ fun LinkActionPopup(
                     Text(
                         text = url,
                         color = colors.primary,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -112,7 +113,7 @@ fun LinkActionPopup(
                         Text(
                             text = "↗",
                             color = colors.primary,
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
                             fontWeight = FontWeight.Bold
                         )
                     }

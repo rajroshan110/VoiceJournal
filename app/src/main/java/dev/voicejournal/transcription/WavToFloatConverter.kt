@@ -8,7 +8,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 object WavToFloatConverter {
-    private const val TAG = "WhisperProfile"
+    private const val TAG = "SttProfile"
     private const val BUFFER_SIZE = 16 * 1024
 
     fun convertWavToFloatArray(file: File): FloatArray {

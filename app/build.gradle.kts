@@ -26,12 +26,6 @@ android {
         ksp {
             arg("room.schemaLocation", "$projectDir/schemas")
         }
-        externalNativeBuild {
-            cmake {
-                cppFlags("-O3", "-ffast-math", "-flto")
-                arguments("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_ARM_NEON=TRUE")
-            }
-        }
     }
 
     val signingProperties = Properties()
@@ -68,6 +62,8 @@ android {
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
@@ -116,14 +112,10 @@ android {
         compose = true
         buildConfig = true
     }
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-        }
-    }
     packaging {
-        if (isReleaseTaskRequested) {
-            jniLibs {
+        jniLibs {
+            useLegacyPackaging = true
+            if (isReleaseTaskRequested) {
                 excludes += listOf("**/x86/*.so", "**/x86_64/*.so")
             }
         }
@@ -161,12 +153,15 @@ dependencies {
     implementation(libs.coil.compose)
 
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.haze)
 
     implementation("androidx.biometric:biometric:1.2.0-alpha05")
+    implementation(files("libs/sherpa-onnx-2.0.3.aar"))
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("io.mockk:mockk:1.13.8")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.1")
     androidTestImplementation("androidx.test:core:1.6.1")

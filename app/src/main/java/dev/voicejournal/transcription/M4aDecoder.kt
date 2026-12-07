@@ -9,7 +9,7 @@ import java.io.File
 import java.nio.ByteOrder
 
 object M4aDecoder {
-    private const val TAG = "WhisperProfile"
+    private const val TAG = "SttProfile"
 
     private class ResizableFloatArray(initialCapacity: Int = 262144) {
         var data = FloatArray(initialCapacity.coerceAtLeast(1024))

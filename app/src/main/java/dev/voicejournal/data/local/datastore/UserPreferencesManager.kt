@@ -12,6 +12,7 @@ import dev.voicejournal.domain.model.AppLockMode
 import dev.voicejournal.domain.model.AppLockTimeout
 import dev.voicejournal.domain.model.AudioFormat
 import dev.voicejournal.domain.model.InsightDateRangeMode
+import dev.voicejournal.domain.model.NavigationBarConfig
 import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.ui.journal.components.SortOption
@@ -51,7 +52,8 @@ class UserPreferencesManager @Inject constructor(
 ) {
     companion object {
         val AUDIO_FORMAT = stringPreferencesKey("audio_format")
-        val WHISPER_MODEL = stringPreferencesKey("whisper_model")
+        val STT_MODEL = stringPreferencesKey("stt_model")
+        val INDIC_VARIANT_CODE = stringPreferencesKey("indic_variant_code")
         val APP_THEME_MODE = stringPreferencesKey("app_theme_mode")
         val SORT_OPTION = stringPreferencesKey("sort_option")
         val FOLDER_IS_GRID_VIEW = booleanPreferencesKey("folder_is_grid_view")
@@ -77,6 +79,18 @@ class UserPreferencesManager @Inject constructor(
         // Lockout State
         val PIN_FAILED_ATTEMPTS = intPreferencesKey("pin_failed_attempts")
         val PIN_LOCKOUT_END_TIME = longPreferencesKey("pin_lockout_end_time")
+
+        // Navigation Bar Preferences
+        val NAV_BAR_GLASS_ENABLED = booleanPreferencesKey("nav_bar_glass_enabled")
+        val NAV_BAR_GLASS_OPACITY = intPreferencesKey("nav_bar_glass_opacity")
+        val NAV_BAR_ROUND_GLASS = booleanPreferencesKey("nav_bar_round_glass")
+        val NAV_BAR_GLASS_EDGE = booleanPreferencesKey("nav_bar_glass_edge")
+        val NAV_BAR_BOTTOM_MARGIN_DP = intPreferencesKey("nav_bar_bottom_margin_dp")
+        val NAV_BAR_HEIGHT_PERCENT = intPreferencesKey("nav_bar_height_percent")
+        val NAV_BAR_MAX_WIDTH_PERCENT = intPreferencesKey("nav_bar_max_width_percent")
+        val NAV_BAR_BUTTON_SPACING_DP = intPreferencesKey("nav_bar_button_spacing_dp")
+        val NAV_BAR_DISABLE_AUTO_HIDE = booleanPreferencesKey("nav_bar_disable_auto_hide")
+        val NAV_BAR_TAB_SWIPE_ENABLED = booleanPreferencesKey("nav_bar_tab_swipe_enabled")
     }
 
     private val scope = CoroutineScope(Dispatchers.IO)
@@ -107,8 +121,12 @@ class UserPreferencesManager @Inject constructor(
         }
     }
 
-    val whisperModel: Flow<String> = dataStore.data.map { prefs ->
-        prefs[WHISPER_MODEL] ?: "NONE"
+    val sttModel: Flow<String> = dataStore.data.map { prefs ->
+        prefs[STT_MODEL]?.takeIf { it.isNotBlank() } ?: "NONE"
+    }
+
+    val indicVariantCode: Flow<String> = dataStore.data.map { prefs ->
+        prefs[INDIC_VARIANT_CODE]?.takeIf { it.isNotBlank() } ?: "hi"
     }
 
     val appThemeMode: StateFlow<AppThemeMode> = dataStore.data.map { prefs ->
@@ -303,6 +321,21 @@ class UserPreferencesManager @Inject constructor(
         prefs[PIN_LOCKOUT_END_TIME] ?: 0L
     }
 
+    val navigationBarConfig: Flow<NavigationBarConfig> = dataStore.data.map { prefs ->
+        NavigationBarConfig(
+            isGlassEnabled = prefs[NAV_BAR_GLASS_ENABLED] ?: NavigationBarConfig.DEFAULT_GLASS_ENABLED,
+            glassOpacityPercent = (prefs[NAV_BAR_GLASS_OPACITY] ?: NavigationBarConfig.DEFAULT_GLASS_OPACITY).coerceIn(0, 100),
+            isRoundGlass = prefs[NAV_BAR_ROUND_GLASS] ?: NavigationBarConfig.DEFAULT_ROUND_GLASS,
+            isGlassEdgeEnabled = prefs[NAV_BAR_GLASS_EDGE] ?: NavigationBarConfig.DEFAULT_GLASS_EDGE,
+            bottomMarginDp = (prefs[NAV_BAR_BOTTOM_MARGIN_DP] ?: NavigationBarConfig.DEFAULT_BOTTOM_MARGIN_DP).coerceIn(0, 50),
+            heightPercent = (prefs[NAV_BAR_HEIGHT_PERCENT] ?: NavigationBarConfig.DEFAULT_HEIGHT_PERCENT).coerceIn(70, 150),
+            maxWidthPercent = (prefs[NAV_BAR_MAX_WIDTH_PERCENT] ?: NavigationBarConfig.DEFAULT_MAX_WIDTH_PERCENT).coerceIn(40, 100),
+            buttonSpacingDp = (prefs[NAV_BAR_BUTTON_SPACING_DP] ?: NavigationBarConfig.DEFAULT_BUTTON_SPACING_DP).coerceIn(0, 80),
+            disableAutoHide = prefs[NAV_BAR_DISABLE_AUTO_HIDE] ?: NavigationBarConfig.DEFAULT_DISABLE_AUTO_HIDE,
+            enableTabSwipe = prefs[NAV_BAR_TAB_SWIPE_ENABLED] ?: NavigationBarConfig.DEFAULT_TAB_SWIPE_ENABLED
+        )
+    }.distinctUntilChanged()
+
     suspend fun setInsightDateRangeMode(mode: InsightDateRangeMode) {
         dataStore.edit { prefs ->
             prefs[INSIGHT_DATE_RANGE_MODE] = mode.name
@@ -315,9 +348,16 @@ class UserPreferencesManager @Inject constructor(
         }
     }
 
-    suspend fun setWhisperModel(model: String) {
+    suspend fun setSttModel(model: String) {
         dataStore.edit { prefs ->
-            prefs[WHISPER_MODEL] = model
+            prefs[STT_MODEL] = model
+        }
+    }
+
+    suspend fun setIndicVariantCode(code: String) {
+        val normalized = code.trim().lowercase().ifBlank { "hi" }
+        dataStore.edit { prefs ->
+            prefs[INDIC_VARIANT_CODE] = normalized
         }
     }
 
@@ -461,6 +501,74 @@ class UserPreferencesManager @Inject constructor(
     suspend fun setMoodEnabled(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[IS_MOOD_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setNavBarGlassEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[NAV_BAR_GLASS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setNavBarGlassOpacity(percent: Int) {
+        dataStore.edit { prefs ->
+            prefs[NAV_BAR_GLASS_OPACITY] = percent.coerceIn(0, 100)
+        }
+    }
+
+    suspend fun setNavBarRoundGlass(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[NAV_BAR_ROUND_GLASS] = enabled
+        }
+    }
+
+    suspend fun setNavBarGlassEdgeEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[NAV_BAR_GLASS_EDGE] = enabled
+        }
+    }
+
+    suspend fun setNavBarBottomMarginDp(marginDp: Int) {
+        dataStore.edit { prefs ->
+            prefs[NAV_BAR_BOTTOM_MARGIN_DP] = marginDp.coerceIn(0, 50)
+        }
+    }
+
+    suspend fun setNavBarHeightPercent(percent: Int) {
+        dataStore.edit { prefs ->
+            prefs[NAV_BAR_HEIGHT_PERCENT] = percent.coerceIn(70, 150)
+        }
+    }
+
+    suspend fun setNavBarMaxWidthPercent(percent: Int) {
+        dataStore.edit { prefs ->
+            prefs[NAV_BAR_MAX_WIDTH_PERCENT] = percent.coerceIn(40, 100)
+        }
+    }
+
+    suspend fun setNavBarButtonSpacingDp(spacingDp: Int) {
+        dataStore.edit { prefs ->
+            prefs[NAV_BAR_BUTTON_SPACING_DP] = spacingDp.coerceIn(0, 80)
+        }
+    }
+
+    suspend fun setNavBarDisableAutoHide(disabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[NAV_BAR_DISABLE_AUTO_HIDE] = disabled
+        }
+    }
+
+    suspend fun setNavBarTabSwipeEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[NAV_BAR_TAB_SWIPE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun resetNavBarSize() {
+        dataStore.edit { prefs ->
+            prefs[NAV_BAR_HEIGHT_PERCENT] = NavigationBarConfig.DEFAULT_HEIGHT_PERCENT
+            prefs[NAV_BAR_MAX_WIDTH_PERCENT] = NavigationBarConfig.DEFAULT_MAX_WIDTH_PERCENT
+            prefs[NAV_BAR_BUTTON_SPACING_DP] = NavigationBarConfig.DEFAULT_BUTTON_SPACING_DP
         }
     }
 

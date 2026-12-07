@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.tokens.Border
@@ -135,7 +136,7 @@ fun EditorToolbar(
                         ) {
                             Text(
                                 text = "¶ Body",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
                                 fontWeight = if (!isHeadingActive) FontWeight.Bold else FontWeight.Normal,
                                 color = colors.textPrimary,
                                 maxLines = 1,
@@ -165,7 +166,7 @@ fun EditorToolbar(
                             ) {
                                 Text(
                                     text = "H$level",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
                                     fontWeight = if (isLevelActive) FontWeight.Bold else FontWeight.Medium,
                                     color = colors.textPrimary,
                                     maxLines = 1,
@@ -257,7 +258,7 @@ fun EditorToolbar(
                         contentDescription = "Code",
                         onClick = { richTextState.toggleSpan(SpanType.Code) }
                     ) {
-                        Text("</>", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, color = colors.textPrimary, maxLines = 1, softWrap = false)
+                        Text("</>", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp), color = colors.textPrimary, maxLines = 1, softWrap = false)
                     }
 
                     ToolbarButton(
@@ -289,7 +290,7 @@ fun EditorToolbar(
                         contentDescription = "Bullet List",
                         onClick = { richTextState.toggleParagraph(ParagraphType.BulletList) }
                     ) {
-                        Text("•≡", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = colors.textPrimary, maxLines = 1, softWrap = false)
+                        Text("•≡", style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp), fontWeight = FontWeight.Bold, color = colors.textPrimary, maxLines = 1, softWrap = false)
                     }
 
                     ToolbarButton(
@@ -321,7 +322,7 @@ fun EditorToolbar(
                     ) {
                         Text(
                             text = headingButtonText,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
                             fontWeight = FontWeight.Bold,
                             color = colors.textPrimary,
                             maxLines = 1,

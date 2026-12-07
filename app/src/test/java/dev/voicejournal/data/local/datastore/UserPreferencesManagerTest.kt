@@ -236,4 +236,40 @@ class UserPreferencesManagerTest {
         assertFalse(isAllowedExternalUrl("   "))
         assertFalse(isAllowedExternalUrl("https://example.com\n"))
     }
+
+    @Test
+    fun sttModel_defaultsToNoneAndRoundtripsValidSpecs() = runBlocking {
+        val dataStore = PreferenceDataStoreFactory.create(
+            produceFile = { File(tmpFolder.newFolder(), "stt_model_prefs_test.preferences_pb") }
+        )
+        val manager = UserPreferencesManager(dataStore)
+
+        // Default when unset
+        assertEquals("NONE", manager.sttModel.first())
+        assertEquals("stt_model", UserPreferencesManager.STT_MODEL.name)
+
+        // Valid SttModelSpec IDs roundtrip accurately
+        listOf(
+            "parakeet-ultra-v3",
+            "indicconformer",
+            "hinglish-swift",
+            "sensevoice-small-int8"
+        ).forEach { modelId ->
+            manager.setSttModel(modelId)
+            assertEquals(modelId, manager.sttModel.first())
+        }
+    }
+
+    @Test
+    fun indicVariantCode_defaultsToHindiAndPersistsSelection() = runBlocking {
+        val manager = createPrefsManager()
+
+        assertEquals("hi", manager.indicVariantCode.first())
+
+        manager.setIndicVariantCode("ta")
+        assertEquals("ta", manager.indicVariantCode.first())
+
+        manager.setIndicVariantCode("mr")
+        assertEquals("mr", manager.indicVariantCode.first())
+    }
 }

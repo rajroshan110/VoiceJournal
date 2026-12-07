@@ -32,14 +32,15 @@ data class AppWindowInfo(
 )
 
 /**
- * Computes the proportional UI density scale factor relative to a 412dp reference phone.
+ * Computes the proportional UI density scale factor relative to a 360dp reference phone.
+ * Standard phones (>= 360dp) never down-scale below 1.0f; wider phones scale up proportionally.
  * Tablets / expanded screens (>= 600dp shortest width) keep native 1.0f density.
  */
 fun calculateUiScaleFactor(shortestWidthDp: Int): Float {
     return if (shortestWidthDp >= 600) {
         1.0f
     } else {
-        (shortestWidthDp.toFloat() / 412f).coerceIn(0.84f, 1.15f)
+        (shortestWidthDp.toFloat() / 360f).coerceIn(0.95f, 1.22f)
     }
 }
 
@@ -51,7 +52,7 @@ fun normalizeFontScale(rawFontScale: Float, shortestWidthDp: Int): Float {
     return if (shortestWidthDp >= 600) {
         rawFontScale.coerceIn(0.85f, 1.30f)
     } else {
-        rawFontScale.coerceIn(0.95f, 1.15f)
+        rawFontScale.coerceIn(0.95f, 1.18f)
     }
 }
 
@@ -76,7 +77,7 @@ fun computeAppWindowInfo(
         else -> AppWidthSizeClass.EXPANDED
     }
 
-    val isNarrowPhone = shortestWidthDp < 370
+    val isNarrowPhone = shortestWidthDp < 340
     val isCompactHeight = safeHeight < 640
     val isCompactLandscape = isLandscape && safeHeight < 480
     val isWideLayout = widthSizeClass != AppWidthSizeClass.COMPACT
@@ -100,8 +101,8 @@ fun computeAppWindowInfo(
 
 val LocalAppWindowInfo = staticCompositionLocalOf {
     computeAppWindowInfo(
-        screenWidthDp = 412,
-        screenHeightDp = 915,
+        screenWidthDp = 360,
+        screenHeightDp = 800,
         isLandscape = false,
         rawFontScale = 1.0f
     )

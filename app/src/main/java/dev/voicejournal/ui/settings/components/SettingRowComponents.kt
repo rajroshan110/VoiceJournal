@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.tokens.Spacing
 import dev.voicejournal.ui.settings.model.SearchResultItem
@@ -122,7 +123,7 @@ fun <T> SettingSegmentedRow(
                     Text(
                         text = subtitle,
                         color = colors.textSecondary,
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
                     )
                 }
             }
@@ -243,7 +244,7 @@ fun SettingToggleRow(
                 Text(
                     text = subtitle,
                     color = colors.textSecondary,
-                    style = MaterialTheme.typography.bodySmall
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
                 )
             }
 
@@ -312,7 +313,7 @@ fun DestructiveActionRow(
                 Text(
                     text = subtitle,
                     color = colors.textSecondary,
-                    style = MaterialTheme.typography.bodySmall
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
                 )
             }
         }
@@ -349,7 +350,7 @@ fun SettingSearchRow(
             Text(
                 text = item.title,
                 color = colors.textPrimary,
-                style = MaterialTheme.typography.titleSmall
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp)
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(

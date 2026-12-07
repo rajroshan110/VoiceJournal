@@ -23,6 +23,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -376,7 +377,7 @@ private fun TagCategoryCard(
             Text(
                 text = title,
                 color = colors.textPrimary,
-                style = MaterialTheme.typography.titleSmall
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp)
             )
             Spacer(modifier = Modifier.height(Spacing.SpaceMd))
 
@@ -384,7 +385,7 @@ private fun TagCategoryCard(
                 Text(
                     text = "No tags in this category yet",
                     color = colors.textSecondary,
-                    style = MaterialTheme.typography.bodySmall
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
                 )
             } else {
                 @OptIn(ExperimentalLayoutApi::class)

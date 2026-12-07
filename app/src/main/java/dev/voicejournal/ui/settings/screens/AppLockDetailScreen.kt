@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.voicejournal.domain.model.AppLockMode
 import dev.voicejournal.domain.model.AppLockTimeout
 import dev.voicejournal.ui.designsystem.components.buttons.AppCircleIconButton
@@ -169,7 +170,7 @@ fun AppLockDetailScreen(
 
         Text(
             text = "Keep your journal private by adding an extra layer of security",
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
             color = colors.textSecondary
         )
 
@@ -208,7 +209,7 @@ fun AppLockDetailScreen(
             icon = {
                 Text(
                     text = "***",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
                     color = colors.textPrimary,
                     fontWeight = FontWeight.Black
                 )
@@ -354,7 +355,7 @@ private fun AppLockOptionCard(
 
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
                 color = colors.textPrimary,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)

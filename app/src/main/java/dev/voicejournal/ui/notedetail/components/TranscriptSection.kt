@@ -5,8 +5,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,11 +22,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.voicejournal.ui.designsystem.motion.MotionSpecs
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.tokens.IconSize
@@ -40,13 +44,16 @@ import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
  * It is placed by the parent screen in a Row beside [UnifiedAudioPlayerBar];
  * it has no knowledge of playback state.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TranscriptionButton(
     isTranscribing: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null
 ) {
     val colors = AppTheme.colors
+    val haptic = LocalHapticFeedback.current
 
     Box(
         modifier = modifier
@@ -55,7 +62,17 @@ fun TranscriptionButton(
             .semantics {
                 this.contentDescription = if (isTranscribing) "Transcribing audio" else "Toggle or generate transcript"
             }
-            .clickable(enabled = !isTranscribing, role = Role.Button) { onClick() },
+            .combinedClickable(
+                enabled = !isTranscribing,
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick?.let { callback ->
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        callback()
+                    }
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         Box(
@@ -77,7 +94,7 @@ fun TranscriptionButton(
                 Text(
                     text = "Aa",
                     color = colors.onPrimary,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -128,11 +145,13 @@ fun TranscriptSection(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isTranscriptionFailed) {
+                    if (isTranscribing) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    } else if (isTranscriptionFailed) {
                         Text(
-                            text = "Failed in between",
+                            text = if (transcript.isNullOrEmpty()) "Unable to transcribe with active model" else "Failed in between",
                             color = colors.error,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                             fontWeight = FontWeight.SemiBold
                         )
                     } else {
@@ -179,7 +198,7 @@ fun TranscriptSection(
                     Text(
                         text = "Generating transcript...",
                         color = colors.textSecondary,
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
                     )
                 }
             }

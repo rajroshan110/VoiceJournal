@@ -2,41 +2,47 @@ package dev.voicejournal.ui.settings.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.voicejournal.domain.model.AudioFormat
 import dev.voicejournal.domain.model.InsightDateRangeMode
-import dev.voicejournal.domain.model.ModelDownloadState
 import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
-import dev.voicejournal.ui.designsystem.components.buttons.AppPrimaryButton
-import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
+import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.settings.SettingsUiState
 import dev.voicejournal.ui.settings.SettingsViewModel
 import dev.voicejournal.ui.settings.components.SettingSegmentedRow
 import dev.voicejournal.ui.settings.components.SettingToggleRow
 import dev.voicejournal.ui.settings.components.settingHighlight
-import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.theme.AppThemeMode
 
 @Composable
@@ -45,9 +51,6 @@ fun GeneralSettingsScreen(
     viewModel: SettingsViewModel,
     modifier: Modifier = Modifier
 ) {
-    val colors = AppTheme.colors
-    var showDeleteModelDialog by rememberSaveable { mutableStateOf(false) }
-
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -76,6 +79,65 @@ fun GeneralSettingsScreen(
             },
             modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "app_theme")
         )
+
+        // Navigation Bar
+        val colors = AppTheme.colors
+        val navConfig = uiState.navigationBarConfig
+        val navStyleLabel = if (navConfig.isGlassEnabled) "Glass capsule" else "Standard bar"
+        val navAutoHideLabel = if (navConfig.disableAutoHide) "Always visible" else "Auto-hide on"
+        val navSwipeLabel = if (navConfig.enableTabSwipe) " · Swipe on" else ""
+        Card(
+            colors = CardDefaults.cardColors(containerColor = colors.surface),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .settingHighlight(uiState.highlightedSettingKey == "navigation_bar")
+                .clickable { viewModel.setViewingNavigationBarDetail(true) }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(colors.secondaryBackground, shape = CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Menu,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(14.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Navigation bar",
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "$navStyleLabel · $navAutoHideLabel$navSwipeLabel",
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
+                    )
+                }
+
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = colors.textSecondary
+                )
+            }
+        }
 
         // Time Format
         val timeFormatSubtitle = when (uiState.timeFormat) {
@@ -173,207 +235,6 @@ fun GeneralSettingsScreen(
                 }
             },
             modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "audio_format")
-        )
-
-        // Local Speech-to-Text Model Section (Redesigned Clean Layout)
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colors.surface),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .settingHighlight(uiState.highlightedSettingKey == "whisper_model")
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .background(colors.secondaryBackground, shape = CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = null,
-                            tint = colors.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(14.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Speech-to-Text Model",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = if (uiState.isSpeechToTextEnabled) "Offline Whisper Base Q5 model" else "Offline transcription disabled",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    Switch(
-                        checked = uiState.isSpeechToTextEnabled,
-                        onCheckedChange = { viewModel.setSpeechToTextEnabled(it) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = colors.onPrimary,
-                            checkedTrackColor = colors.primary,
-                            uncheckedThumbColor = colors.textSecondary,
-                            uncheckedTrackColor = colors.surfaceVariant
-                        )
-                    )
-                }
-
-                if (uiState.isSpeechToTextEnabled) {
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    when (uiState.sttModelDownloadState) {
-                        is ModelDownloadState.Downloaded -> {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = colors.primary, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Model ready (59 MB)",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.textPrimary,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-
-                                TextButton(
-                                    onClick = { showDeleteModelDialog = true },
-                                    colors = ButtonDefaults.textButtonColors(contentColor = colors.error)
-                                ) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Delete Model", modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "Delete Model",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-                        is ModelDownloadState.Downloading -> {
-                            Column {
-                                LinearProgressIndicator(
-                                    progress = { uiState.downloadProgress ?: 0f },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = colors.primary
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Downloading... ${((uiState.downloadProgress ?: 0f) * 100).toInt()}%",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.textSecondary
-                                    )
-                                    TextButton(onClick = { viewModel.cancelModelDownload() }) {
-                                        Text(
-                                            text = "Cancel",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = colors.error
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        is ModelDownloadState.Error -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Warning, contentDescription = null, tint = colors.error)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                TextButton(onClick = { viewModel.downloadWhisperModel() }) {
-                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "Retry Download",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.primary
-                                    )
-                                }
-                            }
-                        }
-                        is ModelDownloadState.Idle -> {
-                            if (!uiState.isModelDownloaded) {
-                                AppPrimaryButton(
-                                    onClick = { viewModel.downloadWhisperModel() },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Download Whisper Base Q5 (59 MB)",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (showDeleteModelDialog) {
-        AppAlertDialog(
-            onDismissRequest = { showDeleteModelDialog = false },
-            title = {
-                Text(
-                    text = "Delete Speech-to-Text Model?",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.textPrimary,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Text(
-                    text = "This will remove the downloaded Whisper model (59 MB) from your device. You will need an internet connection to download it again for offline transcription.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textSecondary
-                )
-            },
-            confirmButton = {
-                AppPrimaryButton(
-                    onClick = {
-                        showDeleteModelDialog = false
-                        viewModel.deleteWhisperModel()
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.error,
-                        contentColor = colors.onPrimary
-                    )
-                ) {
-                    Text("Delete")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteModelDialog = false }) {
-                    Text("Cancel", color = colors.textSecondary)
-                }
-            }
         )
     }
 }

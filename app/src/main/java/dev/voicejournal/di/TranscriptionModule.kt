@@ -4,8 +4,8 @@ import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import dev.voicejournal.transcription.engine.HybridSpeechToTextEngine
 import dev.voicejournal.transcription.engine.SpeechToTextEngine
-import dev.voicejournal.transcription.engine.WhisperEngine
 import javax.inject.Singleton
 
 @Module
@@ -15,6 +15,6 @@ abstract class TranscriptionModule {
     @Binds
     @Singleton
     abstract fun bindSpeechToTextEngine(
-        whisperEngine: WhisperEngine
+        hybridEngine: HybridSpeechToTextEngine
     ): SpeechToTextEngine
 }

@@ -39,6 +39,8 @@ import dev.voicejournal.data.local.datastore.SecurityRecoveryReason
 import androidx.compose.runtime.rememberCoroutineScope
 import dev.voicejournal.domain.model.AppLockMode
 import dev.voicejournal.domain.model.AppLockTimeout
+import dev.voicejournal.domain.model.LocalNavigationBarConfig
+import dev.voicejournal.domain.model.NavigationBarConfig
 import dev.voicejournal.ui.theme.AppThemeMode
 import dev.voicejournal.ui.navigation.AppNavHost
 import dev.voicejournal.ui.designsystem.components.buttons.AppPrimaryButton
@@ -75,6 +77,7 @@ class MainActivity : FragmentActivity() {
             val isScreenPrivacyEnabled by userPreferencesManager.isScreenPrivacyEnabled.collectAsState(initial = false)
             val appLockConfig by userPreferencesManager.appLockConfig.collectAsState(initial = null)
             val securityRecoveryReason by userPreferencesManager.securityRecoveryReason.collectAsState(initial = SecurityRecoveryReason.NONE)
+            val navBarConfig by userPreferencesManager.navigationBarConfig.collectAsState(initial = NavigationBarConfig())
             val scope = rememberCoroutineScope()
 
             val currentConfig = appLockConfig
@@ -132,6 +135,7 @@ class MainActivity : FragmentActivity() {
             }
 
             VoiceTheme(themeMode = appThemeMode) {
+                CompositionLocalProvider(LocalNavigationBarConfig provides navBarConfig) {
                 if (securityRecoveryReason != SecurityRecoveryReason.NONE) {
                     AppAlertDialog(
                         onDismissRequest = {
@@ -233,6 +237,7 @@ class MainActivity : FragmentActivity() {
                         onEntryNavigated = { openEntryIdState.longValue = -1L },
                         modifier = Modifier.fillMaxSize()
                     )
+                }
                 }
             }
         }

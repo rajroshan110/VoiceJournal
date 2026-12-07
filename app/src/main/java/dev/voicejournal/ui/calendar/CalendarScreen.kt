@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -24,10 +25,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -40,9 +47,11 @@ import dev.voicejournal.ui.journal.components.FilterBar
 import dev.voicejournal.ui.journal.components.MoodFilterBottomSheet
 import dev.voicejournal.ui.journal.components.PeopleFilterBottomSheet
 import dev.voicejournal.ui.journal.components.TopicFilterBottomSheet
-import dev.voicejournal.ui.navigation.BottomNavBar
-import dev.voicejournal.ui.navigation.Screen
+import dev.voicejournal.ui.journal.components.rememberJournalFilterScrollState
+import kotlin.math.roundToInt
 import dev.voicejournal.domain.model.TagType
+import dev.voicejournal.ui.navigation.BottomNavScrollState
+import dev.voicejournal.ui.navigation.Screen
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.tokens.ComponentDimens
 import dev.voicejournal.ui.designsystem.tokens.Spacing
@@ -53,7 +62,11 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun CalendarScreen(
     navController: NavController,
+    bottomContentClearance: Dp,
+    bottomNavScrollState: BottomNavScrollState,
     isExpandedLayout: Boolean = false,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+    onScrollableChanged: (Boolean) -> Unit = {},
     viewModel: CalendarViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -63,7 +76,6 @@ fun CalendarScreen(
     }
 
     var activeSheet by rememberSaveable { mutableStateOf(ActiveSheet.NONE) }
-    val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
     val initialPage = remember {
@@ -123,89 +135,130 @@ fun CalendarScreen(
             uiState.filterState.selectedPeople.isNotEmpty() ||
             uiState.filterState.selectedMoods.isNotEmpty()
 
-    Scaffold(
-        containerColor = AppTheme.colors.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = { BottomNavBar(navController = navController) },
-        topBar = {
+    val dayListState = rememberLazyListState()
+    val canDayListScroll by remember {
+        derivedStateOf { dayListState.canScrollForward || dayListState.canScrollBackward }
+    }
+    LaunchedEffect(canDayListScroll) {
+        onScrollableChanged(canDayListScroll)
+    }
+
+    val hasFilterBar = uiState.isTopicsEnabled || uiState.isPeopleEnabled || uiState.isMoodEnabled
+    val isFilterCollapsible = !isCompactLandscape && hasFilterBar && canDayListScroll
+    val filterScrollState = rememberJournalFilterScrollState(
+        isEnabled = isFilterCollapsible,
+        isReducedMotion = isReducedMotion,
+        isAtTop = { dayListState.firstVisibleItemIndex == 0 && dayListState.firstVisibleItemScrollOffset == 0 }
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AppTheme.colors.background)
+            .nestedScroll(bottomNavScrollState.nestedScrollConnection)
+            .nestedScroll(filterScrollState.nestedScrollConnection)
+    ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(AppTheme.colors.background)
             ) {
-                MonthHeader(
-                    yearMonth = displayYearMonth,
-                    onPrevious = {
-                        val targetPage = (pagerState.targetPage - 1).coerceAtLeast(0)
-                        if (targetPage != pagerState.targetPage) {
-                            coroutineScope.launch {
-                                if (isReducedMotion) {
-                                    pagerState.scrollToPage(targetPage)
-                                } else {
-                                    pagerState.animateScrollToPage(targetPage)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .zIndex(1f)
+                        .background(AppTheme.colors.background)
+                ) {
+                    MonthHeader(
+                        yearMonth = displayYearMonth,
+                        onPrevious = {
+                            val targetPage = (pagerState.targetPage - 1).coerceAtLeast(0)
+                            if (targetPage != pagerState.targetPage) {
+                                coroutineScope.launch {
+                                    if (isReducedMotion) {
+                                        pagerState.scrollToPage(targetPage)
+                                    } else {
+                                        pagerState.animateScrollToPage(targetPage)
+                                    }
                                 }
                             }
-                        }
-                    },
-                    onNext = {
-                        val maxPage = CalendarUtils.getMaxPage()
-                        val targetPage = (pagerState.targetPage + 1).coerceAtMost(maxPage)
-                        if (targetPage != pagerState.targetPage) {
-                            coroutineScope.launch {
-                                if (isReducedMotion) {
-                                    pagerState.scrollToPage(targetPage)
-                                } else {
-                                    pagerState.animateScrollToPage(targetPage)
+                        },
+                        onNext = {
+                            val maxPage = CalendarUtils.getMaxPage()
+                            val targetPage = (pagerState.targetPage + 1).coerceAtMost(maxPage)
+                            if (targetPage != pagerState.targetPage) {
+                                coroutineScope.launch {
+                                    if (isReducedMotion) {
+                                        pagerState.scrollToPage(targetPage)
+                                    } else {
+                                        pagerState.animateScrollToPage(targetPage)
+                                    }
                                 }
                             }
-                        }
-                    },
-                    onDatePickerClick = { isDatePickerVisible = true },
-                    onTitleClick = {
-                        val now = LocalDate.now()
-                        viewModel.jumpToDate(now.year, now.monthValue, now.dayOfMonth)
-                    },
-                    filterContent = if (isCompactLandscape && (uiState.isTopicsEnabled || uiState.isPeopleEnabled || uiState.isMoodEnabled)) {
-                        {
-                            FilterBar(
-                                selectedTagsCount = uiState.filterState.selectedTags.size,
-                                selectedPeopleCount = uiState.filterState.selectedPeople.size,
-                                selectedMoodsCount = uiState.filterState.selectedMoods.size,
-                                isTopicsEnabled = uiState.isTopicsEnabled,
-                                isPeopleEnabled = uiState.isPeopleEnabled,
-                                isMoodEnabled = uiState.isMoodEnabled,
-                                onAllClick = { viewModel.clearAllFilters() },
-                                onTagsClick = { activeSheet = ActiveSheet.TAGS },
-                                onPeopleClick = { activeSheet = ActiveSheet.PEOPLE },
-                                onMoodClick = { activeSheet = ActiveSheet.MOOD }
-                            )
-                        }
-                    } else null
-                )
-                if (!isCompactLandscape && (uiState.isTopicsEnabled || uiState.isPeopleEnabled || uiState.isMoodEnabled)) {
-                    FilterBar(
-                        selectedTagsCount = uiState.filterState.selectedTags.size,
-                        selectedPeopleCount = uiState.filterState.selectedPeople.size,
-                        selectedMoodsCount = uiState.filterState.selectedMoods.size,
-                        isTopicsEnabled = uiState.isTopicsEnabled,
-                        isPeopleEnabled = uiState.isPeopleEnabled,
-                        isMoodEnabled = uiState.isMoodEnabled,
-                        onAllClick = { viewModel.clearAllFilters() },
-                        onTagsClick = { activeSheet = ActiveSheet.TAGS },
-                        onPeopleClick = { activeSheet = ActiveSheet.PEOPLE },
-                        onMoodClick = { activeSheet = ActiveSheet.MOOD }
+                        },
+                        onDatePickerClick = { isDatePickerVisible = true },
+                        onTitleClick = {
+                            val now = LocalDate.now()
+                            viewModel.jumpToDate(now.year, now.monthValue, now.dayOfMonth)
+                        },
+                        filterContent = if (isCompactLandscape && hasFilterBar) {
+                            {
+                                FilterBar(
+                                    selectedTagsCount = uiState.filterState.selectedTags.size,
+                                    selectedPeopleCount = uiState.filterState.selectedPeople.size,
+                                    selectedMoodsCount = uiState.filterState.selectedMoods.size,
+                                    isTopicsEnabled = uiState.isTopicsEnabled,
+                                    isPeopleEnabled = uiState.isPeopleEnabled,
+                                    isMoodEnabled = uiState.isMoodEnabled,
+                                    onAllClick = { viewModel.clearAllFilters() },
+                                    onTagsClick = { activeSheet = ActiveSheet.TAGS },
+                                    onPeopleClick = { activeSheet = ActiveSheet.PEOPLE },
+                                    onMoodClick = { activeSheet = ActiveSheet.MOOD }
+                                )
+                            }
+                        } else null
                     )
                 }
+                if (!isCompactLandscape && hasFilterBar) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .zIndex(0f)
+                            .clipToBounds()
+                            .layout { measurable, constraints ->
+                                val placeable = measurable.measure(constraints)
+                                filterScrollState.maxHeightPx = placeable.height.toFloat()
+                                val currentHeight = (placeable.height + filterScrollState.offsetPx.roundToInt())
+                                    .coerceAtLeast(0)
+                                layout(placeable.width, currentHeight) {
+                                    placeable.placeRelative(0, filterScrollState.offsetPx.roundToInt())
+                                }
+                            }
+                            .graphicsLayer {
+                                alpha = filterScrollState.visibleFraction
+                            }
+                    ) {
+                        FilterBar(
+                            selectedTagsCount = uiState.filterState.selectedTags.size,
+                            selectedPeopleCount = uiState.filterState.selectedPeople.size,
+                            selectedMoodsCount = uiState.filterState.selectedMoods.size,
+                            isTopicsEnabled = uiState.isTopicsEnabled,
+                            isPeopleEnabled = uiState.isPeopleEnabled,
+                            isMoodEnabled = uiState.isMoodEnabled,
+                            onAllClick = { viewModel.clearAllFilters() },
+                            onTagsClick = { activeSheet = ActiveSheet.TAGS },
+                            onPeopleClick = { activeSheet = ActiveSheet.PEOPLE },
+                            onMoodClick = { activeSheet = ActiveSheet.MOOD }
+                        )
+                    }
+                }
             }
-        }
-    ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .background(AppTheme.colors.background)
-        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(AppTheme.colors.background)
+            ) {
             if (isExpandedLayout) {
                 // Expanded / Medium Layout (Row - 50/50 Split)
                 Row(
@@ -246,7 +299,9 @@ fun CalendarScreen(
                                 navController.navigate(Screen.NoteDetail.createRoute(entryId))
                             },
                             onClearFiltersClick = { viewModel.clearAllFilters() },
-                            timeFormat = uiState.timeFormat
+                            timeFormat = uiState.timeFormat,
+                            listState = dayListState,
+                            bottomContentPadding = bottomContentClearance
                         )
                     }
                 }
@@ -261,7 +316,9 @@ fun CalendarScreen(
                     },
                     onClearFiltersClick = { viewModel.clearAllFilters() },
                     timeFormat = uiState.timeFormat,
-                    headerContent = {
+                    listState = dayListState,
+                    bottomContentPadding = bottomContentClearance,
+                        headerContent = {
                         CalendarMonthPager(
                             pagerState = pagerState,
                             selectedDate = uiState.selectedDate,
@@ -399,7 +456,7 @@ private fun CalendarDatePickerDialog(
                             Text(
                                 text = selectedDate.format(DateTimeFormatter.ofPattern("EEE,\nd MMM")),
                                 color = if (!isYearPickerVisible) colors.textPrimary else colors.textSecondary,
-                                style = MaterialTheme.typography.headlineSmall,
+                                style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.clickable { isYearPickerVisible = false }
                             )

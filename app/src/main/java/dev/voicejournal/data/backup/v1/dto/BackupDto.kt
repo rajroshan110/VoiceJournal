@@ -1,5 +1,6 @@
 package dev.voicejournal.data.backup.v1.dto
 
+import dev.voicejournal.domain.model.NavigationBarConfig
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -226,12 +227,14 @@ data class RecordingPreferences(
 }
 
 data class TranscriptionPreferences(
-    val whisperModel: String = "ggml-base-q5_1",
-    val speechToTextEnabled: Boolean = true
+    val sttModel: String = "parakeet-ultra-v3",
+    val speechToTextEnabled: Boolean = true,
+    val indicVariantCode: String = "hi"
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
-        put("whisper_model", whisperModel)
+        put("stt_model", sttModel)
         put("speech_to_text_enabled", speechToTextEnabled)
+        put("indic_variant_code", indicVariantCode)
     }
 }
 
@@ -308,6 +311,32 @@ data class TagOrganiserPreferences(
     }
 }
 
+data class NavigationBarPreferences(
+    val glassEnabled: Boolean = NavigationBarConfig.DEFAULT_GLASS_ENABLED,
+    val glassOpacityPercent: Int = NavigationBarConfig.DEFAULT_GLASS_OPACITY,
+    val roundGlass: Boolean = NavigationBarConfig.DEFAULT_ROUND_GLASS,
+    val glassEdgeEnabled: Boolean = NavigationBarConfig.DEFAULT_GLASS_EDGE,
+    val bottomMarginDp: Int = NavigationBarConfig.DEFAULT_BOTTOM_MARGIN_DP,
+    val heightPercent: Int = NavigationBarConfig.DEFAULT_HEIGHT_PERCENT,
+    val maxWidthPercent: Int = NavigationBarConfig.DEFAULT_MAX_WIDTH_PERCENT,
+    val buttonSpacingDp: Int = NavigationBarConfig.DEFAULT_BUTTON_SPACING_DP,
+    val disableAutoHide: Boolean = NavigationBarConfig.DEFAULT_DISABLE_AUTO_HIDE,
+    val tabSwipeEnabled: Boolean = NavigationBarConfig.DEFAULT_TAB_SWIPE_ENABLED
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("glass_enabled", glassEnabled)
+        put("glass_opacity_percent", glassOpacityPercent)
+        put("round_glass", roundGlass)
+        put("glass_edge_enabled", glassEdgeEnabled)
+        put("bottom_margin_dp", bottomMarginDp)
+        put("height_percent", heightPercent)
+        put("max_width_percent", maxWidthPercent)
+        put("button_spacing_dp", buttonSpacingDp)
+        put("disable_auto_hide", disableAutoHide)
+        put("tab_swipe_enabled", tabSwipeEnabled)
+    }
+}
+
 data class BackupPreferences(
     val schemaVersion: Int = 1,
     val recording: RecordingPreferences = RecordingPreferences(),
@@ -318,6 +347,7 @@ data class BackupPreferences(
     val security: SecurityPreferences = SecurityPreferences(),
     val dataManagement: DataManagementPreferences = DataManagementPreferences(),
     val tagOrganiser: TagOrganiserPreferences = TagOrganiserPreferences(),
+    val navigationBar: NavigationBarPreferences? = null,
     val extensions: Map<String, Any> = emptyMap()
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
@@ -330,6 +360,7 @@ data class BackupPreferences(
         put("security", security.toJson())
         put("data_management", dataManagement.toJson())
         put("tag_organiser", tagOrganiser.toJson())
+        navigationBar?.let { put("navigation_bar", it.toJson()) }
         put("extensions", JSONObject(extensions))
     }
 }

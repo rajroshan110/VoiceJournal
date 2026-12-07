@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.voicejournal.domain.usecase.TagMetric
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.theme.tabularNumbers
@@ -38,7 +39,7 @@ fun TopTagsCard(
         Text(
             text = "Top Tags",
             color = colors.textPrimary,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
             fontWeight = FontWeight.Bold
         )
 
@@ -108,7 +109,7 @@ fun TopTagsCard(
                         Text(
                             text = "${tag.count} ${if (tag.count == 1) "entry" else "entries"}",
                             color = colors.textSecondary,
-                            style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+                            style = MaterialTheme.typography.bodySmall.tabularNumbers().copy(fontSize = 13.sp),
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1
                         )

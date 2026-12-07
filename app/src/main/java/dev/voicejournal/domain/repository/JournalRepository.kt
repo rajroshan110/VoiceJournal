@@ -43,10 +43,10 @@ interface JournalRepository {
     suspend fun deleteTag(id: Long)
     
     val audioFormat: Flow<AudioFormat>
-    val whisperModel: Flow<String>
+    val sttModel: Flow<String>
     
     suspend fun setAudioFormat(format: AudioFormat)
-    suspend fun setWhisperModel(model: String)
+    suspend fun setSttModel(model: String)
 
     suspend fun refreshAndHealData()
 }

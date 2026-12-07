@@ -30,6 +30,8 @@ import dev.voicejournal.domain.model.AudioTrack
 import dev.voicejournal.domain.model.InsightDateRangeMode
 import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
+import dev.voicejournal.transcription.model.IndicConformerVariant
+import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.ui.journal.components.SortOption
 import dev.voicejournal.ui.theme.AppThemeMode
 import org.json.JSONArray
@@ -167,6 +169,7 @@ class BackupRestorer(
                     val imageAtts = entryAtts.filter { it.type == "image" }
 
                     var legacyAudioPath = ""
+                    var firstAudioMime: String? = null
                     var duration = 0L
                     var transcriptText: String? = null
                     var transcriptLang: String? = null
@@ -202,6 +205,7 @@ class BackupRestorer(
 
                         if (legacyAudioPath.isEmpty()) {
                             legacyAudioPath = relPath
+                            firstAudioMime = att.mimeType
                             duration = durationMs
                             transcriptText = tText
                             transcriptLang = tLang
@@ -219,13 +223,22 @@ class BackupRestorer(
                     val isArchived = bEntry.status == "archived"
                     val isDraft = bEntry.status == "draft"
 
+                    val inferredAudioFormat = if (
+                        firstAudioMime.equals("audio/mp4", ignoreCase = true) ||
+                        legacyAudioPath.endsWith(".m4a", ignoreCase = true)
+                    ) {
+                        AudioFormat.M4A_AAC_128KBPS.name
+                    } else {
+                        AudioFormat.WAV_16KHZ.name
+                    }
+
                     val entryEntity = JournalEntryEntity(
                         id = 0L,
                         createdAt = bEntry.createdAt,
                         updatedAt = bEntry.updatedAt,
                         title = bEntry.title,
                         audioPath = legacyAudioPath,
-                        audioFormat = "WAV_16KHZ",
+                        audioFormat = inferredAudioFormat,
                         duration = duration,
                         transcript = transcriptText,
                         transcriptCreatedAt = transcriptCreated,
@@ -370,9 +383,12 @@ class BackupRestorer(
         } catch (e: Exception) { AudioFormat.M4A_AAC_128KBPS }
         prefsManager.setAudioFormat(audioFormat)
 
-        // Whisper model & speech to text
-        if (p.transcription.whisperModel.isNotBlank()) {
-            prefsManager.setWhisperModel(p.transcription.whisperModel)
+        // STT model, indic variant & speech to text
+        SttModelSpec.fromId(p.transcription.sttModel)?.id?.let { resolvedModel ->
+            prefsManager.setSttModel(resolvedModel)
+        }
+        IndicConformerVariant.findByCode(p.transcription.indicVariantCode)?.code?.let { resolvedVariant ->
+            prefsManager.setIndicVariantCode(resolvedVariant)
         }
         prefsManager.setSpeechToTextEnabled(p.transcription.speechToTextEnabled)
 
@@ -422,6 +438,20 @@ class BackupRestorer(
         prefsManager.setTopicsEnabled(p.tagOrganiser.isTopicsEnabled)
         prefsManager.setPeopleEnabled(p.tagOrganiser.isPeopleEnabled)
         prefsManager.setMoodEnabled(p.tagOrganiser.isMoodEnabled)
+
+        // Navigation Bar (present in backups exported on versions supporting nav bar customization)
+        p.navigationBar?.let { nav ->
+            prefsManager.setNavBarGlassEnabled(nav.glassEnabled)
+            prefsManager.setNavBarGlassOpacity(nav.glassOpacityPercent)
+            prefsManager.setNavBarRoundGlass(nav.roundGlass)
+            prefsManager.setNavBarGlassEdgeEnabled(nav.glassEdgeEnabled)
+            prefsManager.setNavBarBottomMarginDp(nav.bottomMarginDp)
+            prefsManager.setNavBarHeightPercent(nav.heightPercent)
+            prefsManager.setNavBarMaxWidthPercent(nav.maxWidthPercent)
+            prefsManager.setNavBarButtonSpacingDp(nav.buttonSpacingDp)
+            prefsManager.setNavBarDisableAutoHide(nav.disableAutoHide)
+            prefsManager.setNavBarTabSwipeEnabled(nav.tabSwipeEnabled)
+        }
     }
 
     private fun canonicalDirPrefix(dir: File): String {

@@ -1,17 +1,13 @@
 # VoiceJournal Proguard / R8 Optimization & Obfuscation Rules
 
 # ==============================================================================
-# JNI & Whisper.cpp Bindings (CRITICAL)
+# JNI & Sherpa-ONNX Bindings (CRITICAL)
 # ==============================================================================
 -keepclasseswithmembernames class * {
     native <methods>;
 }
 
--keep class dev.voicejournal.transcription.WhisperLib { *; }
--keep interface dev.voicejournal.transcription.WhisperLib$* { *; }
--keepclassmembers class dev.voicejournal.transcription.WhisperLib$SegmentCallback {
-    public void onNewSegment(java.lang.String);
-}
+-keep class com.k2fsa.sherpa.onnx.** { *; }
 
 # ==============================================================================
 # Room SQLite Persistence

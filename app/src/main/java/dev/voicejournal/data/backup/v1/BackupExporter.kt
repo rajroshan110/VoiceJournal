@@ -4,8 +4,10 @@ import android.content.Context
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.voicejournal.BuildConfig
+import dev.voicejournal.data.backup.v1.dto.NavigationBarPreferences
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
 import dev.voicejournal.data.local.db.AppDatabase
+import dev.voicejournal.transcription.model.SttModelSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -64,7 +66,8 @@ class BackupExporter @Inject constructor(
 
             // 3. Collect DataStore preferences
             val audioFormat = prefsManager.audioFormat.first().name
-            val whisperModel = prefsManager.whisperModel.first()
+            val sttModel = SttModelSpec.fromId(prefsManager.sttModel.first())?.id ?: SttModelSpec.PARAKEET_ULTRA.id
+            val indicVariantCode = prefsManager.indicVariantCode.first()
             val themeMode = prefsManager.appThemeMode.first().name
             val timeFormat = prefsManager.timeFormat.first().name
             val startOfWeek = prefsManager.startOfWeek.first().name
@@ -82,6 +85,7 @@ class BackupExporter @Inject constructor(
             val isTopicsEnabled = prefsManager.isTopicsEnabled.first()
             val isPeopleEnabled = prefsManager.isPeopleEnabled.first()
             val isMoodEnabled = prefsManager.isMoodEnabled.first()
+            val navBarConfig = prefsManager.navigationBarConfig.first()
 
             val colorTheme = "Default"
             val autoTranscribe = true
@@ -93,7 +97,7 @@ class BackupExporter @Inject constructor(
             val attachmentsJsonStr = serializer.serializeAttachments(collectedMedia.map { it.attachment })
             val preferencesJsonStr = serializer.serializePreferences(
                 audioFormat = audioFormat,
-                whisperModel = whisperModel,
+                sttModel = sttModel,
                 themeMode = themeMode,
                 colorTheme = colorTheme,
                 timeFormat = timeFormat,
@@ -113,7 +117,20 @@ class BackupExporter @Inject constructor(
                 isNotesOrganisationEnabled = isNotesOrganisationEnabled,
                 isTopicsEnabled = isTopicsEnabled,
                 isPeopleEnabled = isPeopleEnabled,
-                isMoodEnabled = isMoodEnabled
+                isMoodEnabled = isMoodEnabled,
+                indicVariantCode = indicVariantCode,
+                navigationBar = NavigationBarPreferences(
+                    glassEnabled = navBarConfig.isGlassEnabled,
+                    glassOpacityPercent = navBarConfig.glassOpacityPercent,
+                    roundGlass = navBarConfig.isRoundGlass,
+                    glassEdgeEnabled = navBarConfig.isGlassEdgeEnabled,
+                    bottomMarginDp = navBarConfig.bottomMarginDp,
+                    heightPercent = navBarConfig.heightPercent,
+                    maxWidthPercent = navBarConfig.maxWidthPercent,
+                    buttonSpacingDp = navBarConfig.buttonSpacingDp,
+                    disableAutoHide = navBarConfig.disableAutoHide,
+                    tabSwipeEnabled = navBarConfig.enableTabSwipe
+                )
             )
 
             val entriesJsonBytes = entriesJsonStr.toByteArray(StandardCharsets.UTF_8)

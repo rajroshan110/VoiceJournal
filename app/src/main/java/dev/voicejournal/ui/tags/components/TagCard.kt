@@ -15,6 +15,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.voicejournal.domain.model.TagType
 import dev.voicejournal.ui.designsystem.components.menus.AppDropdownMenu
 import dev.voicejournal.ui.designsystem.components.menus.AppDropdownMenuItem
@@ -270,7 +271,7 @@ fun TagCardList(
                 modifier = Modifier.size(40.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Text(text = iconEmoji, style = MaterialTheme.typography.titleMedium)
+                    Text(text = iconEmoji, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp))
                 }
             }
 
