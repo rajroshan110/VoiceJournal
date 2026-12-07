@@ -433,6 +433,20 @@ class BackupRestorer(
         prefsManager.setTopicsEnabled(p.tagOrganiser.isTopicsEnabled)
         prefsManager.setPeopleEnabled(p.tagOrganiser.isPeopleEnabled)
         prefsManager.setMoodEnabled(p.tagOrganiser.isMoodEnabled)
+
+        // Navigation Bar (present in backups exported on versions supporting nav bar customization)
+        p.navigationBar?.let { nav ->
+            prefsManager.setNavBarGlassEnabled(nav.glassEnabled)
+            prefsManager.setNavBarGlassOpacity(nav.glassOpacityPercent)
+            prefsManager.setNavBarRoundGlass(nav.roundGlass)
+            prefsManager.setNavBarGlassEdgeEnabled(nav.glassEdgeEnabled)
+            prefsManager.setNavBarBottomMarginDp(nav.bottomMarginDp)
+            prefsManager.setNavBarHeightPercent(nav.heightPercent)
+            prefsManager.setNavBarMaxWidthPercent(nav.maxWidthPercent)
+            prefsManager.setNavBarButtonSpacingDp(nav.buttonSpacingDp)
+            prefsManager.setNavBarDisableAutoHide(nav.disableAutoHide)
+            prefsManager.setNavBarTabSwipeEnabled(nav.tabSwipeEnabled)
+        }
     }
 
     private fun canonicalDirPrefix(dir: File): String {

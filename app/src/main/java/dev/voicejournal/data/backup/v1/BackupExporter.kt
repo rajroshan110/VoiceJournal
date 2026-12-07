@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.voicejournal.BuildConfig
+import dev.voicejournal.data.backup.v1.dto.NavigationBarPreferences
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
 import dev.voicejournal.data.local.db.AppDatabase
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +85,7 @@ class BackupExporter @Inject constructor(
             val isTopicsEnabled = prefsManager.isTopicsEnabled.first()
             val isPeopleEnabled = prefsManager.isPeopleEnabled.first()
             val isMoodEnabled = prefsManager.isMoodEnabled.first()
+            val navBarConfig = prefsManager.navigationBarConfig.first()
 
             val colorTheme = "Default"
             val autoTranscribe = true
@@ -117,7 +119,19 @@ class BackupExporter @Inject constructor(
                 isPeopleEnabled = isPeopleEnabled,
                 isMoodEnabled = isMoodEnabled,
                 transcriptionLanguage = transcriptionLanguage,
-                indicVariantCode = indicVariantCode
+                indicVariantCode = indicVariantCode,
+                navigationBar = NavigationBarPreferences(
+                    glassEnabled = navBarConfig.isGlassEnabled,
+                    glassOpacityPercent = navBarConfig.glassOpacityPercent,
+                    roundGlass = navBarConfig.isRoundGlass,
+                    glassEdgeEnabled = navBarConfig.isGlassEdgeEnabled,
+                    bottomMarginDp = navBarConfig.bottomMarginDp,
+                    heightPercent = navBarConfig.heightPercent,
+                    maxWidthPercent = navBarConfig.maxWidthPercent,
+                    buttonSpacingDp = navBarConfig.buttonSpacingDp,
+                    disableAutoHide = navBarConfig.disableAutoHide,
+                    tabSwipeEnabled = navBarConfig.enableTabSwipe
+                )
             )
 
             val entriesJsonBytes = entriesJsonStr.toByteArray(StandardCharsets.UTF_8)

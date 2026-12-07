@@ -20,18 +20,26 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -42,8 +50,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.Share
 import dev.voicejournal.domain.model.Tag
 import dev.voicejournal.domain.model.TagType
+import dev.voicejournal.ui.designsystem.motion.NavigationMotion
 import dev.voicejournal.ui.journal.components.*
-import dev.voicejournal.ui.navigation.BottomNavBar
+import dev.voicejournal.ui.navigation.BottomNavScrollState
 import dev.voicejournal.ui.navigation.Screen
 import dev.voicejournal.ui.designsystem.components.buttons.AppCompactPillButton
 import dev.voicejournal.ui.designsystem.components.buttons.AppPrimaryButton
@@ -123,8 +132,12 @@ enum class ActiveSheet {
 @Composable
 fun JournalScreen(
     navController: NavController,
-    initialPerson: String? = null,
-    initialTag: String? = null,
+    bottomContentClearance: Dp,
+    bottomNavScrollState: BottomNavScrollState,
+    isActiveTab: Boolean = true,
+    reselectTrigger: Int = 0,
+    onOpenDrawer: () -> Unit = {},
+    onScrollableChanged: (Boolean) -> Unit = {},
     viewModel: JournalViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -133,7 +146,6 @@ fun JournalScreen(
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
     var activeSheet by rememberSaveable { mutableStateOf(ActiveSheet.NONE) }
@@ -175,14 +187,6 @@ fun JournalScreen(
 
     val listState = rememberLazyListState()
 
-    LaunchedEffect(initialPerson, initialTag) {
-        if (!initialPerson.isNullOrEmpty()) {
-            viewModel.setPersonFilter(initialPerson)
-        } else if (!initialTag.isNullOrEmpty()) {
-            viewModel.setTagFilter(initialTag)
-        }
-    }
-
     // Smooth sort repositioning with fluid animation ONLY when user changes sort option
     var prevSortOption by remember { mutableStateOf<SortOption?>(null) }
     LaunchedEffect(uiState.sortOption) {
@@ -208,11 +212,9 @@ fun JournalScreen(
                      uiState.filterState.selectedPeople.isNotEmpty() ||
                      uiState.filterState.selectedMoods.isNotEmpty()
 
-    // Handle back button presses for navigation drawer, selection mode, search bar, and filters
-    BackHandler(enabled = drawerState.isOpen || selectionState.isSelectionMode || uiState.isSearchActive || hasFilters) {
-        if (drawerState.isOpen) {
-            scope.launch { drawerState.close() }
-        } else if (selectionState.isSelectionMode) {
+    // Handle back button presses for selection mode, search bar, and filters when Journal tab is active
+    BackHandler(enabled = isActiveTab && (selectionState.isSelectionMode || uiState.isSearchActive || hasFilters)) {
+        if (selectionState.isSelectionMode) {
             viewModel.clearSelection()
         } else if (uiState.isSearchActive) {
             viewModel.toggleSearch()
@@ -289,122 +291,134 @@ fun JournalScreen(
     val windowInfo = AppTheme.windowInfo
     val isCompactLandscape = windowInfo.isCompactLandscape
     val isNarrowPhone = windowInfo.isNarrowPhone
+    val isReducedMotion = remember(context) { NavigationMotion.isReducedMotion(context) }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        gesturesEnabled = !selectionState.isSelectionMode,
-        drawerContent = {
-            JournalDrawerContent(
-                isFolderEnabled = uiState.isFolderEnabled,
-                onNavigateToArchive = {
-                    scope.launch { drawerState.close() }
-                    navController.navigate(Screen.Archive.route)
-                },
-                onNavigateToDraft = {
-                    scope.launch { drawerState.close() }
-                    navController.navigate(Screen.Draft.route)
-                },
-                onNavigateToFolders = {
-                    scope.launch { drawerState.close() }
-                    navController.navigate(Screen.Folders.route)
-                },
-                onNavigateToTags = {
-                    scope.launch { drawerState.close() }
-                    navController.navigate(Screen.Tags.route)
-                },
-                onNavigateToTrash = {
-                    scope.launch { drawerState.close() }
-                    navController.navigate(Screen.Trash.route)
-                },
-                onCloseDrawer = { scope.launch { drawerState.close() } }
-            )
+    val canListScroll by remember {
+        derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
+    }
+    LaunchedEffect(canListScroll) {
+        onScrollableChanged(canListScroll)
+    }
+
+    val hasFilterBar = uiState.isTopicsEnabled || uiState.isPeopleEnabled || uiState.isMoodEnabled
+    val isFilterCollapsible = !isCompactLandscape &&
+        hasFilterBar &&
+        !uiState.isSearchActive &&
+        !selectionState.isSelectionMode &&
+        uiState.feedState is FeedState.Success &&
+        canListScroll
+
+    val pullToRefreshState = rememberPullToRefreshState()
+    val filterScrollState = rememberJournalFilterScrollState(
+        isEnabled = isFilterCollapsible,
+        isReducedMotion = isReducedMotion,
+        isAtTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
+        isPullToRefreshActive = { pullToRefreshState.distanceFraction > 0f || uiState.isRefreshing }
+    )
+
+    LaunchedEffect(reselectTrigger) {
+        if (reselectTrigger > 0) {
+            filterScrollState.resetExpanded()
+            listState.animateScrollToItem(0)
         }
-    ) {
-        Scaffold(
-            containerColor = AppTheme.colors.background,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            topBar = {
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(AppTheme.colors.background)
+                .nestedScroll(bottomNavScrollState.nestedScrollConnection)
+                .nestedScroll(filterScrollState.nestedScrollConnection)
+        ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(AppTheme.colors.background)
                 ) {
-                    JournalHeader(
-                        isSearchActive = uiState.isSearchActive,
-                        searchQuery = uiState.searchQuery,
-                        currentSortOption = uiState.sortOption,
-                        onSearchToggle = { viewModel.toggleSearch() },
-                        onSearchQueryChange = { query -> viewModel.setSearchQuery(query) },
-                        onSortOptionSelect = { option -> viewModel.setSortOption(option) },
-                        onSettingsClick = { navController.navigate(Screen.Settings.route) },
-                        onMenuClick = { scope.launch { drawerState.open() } },
-                        isSelectionMode = selectionState.isSelectionMode,
-                        selectedCount = selectionState.selectedEntryIds.size,
-                        isNotesOrganisationEnabled = uiState.isNotesOrganisationEnabled,
-                        isFolderEnabled = uiState.isFolderEnabled,
-                        isTopicsEnabled = uiState.isTopicsEnabled,
-                        isPeopleEnabled = uiState.isPeopleEnabled,
-                        onCategorizeSelected = { showCategorizeSheet = true },
-                        onDeleteSelected = { showDeleteDialog = true },
-                        onClearSelection = { viewModel.clearSelection() },
-                        filterContent = if (isCompactLandscape && !uiState.isSearchActive && (uiState.isTopicsEnabled || uiState.isPeopleEnabled || uiState.isMoodEnabled)) {
-                            {
-                                FilterBar(
-                                    selectedTagsCount = uiState.filterState.selectedTags.size,
-                                    selectedPeopleCount = uiState.filterState.selectedPeople.size,
-                                    selectedMoodsCount = uiState.filterState.selectedMoods.size,
-                                    isTopicsEnabled = uiState.isTopicsEnabled,
-                                    isPeopleEnabled = uiState.isPeopleEnabled,
-                                    isMoodEnabled = uiState.isMoodEnabled,
-                                    onAllClick = { viewModel.clearAllFilters() },
-                                    onTagsClick = { activeSheet = ActiveSheet.TAGS },
-                                    onPeopleClick = { activeSheet = ActiveSheet.PEOPLE },
-                                    onMoodClick = { activeSheet = ActiveSheet.MOOD }
-                                )
-                            }
-                        } else null
-                    )
-                    if (!isCompactLandscape && (uiState.isTopicsEnabled || uiState.isPeopleEnabled || uiState.isMoodEnabled)) {
-                        FilterBar(
-                            selectedTagsCount = uiState.filterState.selectedTags.size,
-                            selectedPeopleCount = uiState.filterState.selectedPeople.size,
-                            selectedMoodsCount = uiState.filterState.selectedMoods.size,
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .zIndex(1f)
+                            .background(AppTheme.colors.background)
+                    ) {
+                        JournalHeader(
+                            isSearchActive = uiState.isSearchActive,
+                            searchQuery = uiState.searchQuery,
+                            currentSortOption = uiState.sortOption,
+                            onSearchToggle = { viewModel.toggleSearch() },
+                            onSearchQueryChange = { query -> viewModel.setSearchQuery(query) },
+                            onSortOptionSelect = { option -> viewModel.setSortOption(option) },
+                            onSettingsClick = { navController.navigate(Screen.Settings.route) },
+                            onMenuClick = onOpenDrawer,
+                            isSelectionMode = selectionState.isSelectionMode,
+                            selectedCount = selectionState.selectedEntryIds.size,
+                            isNotesOrganisationEnabled = uiState.isNotesOrganisationEnabled,
+                            isFolderEnabled = uiState.isFolderEnabled,
                             isTopicsEnabled = uiState.isTopicsEnabled,
                             isPeopleEnabled = uiState.isPeopleEnabled,
-                            isMoodEnabled = uiState.isMoodEnabled,
-                            onAllClick = { viewModel.clearAllFilters() },
-                            onTagsClick = { activeSheet = ActiveSheet.TAGS },
-                            onPeopleClick = { activeSheet = ActiveSheet.PEOPLE },
-                            onMoodClick = { activeSheet = ActiveSheet.MOOD }
+                            onCategorizeSelected = { showCategorizeSheet = true },
+                            onDeleteSelected = { showDeleteDialog = true },
+                            onClearSelection = { viewModel.clearSelection() },
+                            filterContent = if (isCompactLandscape && !uiState.isSearchActive && hasFilterBar) {
+                                {
+                                    FilterBar(
+                                        selectedTagsCount = uiState.filterState.selectedTags.size,
+                                        selectedPeopleCount = uiState.filterState.selectedPeople.size,
+                                        selectedMoodsCount = uiState.filterState.selectedMoods.size,
+                                        isTopicsEnabled = uiState.isTopicsEnabled,
+                                        isPeopleEnabled = uiState.isPeopleEnabled,
+                                        isMoodEnabled = uiState.isMoodEnabled,
+                                        onAllClick = { viewModel.clearAllFilters() },
+                                        onTagsClick = { activeSheet = ActiveSheet.TAGS },
+                                        onPeopleClick = { activeSheet = ActiveSheet.PEOPLE },
+                                        onMoodClick = { activeSheet = ActiveSheet.MOOD }
+                                    )
+                                }
+                            } else null
                         )
                     }
-                }
-            },
-            bottomBar = {
-                BottomNavBar(
-                    navController = navController,
-                    onJournalReselected = {
-                        scope.launch {
-                            listState.animateScrollToItem(0)
+                    if (!isCompactLandscape && hasFilterBar) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .zIndex(0f)
+                                .clipToBounds()
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints)
+                                    filterScrollState.maxHeightPx = placeable.height.toFloat()
+                                    val currentHeight = (placeable.height + filterScrollState.offsetPx.roundToInt())
+                                        .coerceAtLeast(0)
+                                    layout(placeable.width, currentHeight) {
+                                        placeable.placeRelative(0, filterScrollState.offsetPx.roundToInt())
+                                    }
+                                }
+                                .graphicsLayer {
+                                    alpha = filterScrollState.visibleFraction
+                                }
+                        ) {
+                            FilterBar(
+                                selectedTagsCount = uiState.filterState.selectedTags.size,
+                                selectedPeopleCount = uiState.filterState.selectedPeople.size,
+                                selectedMoodsCount = uiState.filterState.selectedMoods.size,
+                                isTopicsEnabled = uiState.isTopicsEnabled,
+                                isPeopleEnabled = uiState.isPeopleEnabled,
+                                isMoodEnabled = uiState.isMoodEnabled,
+                                onAllClick = { viewModel.clearAllFilters() },
+                                onTagsClick = { activeSheet = ActiveSheet.TAGS },
+                                onPeopleClick = { activeSheet = ActiveSheet.PEOPLE },
+                                onMoodClick = { activeSheet = ActiveSheet.MOOD }
+                            )
                         }
                     }
-                )
-            },
-            floatingActionButton = {
-                if (uiState.feedState !is FeedState.EmptyGlobal) {
-                    MicFab(
-                        onClick = { navController.navigate(Screen.NoteDetail.createRoute(-1L)) },
-                        modifier = Modifier.padding(bottom = Spacing.SpaceXs, end = Spacing.SpaceXs)
-                    )
                 }
-            }
-        ) { paddingValues ->
         PullToRefreshBox(
             isRefreshing = uiState.isRefreshing,
             onRefresh = { viewModel.refreshFeed() },
+            state = pullToRefreshState,
             modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
+                .weight(1f)
+                .fillMaxWidth()
                 .background(AppTheme.colors.background)
         ) {
             // Render State Matrix
@@ -420,7 +434,8 @@ fun JournalScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(Spacing.SpaceLg),
+                            .padding(Spacing.SpaceLg)
+                            .padding(bottom = bottomContentClearance),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -495,7 +510,8 @@ fun JournalScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(Spacing.Space2Xl),
+                            .padding(Spacing.Space2Xl)
+                            .padding(bottom = bottomContentClearance),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -567,7 +583,8 @@ fun JournalScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(Spacing.Space2Xl),
+                            .padding(Spacing.Space2Xl)
+                            .padding(bottom = bottomContentClearance),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -608,7 +625,7 @@ fun JournalScreen(
                 is FeedState.Success -> {
                     LazyColumn(
                         state = listState,
-                        contentPadding = PaddingValues(vertical = Spacing.SpaceX2s),
+                        contentPadding = PaddingValues(top = Spacing.SpaceX2s, bottom = bottomContentClearance),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         if (!uiState.permissionGranted) {
@@ -866,6 +883,6 @@ fun JournalScreen(
                 ActiveSheet.NONE -> {}
             }
         }
+        }
     }
-}
 }

@@ -3,6 +3,19 @@ package dev.voicejournal.ui.navigation
 import android.net.Uri
 
 sealed class Screen(val route: String) {
+    object MainTabs : Screen("MainTabs?tab={tab}&person={person}&tag={tag}&navNonce={navNonce}") {
+        fun createRoute(
+            tab: Int = 0,
+            person: String? = null,
+            tag: String? = null,
+            navNonce: Long = System.nanoTime()
+        ): String {
+            val params = mutableListOf("tab=$tab", "navNonce=$navNonce")
+            if (!person.isNullOrEmpty()) params.add("person=${Uri.encode(person)}")
+            if (!tag.isNullOrEmpty()) params.add("tag=${Uri.encode(tag)}")
+            return "MainTabs?${params.joinToString("&")}"
+        }
+    }
     object Journal : Screen("Journal?person={person}&tag={tag}") {
         fun createRoute(person: String? = null, tag: String? = null): String {
             val params = mutableListOf<String>()

@@ -13,10 +13,12 @@ import dev.voicejournal.data.backup.v1.dto.DataManagementPreferences
 import dev.voicejournal.data.backup.v1.dto.DisplayPreferences
 import dev.voicejournal.data.backup.v1.dto.EditorPreferences
 import dev.voicejournal.data.backup.v1.dto.GeneratorInfo
+import dev.voicejournal.data.backup.v1.dto.NavigationBarPreferences
 import dev.voicejournal.data.backup.v1.dto.RecordingPreferences
 import dev.voicejournal.data.backup.v1.dto.SecurityPreferences
 import dev.voicejournal.data.backup.v1.dto.TagOrganiserPreferences
 import dev.voicejournal.data.backup.v1.dto.TranscriptionPreferences
+import dev.voicejournal.domain.model.NavigationBarConfig
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -179,6 +181,22 @@ class BackupDeserializer {
         val secObj = root.optJSONObject("security") ?: JSONObject()
         val dmObj = root.optJSONObject("data_management") ?: JSONObject()
         val toObj = root.optJSONObject("tag_organiser") ?: JSONObject()
+        val navObj = root.optJSONObject("navigation_bar")
+
+        val navigationBarPrefs = navObj?.let {
+            NavigationBarPreferences(
+                glassEnabled = it.optBoolean("glass_enabled", NavigationBarConfig.DEFAULT_GLASS_ENABLED),
+                glassOpacityPercent = it.optInt("glass_opacity_percent", NavigationBarConfig.DEFAULT_GLASS_OPACITY),
+                roundGlass = it.optBoolean("round_glass", NavigationBarConfig.DEFAULT_ROUND_GLASS),
+                glassEdgeEnabled = it.optBoolean("glass_edge_enabled", NavigationBarConfig.DEFAULT_GLASS_EDGE),
+                bottomMarginDp = it.optInt("bottom_margin_dp", NavigationBarConfig.DEFAULT_BOTTOM_MARGIN_DP),
+                heightPercent = it.optInt("height_percent", NavigationBarConfig.DEFAULT_HEIGHT_PERCENT),
+                maxWidthPercent = it.optInt("max_width_percent", NavigationBarConfig.DEFAULT_MAX_WIDTH_PERCENT),
+                buttonSpacingDp = it.optInt("button_spacing_dp", NavigationBarConfig.DEFAULT_BUTTON_SPACING_DP),
+                disableAutoHide = it.optBoolean("disable_auto_hide", NavigationBarConfig.DEFAULT_DISABLE_AUTO_HIDE),
+                tabSwipeEnabled = it.optBoolean("tab_swipe_enabled", NavigationBarConfig.DEFAULT_TAB_SWIPE_ENABLED)
+            )
+        }
 
         return BackupPreferences(
             schemaVersion = root.optInt("schema_version", 1),
@@ -221,7 +239,8 @@ class BackupDeserializer {
                 isTopicsEnabled = toObj.optBoolean("is_topics_enabled", true),
                 isPeopleEnabled = toObj.optBoolean("is_people_enabled", true),
                 isMoodEnabled = toObj.optBoolean("is_mood_enabled", true)
-            )
+            ),
+            navigationBar = navigationBarPrefs
         )
     }
 }

@@ -1,6 +1,7 @@
 package dev.voicejournal.ui.folders
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -17,6 +18,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -25,7 +28,9 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import dev.voicejournal.domain.model.LocalNavigationBarConfig
 import dev.voicejournal.ui.components.getFolderIcon
+import dev.voicejournal.ui.designsystem.motion.NavigationMotion
 import dev.voicejournal.ui.components.getGridViewIcon
 import dev.voicejournal.ui.designsystem.components.SearchBar
 import dev.voicejournal.ui.designsystem.components.buttons.AppFab
@@ -36,8 +41,9 @@ import dev.voicejournal.ui.folders.components.FolderCardGrid
 import dev.voicejournal.ui.folders.components.FolderCardList
 import dev.voicejournal.ui.components.getListViewIcon
 import dev.voicejournal.ui.journal.components.LightboxDialog
-import dev.voicejournal.ui.navigation.BottomNavBar
+import dev.voicejournal.ui.navigation.BottomNavHostOverlay
 import dev.voicejournal.ui.navigation.Screen
+import dev.voicejournal.ui.navigation.rememberBottomNavScrollState
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -63,11 +69,38 @@ fun FoldersScreen(
         }
     }
 
-    Scaffold(
-        containerColor = colors.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = { BottomNavBar(navController = navController) },
-        topBar = {
+    val context = LocalContext.current
+    val navConfig = LocalNavigationBarConfig.current
+    val isReducedMotion = remember(context) { NavigationMotion.isReducedMotion(context) }
+    val bottomNavScrollState = rememberBottomNavScrollState(
+        disableAutoHide = navConfig.disableAutoHide || isSearchVisible,
+        isReducedMotion = isReducedMotion
+    )
+
+    BottomNavHostOverlay(
+        navController = navController,
+        scrollState = bottomNavScrollState,
+        floatingActionButton = {
+            val selectedFolder = uiState.selectedFolder
+            AppFab(
+                onClick = {
+                    if (selectedFolder == null) {
+                        viewModel.setCreateFolderDialogOpen(true)
+                    } else {
+                        navController.navigate(Screen.NoteDetail.createRoute(-1L, initialFolder = selectedFolder.name))
+                    }
+                }
+            ) {
+                Icon(imageVector = Icons.Default.Add, contentDescription = if (selectedFolder == null) "New Folder" else "New Note")
+            }
+        }
+    ) { bottomContentClearance ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.background)
+                .nestedScroll(bottomNavScrollState.nestedScrollConnection)
+        ) {
             Surface(
                 color = colors.background,
                 modifier = Modifier
@@ -156,28 +189,11 @@ fun FoldersScreen(
                     }
                 }
             }
-        },
-        floatingActionButton = {
-            val selectedFolder = uiState.selectedFolder
-            AppFab(
-                onClick = {
-                    if (selectedFolder == null) {
-                        viewModel.setCreateFolderDialogOpen(true)
-                    } else {
-                        navController.navigate(Screen.NoteDetail.createRoute(-1L, initialFolder = selectedFolder.name))
-                    }
-                },
-                modifier = Modifier.padding(bottom = 8.dp, end = 8.dp)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
             ) {
-                Icon(imageVector = Icons.Default.Add, contentDescription = if (selectedFolder == null) "New Folder" else "New Note")
-            }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
             val selectedFolder = uiState.selectedFolder
 
             if (selectedFolder != null) {
@@ -187,7 +203,7 @@ fun FoldersScreen(
                 if (notes.isEmpty()) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize().padding(32.dp)
+                        modifier = Modifier.fillMaxSize().padding(32.dp).padding(bottom = bottomContentClearance)
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("📁", style = MaterialTheme.typography.displayMedium.copy(fontSize = 48.sp, lineHeight = 56.sp))
@@ -209,7 +225,7 @@ fun FoldersScreen(
                     }
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentClearance),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
@@ -265,7 +281,7 @@ fun FoldersScreen(
                 if (filteredFolders.isEmpty()) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize().padding(32.dp)
+                        modifier = Modifier.fillMaxSize().padding(32.dp).padding(bottom = bottomContentClearance)
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("📁", style = MaterialTheme.typography.displayMedium.copy(fontSize = 48.sp, lineHeight = 56.sp))
@@ -300,7 +316,7 @@ fun FoldersScreen(
                 } else if (uiState.isGridView) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(if (isWideLayout) 3 else 2),
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentClearance),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         modifier = Modifier.fillMaxSize()
@@ -316,7 +332,7 @@ fun FoldersScreen(
                     }
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentClearance),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
@@ -331,6 +347,7 @@ fun FoldersScreen(
                     }
                 }
             }
+        }
         }
     }
 

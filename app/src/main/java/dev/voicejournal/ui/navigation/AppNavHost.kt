@@ -10,9 +10,6 @@ import androidx.navigation.NavType
 import androidx.navigation.navArgument
 import dev.voicejournal.ui.designsystem.motion.NavigationMotion
 import dev.voicejournal.ui.folders.FoldersScreen
-import dev.voicejournal.ui.journal.JournalScreen
-import dev.voicejournal.ui.calendar.CalendarScreen
-import dev.voicejournal.ui.insight.InsightScreen
 import dev.voicejournal.ui.notedetail.NoteDetailScreen
 import dev.voicejournal.ui.settings.SettingsScreen
 import dev.voicejournal.ui.tags.TagsScreen
@@ -21,7 +18,10 @@ import dev.voicejournal.ui.trash.TrashScreen
 private fun getTabIndex(route: String?): Int {
     if (route == null) return -1
     return when {
-        route == "Journal" || route.startsWith("Journal?") || route.startsWith(Screen.Journal.route) -> 0
+        route.startsWith("MainTabs") ||
+            route == "Journal" ||
+            route.startsWith("Journal?") ||
+            route.startsWith(Screen.Journal.route) -> 0
         route.startsWith(Screen.Calendar.route) -> 1
         route.startsWith(Screen.Insight.route) -> 2
         route.startsWith(Screen.Folders.route) -> 3
@@ -68,7 +68,7 @@ fun AppNavHost(
 
     NavHost(
         navController = navController,
-        startDestination = Screen.Journal.route,
+        startDestination = Screen.MainTabs.route,
         modifier = modifier,
         enterTransition = {
             if (isReducedMotion) {
@@ -140,8 +140,12 @@ fun AppNavHost(
         }
     ) {
         composable(
-            route = Screen.Journal.route,
+            route = Screen.MainTabs.route,
             arguments = listOf(
+                navArgument("tab") {
+                    type = NavType.IntType
+                    defaultValue = 0
+                },
                 navArgument("person") {
                     type = NavType.StringType
                     nullable = true
@@ -151,15 +155,25 @@ fun AppNavHost(
                     type = NavType.StringType
                     nullable = true
                     defaultValue = null
+                },
+                navArgument("navNonce") {
+                    type = NavType.LongType
+                    defaultValue = 0L
                 }
             )
         ) { backStackEntry ->
+            val initialTab = backStackEntry.arguments?.getInt("tab") ?: 0
             val initialPerson = backStackEntry.arguments?.getString("person")
             val initialTag = backStackEntry.arguments?.getString("tag")
-            JournalScreen(navController = navController, initialPerson = initialPerson, initialTag = initialTag)
+            val navNonce = backStackEntry.arguments?.getLong("navNonce") ?: 0L
+            MainTabsScreen(
+                navController = navController,
+                initialTab = initialTab,
+                initialPerson = initialPerson,
+                initialTag = initialTag,
+                navNonce = navNonce
+            )
         }
-        composable(Screen.Calendar.route) { CalendarScreen(navController = navController) }
-        composable(Screen.Insight.route) { InsightScreen(navController = navController) }
         composable(Screen.Settings.route) { SettingsScreen(navController = navController) }
         composable(Screen.Folders.route) { FoldersScreen(navController = navController) }
         composable(Screen.Tags.route) { TagsScreen(navController = navController) }

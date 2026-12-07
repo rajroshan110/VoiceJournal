@@ -164,6 +164,7 @@ dependencies {
     implementation(libs.coil.compose)
 
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.haze)
 
     implementation("androidx.biometric:biometric:1.2.0-alpha05")
     implementation(files("libs/sherpa-onnx-2.0.3.aar"))

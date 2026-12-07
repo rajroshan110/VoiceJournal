@@ -14,6 +14,7 @@ import dev.voicejournal.domain.model.AppLockTimeout
 import dev.voicejournal.domain.model.AudioFormat
 import dev.voicejournal.domain.model.InsightDateRangeMode
 import dev.voicejournal.domain.model.ModelDownloadState
+import dev.voicejournal.domain.model.NavigationBarConfig
 import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.domain.repository.JournalRepository
@@ -43,6 +44,8 @@ data class SettingsUiState(
     val searchResults: List<SearchResultItem> = emptyList(),
     val activeSubScreen: SettingsSubScreen = SettingsSubScreen.GENERAL,
     val isViewingAppLockDetail: Boolean = false,
+    val isViewingNavigationBarDetail: Boolean = false,
+    val navigationBarConfig: NavigationBarConfig = NavigationBarConfig(),
     val audioFormat: AudioFormat = AudioFormat.M4A_AAC_128KBPS,
     val appThemeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val insightDateRangeMode: InsightDateRangeMode = InsightDateRangeMode.LAST_DAYS,
@@ -184,6 +187,11 @@ class SettingsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            userPreferencesManager.navigationBarConfig.collect { config ->
+                _uiState.update { it.copy(navigationBarConfig = config) }
+            }
+        }
+        viewModelScope.launch {
             whisperManager.selectedModel.collect { spec ->
                 _uiState.update { state ->
                     val isSelectedDownloaded = spec in state.downloadedModels
@@ -303,7 +311,8 @@ class SettingsViewModel @Inject constructor(
     fun setActiveSubScreen(subScreen: SettingsSubScreen) {
         _uiState.value = _uiState.value.copy(
             activeSubScreen = subScreen,
-            isViewingAppLockDetail = false
+            isViewingAppLockDetail = false,
+            isViewingNavigationBarDetail = false
         )
     }
 
@@ -321,6 +330,76 @@ class SettingsViewModel @Inject constructor(
 
     fun setViewingAppLockDetail(viewing: Boolean) {
         _uiState.value = _uiState.value.copy(isViewingAppLockDetail = viewing)
+    }
+
+    fun setViewingNavigationBarDetail(viewing: Boolean) {
+        _uiState.value = _uiState.value.copy(isViewingNavigationBarDetail = viewing)
+    }
+
+    fun setNavBarGlassEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarGlassEnabled(enabled)
+        }
+    }
+
+    fun setNavBarGlassOpacity(percent: Int) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarGlassOpacity(percent)
+        }
+    }
+
+    fun setNavBarRoundGlass(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarRoundGlass(enabled)
+        }
+    }
+
+    fun setNavBarGlassEdgeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarGlassEdgeEnabled(enabled)
+        }
+    }
+
+    fun setNavBarBottomMarginDp(marginDp: Int) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarBottomMarginDp(marginDp)
+        }
+    }
+
+    fun setNavBarHeightPercent(percent: Int) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarHeightPercent(percent)
+        }
+    }
+
+    fun setNavBarMaxWidthPercent(percent: Int) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarMaxWidthPercent(percent)
+        }
+    }
+
+    fun setNavBarButtonSpacingDp(spacingDp: Int) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarButtonSpacingDp(spacingDp)
+        }
+    }
+
+    fun setNavBarDisableAutoHide(disabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarDisableAutoHide(disabled)
+        }
+    }
+
+    fun setNavBarTabSwipeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarTabSwipeEnabled(enabled)
+        }
+    }
+
+    fun resetNavBarSize() {
+        viewModelScope.launch {
+            userPreferencesManager.resetNavBarSize()
+        }
     }
 
     fun setAudioFormat(format: AudioFormat) {

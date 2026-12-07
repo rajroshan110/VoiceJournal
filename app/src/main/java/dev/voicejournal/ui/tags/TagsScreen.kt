@@ -1,6 +1,7 @@
 package dev.voicejournal.ui.tags
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -17,6 +18,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -25,7 +28,9 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import dev.voicejournal.domain.model.LocalNavigationBarConfig
 import dev.voicejournal.domain.model.TagType
+import dev.voicejournal.ui.designsystem.motion.NavigationMotion
 import dev.voicejournal.ui.components.getGridViewIcon
 import dev.voicejournal.ui.components.getListViewIcon
 import dev.voicejournal.ui.designsystem.components.SearchBar
@@ -35,8 +40,9 @@ import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
 import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
 import dev.voicejournal.ui.folders.components.FolderNoteCard
 import dev.voicejournal.ui.journal.components.LightboxDialog
-import dev.voicejournal.ui.navigation.BottomNavBar
+import dev.voicejournal.ui.navigation.BottomNavHostOverlay
 import dev.voicejournal.ui.navigation.Screen
+import dev.voicejournal.ui.navigation.rememberBottomNavScrollState
 import dev.voicejournal.ui.tags.components.CategoryFolderCard
 import dev.voicejournal.ui.tags.components.TagCardGrid
 import dev.voicejournal.ui.tags.components.TagCardList
@@ -69,12 +75,48 @@ fun TagsScreen(
 
     val selectedCategory = uiState.selectedCategory
     val selectedTag = uiState.selectedTag
+    val context = LocalContext.current
+    val navConfig = LocalNavigationBarConfig.current
+    val isReducedMotion = remember(context) { NavigationMotion.isReducedMotion(context) }
+    val bottomNavScrollState = rememberBottomNavScrollState(
+        disableAutoHide = navConfig.disableAutoHide || isSearchVisible,
+        isReducedMotion = isReducedMotion
+    )
 
-    Scaffold(
-        containerColor = colors.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = { BottomNavBar(navController = navController) },
-        topBar = {
+    BottomNavHostOverlay(
+        navController = navController,
+        scrollState = bottomNavScrollState,
+        floatingActionButton = {
+            if (selectedCategory != null) {
+                AppFab(
+                    onClick = {
+                        if (selectedTag != null) {
+                            navController.navigate(
+                                Screen.NoteDetail.createRoute(
+                                    entryId = -1L,
+                                    initialTag = selectedTag.name,
+                                    initialTagType = selectedTag.type.name
+                                )
+                            )
+                        } else {
+                            viewModel.setCreateTagDialogOpen(true)
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = if (selectedTag == null) "New Tag" else "New Note"
+                    )
+                }
+            }
+        }
+    ) { bottomContentClearance ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.background)
+                .nestedScroll(bottomNavScrollState.nestedScrollConnection)
+        ) {
             Surface(
                 color = colors.background,
                 modifier = Modifier
@@ -172,38 +214,11 @@ fun TagsScreen(
                     }
                 }
             }
-        },
-        floatingActionButton = {
-            if (selectedCategory != null) {
-                AppFab(
-                    onClick = {
-                        if (selectedTag != null) {
-                            navController.navigate(
-                                Screen.NoteDetail.createRoute(
-                                    entryId = -1L,
-                                    initialTag = selectedTag.name,
-                                    initialTagType = selectedTag.type.name
-                                )
-                            )
-                        } else {
-                            viewModel.setCreateTagDialogOpen(true)
-                        }
-                    },
-                    modifier = Modifier.padding(bottom = 8.dp, end = 8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = if (selectedTag == null) "New Tag" else "New Note"
-                    )
-                }
-            }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
             when {
                 // LEVEL 3: Notes in Selected Tag View
                 selectedTag != null -> {
@@ -212,7 +227,7 @@ fun TagsScreen(
                     if (notes.isEmpty()) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.fillMaxSize().padding(32.dp)
+                            modifier = Modifier.fillMaxSize().padding(32.dp).padding(bottom = bottomContentClearance)
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
@@ -237,7 +252,7 @@ fun TagsScreen(
                         }
                     } else {
                         LazyColumn(
-                            contentPadding = PaddingValues(16.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentClearance),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -296,7 +311,7 @@ fun TagsScreen(
                         val categoryName = if (selectedCategory == TagType.TOPIC) "topics" else "people"
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.fillMaxSize().padding(32.dp)
+                            modifier = Modifier.fillMaxSize().padding(32.dp).padding(bottom = bottomContentClearance)
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
@@ -334,7 +349,7 @@ fun TagsScreen(
                     } else if (uiState.isGridView) {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(if (isWideLayout) 3 else 2),
-                            contentPadding = PaddingValues(16.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentClearance),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.fillMaxSize()
@@ -350,7 +365,7 @@ fun TagsScreen(
                         }
                     } else {
                         LazyColumn(
-                            contentPadding = PaddingValues(16.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentClearance),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -384,7 +399,7 @@ fun TagsScreen(
                         }
                     } else {
                         LazyColumn(
-                            contentPadding = PaddingValues(16.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentClearance),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -415,6 +430,7 @@ fun TagsScreen(
                     }
                 }
             }
+        }
         }
     }
 

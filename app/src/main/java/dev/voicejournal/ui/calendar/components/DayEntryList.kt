@@ -3,7 +3,9 @@ package dev.voicejournal.ui.calendar.components
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -16,6 +18,7 @@ import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.voicejournal.domain.model.JournalEntry
 import dev.voicejournal.domain.model.TimeFormat
@@ -144,6 +147,8 @@ fun DayEntryList(
     onClearFiltersClick: () -> Unit,
     timeFormat: TimeFormat = TimeFormat.SYSTEM_DEFAULT,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
+    bottomContentPadding: Dp = 16.dp,
     headerContent: @Composable () -> Unit = {}
 ) {
     val colors = AppTheme.colors
@@ -156,8 +161,9 @@ fun DayEntryList(
     val isFutureDate = selectedDate?.isAfter(LocalDate.now()) == true
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(bottom = 16.dp)
+        contentPadding = PaddingValues(bottom = bottomContentPadding)
     ) {
         item {
             headerContent()

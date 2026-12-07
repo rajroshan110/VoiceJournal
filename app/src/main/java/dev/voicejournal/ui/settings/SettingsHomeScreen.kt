@@ -40,6 +40,7 @@ import dev.voicejournal.ui.components.getTagIcon
 import dev.voicejournal.ui.settings.model.SettingsSubScreen
 import dev.voicejournal.ui.settings.screens.GeneralSettingsScreen
 import dev.voicejournal.ui.settings.screens.LocalBackupScreen
+import dev.voicejournal.ui.settings.screens.NavigationBarSettingsScreen
 import dev.voicejournal.ui.settings.screens.PrivacySecurityScreen
 import dev.voicejournal.ui.settings.screens.TagOrganiserScreen
 import dev.voicejournal.ui.settings.screens.TranscriptionModelsScreen
@@ -137,13 +138,15 @@ fun SettingsHomeScreen(
     val isSearchActive = isSearchVisible || uiState.isSearching || uiState.searchQuery.isNotEmpty()
 
     // System Back Button Interceptor
-    BackHandler(enabled = isSearchActive || uiState.isViewingAppLockDetail || (!isExpanded && selectedCompactSubScreen != null)) {
+    BackHandler(enabled = isSearchActive || uiState.isViewingAppLockDetail || uiState.isViewingNavigationBarDetail || (!isExpanded && selectedCompactSubScreen != null)) {
         if (isSearchActive) {
             focusManager.clearFocus()
             viewModel.clearSearch()
             isSearchVisible = false
         } else if (uiState.isViewingAppLockDetail) {
             viewModel.setViewingAppLockDetail(false)
+        } else if (uiState.isViewingNavigationBarDetail) {
+            viewModel.setViewingNavigationBarDetail(false)
         } else if (!isExpanded && selectedCompactSubScreen != null) {
             selectedCompactSubScreen = null
         }
@@ -197,7 +200,9 @@ fun SettingsHomeScreen(
                         ) {
                             IconButton(
                                 onClick = {
-                                    if (!isExpanded && selectedCompactSubScreen != null) {
+                                    if (!isExpanded && uiState.isViewingNavigationBarDetail) {
+                                        viewModel.setViewingNavigationBarDetail(false)
+                                    } else if (!isExpanded && selectedCompactSubScreen != null) {
                                         selectedCompactSubScreen = null
                                     } else {
                                         onBackClick()
@@ -214,6 +219,7 @@ fun SettingsHomeScreen(
 
                             Text(
                                 text = when {
+                                    !isExpanded && uiState.isViewingNavigationBarDetail -> "Navigation bar"
                                     !isExpanded && selectedCompactSubScreen == SettingsSubScreen.GENERAL -> "General Settings"
                                     !isExpanded && selectedCompactSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS -> "Voice Transcription Models"
                                     !isExpanded && selectedCompactSubScreen == SettingsSubScreen.PRIVACY_SECURITY -> "Privacy & Security"
@@ -231,7 +237,7 @@ fun SettingsHomeScreen(
                                     .padding(start = 12.dp)
                             )
 
-                            if (selectedCompactSubScreen == null || isExpanded) {
+                            if ((selectedCompactSubScreen == null && !uiState.isViewingNavigationBarDetail) || isExpanded) {
                                 IconButton(
                                     onClick = { isSearchVisible = true },
                                     modifier = Modifier.physicalMinTouchTarget()
@@ -297,6 +303,9 @@ fun SettingsHomeScreen(
                                     viewModel.clearSearch()
                                     isSearchVisible = false
                                     viewModel.setActiveSubScreen(item.targetSubScreen)
+                                    if (item.opensNavigationBarDetail) {
+                                        viewModel.setViewingNavigationBarDetail(true)
+                                    }
                                     selectedCompactSubScreen = item.targetSubScreen
                                     viewModel.highlightSetting(item.targetPreferenceKey)
                                 }
@@ -398,8 +407,42 @@ fun SettingsHomeScreen(
                             .background(colors.surfaceVariant, shape = RoundedCornerShape(16.dp))
                     ) {
                         when (uiState.activeSubScreen) {
-                            SettingsSubScreen.GENERAL -> Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                                GeneralSettingsScreen(uiState = uiState, viewModel = viewModel)
+                            SettingsSubScreen.GENERAL -> {
+                                if (uiState.isViewingNavigationBarDetail) {
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { viewModel.setViewingNavigationBarDetail(false) }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                                contentDescription = "Back to General Settings",
+                                                tint = colors.textPrimary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "Navigation bar",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.textPrimary
+                                            )
+                                        }
+                                        HorizontalDivider(color = colors.divider)
+                                        NavigationBarSettingsScreen(
+                                            uiState = uiState,
+                                            viewModel = viewModel,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                } else {
+                                    Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                                        GeneralSettingsScreen(uiState = uiState, viewModel = viewModel)
+                                    }
+                                }
                             }
                             SettingsSubScreen.TRANSCRIPTION_MODELS -> Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                                 TranscriptionModelsScreen(uiState = uiState, viewModel = viewModel)
@@ -487,8 +530,14 @@ fun SettingsHomeScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         when (selectedCompactSubScreen) {
-                            SettingsSubScreen.GENERAL -> Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                                GeneralSettingsScreen(uiState = uiState, viewModel = viewModel)
+                            SettingsSubScreen.GENERAL -> {
+                                if (uiState.isViewingNavigationBarDetail) {
+                                    NavigationBarSettingsScreen(uiState = uiState, viewModel = viewModel)
+                                } else {
+                                    Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                                        GeneralSettingsScreen(uiState = uiState, viewModel = viewModel)
+                                    }
+                                }
                             }
                             SettingsSubScreen.TRANSCRIPTION_MODELS -> Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                                 TranscriptionModelsScreen(uiState = uiState, viewModel = viewModel)

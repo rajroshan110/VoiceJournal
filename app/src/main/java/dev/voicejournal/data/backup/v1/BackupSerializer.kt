@@ -9,6 +9,7 @@ import dev.voicejournal.data.backup.v1.dto.BackupTag
 import dev.voicejournal.data.backup.v1.dto.DataManagementPreferences
 import dev.voicejournal.data.backup.v1.dto.DisplayPreferences
 import dev.voicejournal.data.backup.v1.dto.EditorPreferences
+import dev.voicejournal.data.backup.v1.dto.NavigationBarPreferences
 import dev.voicejournal.data.backup.v1.dto.RecordingPreferences
 import dev.voicejournal.data.backup.v1.dto.SecurityPreferences
 import dev.voicejournal.data.backup.v1.dto.TagOrganiserPreferences
@@ -113,7 +114,8 @@ class BackupSerializer {
         isPeopleEnabled: Boolean = true,
         isMoodEnabled: Boolean = true,
         transcriptionLanguage: String = "auto",
-        indicVariantCode: String = "hi"
+        indicVariantCode: String = "hi",
+        navigationBar: NavigationBarPreferences? = NavigationBarPreferences()
     ): String {
         val prefs = BackupPreferences(
             schemaVersion = 1,
@@ -156,7 +158,8 @@ class BackupSerializer {
                 isTopicsEnabled = isTopicsEnabled,
                 isPeopleEnabled = isPeopleEnabled,
                 isMoodEnabled = isMoodEnabled
-            )
+            ),
+            navigationBar = navigationBar
         )
 
         return prefs.toJson().toString()

@@ -19,6 +19,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,9 +34,12 @@ import dev.voicejournal.ui.designsystem.components.SearchBar
 import dev.voicejournal.ui.designsystem.components.buttons.AppPrimaryButton
 import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
 import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
+import dev.voicejournal.domain.model.LocalNavigationBarConfig
+import dev.voicejournal.ui.designsystem.motion.NavigationMotion
 import dev.voicejournal.ui.folders.components.FolderNoteCard
-import dev.voicejournal.ui.navigation.BottomNavBar
+import dev.voicejournal.ui.navigation.BottomNavHostOverlay
 import dev.voicejournal.ui.navigation.Screen
+import dev.voicejournal.ui.navigation.rememberBottomNavScrollState
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -60,11 +65,24 @@ fun ArchiveScreen(
         }
     }
 
-    Scaffold(
-        containerColor = colors.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = { BottomNavBar(navController = navController) },
-        topBar = {
+    val context = LocalContext.current
+    val navConfig = LocalNavigationBarConfig.current
+    val isReducedMotion = remember(context) { NavigationMotion.isReducedMotion(context) }
+    val bottomNavScrollState = rememberBottomNavScrollState(
+        disableAutoHide = navConfig.disableAutoHide || selectionState.isSelectionMode || isSearchVisible,
+        isReducedMotion = isReducedMotion
+    )
+
+    BottomNavHostOverlay(
+        navController = navController,
+        scrollState = bottomNavScrollState
+    ) { bottomContentClearance ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.background)
+                .nestedScroll(bottomNavScrollState.nestedScrollConnection)
+        ) {
             Surface(
                 color = colors.background,
                 modifier = Modifier
@@ -194,13 +212,11 @@ fun ArchiveScreen(
                     }
                 }
             }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
             if (uiState.isLoading) {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -214,6 +230,7 @@ fun ArchiveScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(32.dp)
+                        .padding(bottom = bottomContentClearance)
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("📥", style = MaterialTheme.typography.displayMedium.copy(fontSize = 48.sp, lineHeight = 56.sp))
@@ -235,7 +252,7 @@ fun ArchiveScreen(
                 }
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentClearance),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
@@ -285,6 +302,7 @@ fun ArchiveScreen(
                     }
                 }
             }
+        }
         }
     }
 
