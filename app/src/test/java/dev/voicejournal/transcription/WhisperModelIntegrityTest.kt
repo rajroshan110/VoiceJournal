@@ -47,6 +47,7 @@ class WhisperModelIntegrityTest {
     @Test
     fun testModelSpecConstantsAndLookup() {
         val sha256Regex = Regex("^[0-9a-f]{64}$")
+        assertEquals(3, SttModelSpec.entries.size)
 
         val parakeet = SttModelSpec.PARAKEET_ULTRA
         assertEquals("parakeet-ultra-v3", parakeet.id)
@@ -60,6 +61,26 @@ class WhisperModelIntegrityTest {
             assertTrue("Expected 64-char hex SHA-256 for ${fileSpec.fileName}", sha256Regex.matches(sha!!))
         }
 
+        val indicConformer = SttModelSpec.INDIC_CONFORMER_HI
+        assertEquals("indicconformer-hi-int8", indicConformer.id)
+        assertEquals("IndicConformer Hindi (AI4Bharat)", indicConformer.displayName)
+        assertEquals(197_745_441L, indicConformer.sizeBytes)
+        assertEquals("1.0-indicconformer-hi-int8", indicConformer.version)
+        val modelFile = indicConformer.files.firstOrNull { it.fileName == "model.int8-matmul.onnx" }
+        assertNotNull(modelFile)
+        assertEquals(197_677_836L, modelFile?.expectedSizeBytes)
+        assertEquals(
+            "0782be8f731c97cb212d5416390e5c8129afec56ae0b2a785cb641cb13d12575",
+            modelFile?.sha256
+        )
+        val tokensFile = indicConformer.files.firstOrNull { it.fileName == "tokens.txt" }
+        assertNotNull(tokensFile)
+        assertEquals(67_605L, tokensFile?.expectedSizeBytes)
+        assertEquals(
+            "ee60967630213f31951817ac8b402b92ec18cce80718a24a49b388e56672dfb2",
+            tokensFile?.sha256
+        )
+
         val whisperSmall = SttModelSpec.WHISPER_SMALL
         assertEquals("whisper-small-q8_0", whisperSmall.id)
         assertEquals("Whisper Small (Hindi & Global)", whisperSmall.displayName)
@@ -71,6 +92,8 @@ class WhisperModelIntegrityTest {
 
         assertEquals(parakeet, SttModelSpec.fromId("parakeet-ultra-v3"))
         assertEquals(parakeet, SttModelSpec.fromId("  PARAKEET-ULTRA-V3 "))
+        assertEquals(indicConformer, SttModelSpec.fromId("indicconformer-hi-int8"))
+        assertEquals(indicConformer, SttModelSpec.fromId("  INDICCONFORMER-HI-INT8 "))
         assertEquals(whisperSmall, SttModelSpec.fromId("whisper-small-q8_0"))
         assertEquals(whisperSmall, SttModelSpec.fromId("WHISPER-SMALL-Q8_0"))
         assertNull(SttModelSpec.fromId(null))
@@ -80,6 +103,17 @@ class WhisperModelIntegrityTest {
         assertNull(SttModelSpec.fromId("small-q5_1"))
         assertNull(SttModelSpec.fromId("large-v3-turbo-q5_0"))
         assertNull(SttModelSpec.fromId("ggml-base-q5_1"))
+    }
+
+    @Test
+    fun testWhisperLanguageIndicConformerSupport() {
+        assertTrue(WhisperLanguage.isIndicConformerSupported("auto"))
+        assertTrue(WhisperLanguage.isIndicConformerSupported(null))
+        assertTrue(WhisperLanguage.isIndicConformerSupported("hi"))
+        assertTrue(WhisperLanguage.isIndicConformerSupported("hi-IN"))
+        assertFalse(WhisperLanguage.isIndicConformerSupported("en"))
+        assertFalse(WhisperLanguage.isIndicConformerSupported("fr"))
+        assertFalse(WhisperLanguage.isIndicConformerSupported("ja"))
     }
 
     @Test
