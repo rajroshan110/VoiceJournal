@@ -18,6 +18,7 @@ import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.domain.repository.JournalRepository
 import dev.voicejournal.transcription.WhisperManager
+import dev.voicejournal.transcription.model.IndicConformerVariant
 import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.ui.settings.model.SearchResultItem
 import dev.voicejournal.ui.settings.model.SettingRegistry
@@ -48,6 +49,9 @@ data class SettingsUiState(
     val selectedModelSpec: SttModelSpec = SttModelSpec.PARAKEET_ULTRA,
     val downloadedModels: Set<SttModelSpec> = emptySet(),
     val downloadingModelSpec: SttModelSpec? = null,
+    val selectedIndicVariant: IndicConformerVariant = IndicConformerVariant.HI,
+    val downloadedIndicVariants: Set<IndicConformerVariant> = emptySet(),
+    val downloadingIndicVariant: IndicConformerVariant? = null,
     val downloadErrorModelSpec: SttModelSpec? = null,
     val downloadErrorMessage: String? = null,
     val transcriptionLanguageCode: String = "auto",
@@ -220,6 +224,27 @@ class SettingsViewModel @Inject constructor(
             whisperManager.downloadingModel.collect { downloading ->
                 _uiState.update { state ->
                     state.copy(downloadingModelSpec = downloading)
+                }
+            }
+        }
+        viewModelScope.launch {
+            whisperManager.selectedIndicVariant.collect { variant ->
+                _uiState.update { state ->
+                    state.copy(selectedIndicVariant = variant)
+                }
+            }
+        }
+        viewModelScope.launch {
+            whisperManager.downloadedIndicVariants.collect { variants ->
+                _uiState.update { state ->
+                    state.copy(downloadedIndicVariants = variants)
+                }
+            }
+        }
+        viewModelScope.launch {
+            whisperManager.downloadingIndicVariant.collect { variant ->
+                _uiState.update { state ->
+                    state.copy(downloadingIndicVariant = variant)
                 }
             }
         }
@@ -421,6 +446,94 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun selectIndicVariant(variant: IndicConformerVariant) {
+        viewModelScope.launch {
+            whisperManager.selectIndicVariant(variant)
+        }
+    }
+
+    fun downloadIndicVariant(variant: IndicConformerVariant) {
+        viewModelScope.launch {
+            downloadCancelledByUser = false
+            _uiState.update {
+                it.copy(
+                    downloadingModelSpec = SttModelSpec.INDIC_CONFORMER,
+                    downloadingIndicVariant = variant,
+                    downloadProgress = 0f,
+                    downloadErrorModelSpec = null,
+                    downloadErrorMessage = null,
+                    sttModelDownloadState = ModelDownloadState.Downloading(0f)
+                )
+            }
+            val success = whisperManager.ensureIndicVariantDownloaded(variant)
+            if (success) {
+                whisperManager.selectIndicVariant(variant)
+                whisperManager.selectModel(SttModelSpec.INDIC_CONFORMER)
+                _uiState.update {
+                    it.copy(
+                        downloadingModelSpec = null,
+                        downloadingIndicVariant = null,
+                        downloadProgress = null,
+                        downloadErrorModelSpec = null,
+                        downloadErrorMessage = null,
+                        isModelDownloaded = true,
+                        sttModelDownloadState = ModelDownloadState.Downloaded
+                    )
+                }
+            } else if (!downloadCancelledByUser) {
+                val errMsg = "Download failed — Insufficient storage or network error"
+                _uiState.update {
+                    it.copy(
+                        downloadingModelSpec = null,
+                        downloadingIndicVariant = null,
+                        downloadProgress = null,
+                        downloadErrorModelSpec = SttModelSpec.INDIC_CONFORMER,
+                        downloadErrorMessage = errMsg,
+                        sttModelDownloadState = ModelDownloadState.Error(errMsg)
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteIndicVariant(variant: IndicConformerVariant) {
+        viewModelScope.launch {
+            whisperManager.deleteIndicVariant(variant)
+            val remainingVariants = IndicConformerVariant.entries.filter {
+                it != variant && whisperManager.isIndicVariantDownloadedSync(it)
+            }
+            if (variant == _uiState.value.selectedIndicVariant) {
+                val fallbackVariant = remainingVariants.firstOrNull()
+                if (fallbackVariant != null) {
+                    whisperManager.selectIndicVariant(fallbackVariant)
+                } else if (_uiState.value.selectedModelSpec == SttModelSpec.INDIC_CONFORMER) {
+                    val remainingModels = SttModelSpec.entries.filter {
+                        it != SttModelSpec.INDIC_CONFORMER && whisperManager.isModelDownloadedSync(it)
+                    }
+                    val fallbackModel = remainingModels.firstOrNull()
+                    if (fallbackModel != null) {
+                        whisperManager.selectModel(fallbackModel)
+                    } else {
+                        userPreferencesManager.setWhisperModel("NONE")
+                    }
+                }
+            }
+            _uiState.update { state ->
+                val isSelectedDownloaded = if (state.selectedModelSpec == SttModelSpec.INDIC_CONFORMER) {
+                    whisperManager.isIndicVariantDownloadedSync(state.selectedIndicVariant)
+                } else {
+                    state.selectedModelSpec in state.downloadedModels
+                }
+                state.copy(
+                    downloadErrorModelSpec = if (state.downloadErrorModelSpec == SttModelSpec.INDIC_CONFORMER) null else state.downloadErrorModelSpec,
+                    downloadErrorMessage = if (state.downloadErrorModelSpec == SttModelSpec.INDIC_CONFORMER) null else state.downloadErrorMessage,
+                    isModelDownloaded = isSelectedDownloaded,
+                    sttModelDownloadState = if (isSelectedDownloaded) ModelDownloadState.Downloaded else ModelDownloadState.Idle
+                )
+            }
+        }
+    }
+
     fun setTranscriptionLanguage(code: String) {
         viewModelScope.launch {
             userPreferencesManager.setTranscriptionLanguage(code)
@@ -428,6 +541,10 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun downloadWhisperModel(spec: SttModelSpec = _uiState.value.selectedModelSpec) {
+        if (spec == SttModelSpec.INDIC_CONFORMER) {
+            downloadIndicVariant(_uiState.value.selectedIndicVariant)
+            return
+        }
         viewModelScope.launch {
             downloadCancelledByUser = false
             _uiState.update {
@@ -468,6 +585,10 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun deleteWhisperModel(spec: SttModelSpec = _uiState.value.selectedModelSpec) {
+        if (spec == SttModelSpec.INDIC_CONFORMER) {
+            deleteIndicVariant(_uiState.value.selectedIndicVariant)
+            return
+        }
         viewModelScope.launch {
             whisperManager.deleteModel(spec)
             val remaining = SttModelSpec.entries.filter {
@@ -499,6 +620,7 @@ class SettingsViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 downloadingModelSpec = null,
+                downloadingIndicVariant = null,
                 downloadProgress = null,
                 downloadErrorModelSpec = null,
                 downloadErrorMessage = null,

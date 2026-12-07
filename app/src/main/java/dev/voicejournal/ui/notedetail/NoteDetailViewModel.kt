@@ -33,6 +33,7 @@ import dev.voicejournal.domain.usecase.SaveEntryUseCase
 import dev.voicejournal.domain.usecase.GenerateTranscriptUseCase
 import dev.voicejournal.transcription.AudioFileResolver
 import dev.voicejournal.transcription.engine.SpeechToTextEngine
+import dev.voicejournal.transcription.model.IndicConformerVariant
 import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.ui.notedetail.components.MicFabState
 import dev.voicejournal.ui.notedetail.editor.engine.RichTextState
@@ -107,6 +108,8 @@ data class NoteDetailUiState(
     val showModelDownloadPromptTrack: AudioTrack? = null,
     val selectedModelSpec: SttModelSpec = SttModelSpec.PARAKEET_ULTRA,
     val targetDownloadModelSpec: SttModelSpec = SttModelSpec.PARAKEET_ULTRA,
+    val selectedIndicVariant: IndicConformerVariant = IndicConformerVariant.HI,
+    val targetDownloadIndicVariant: IndicConformerVariant? = null,
     val transcriptionLanguageCode: String = "auto",
     val isModelDownloaded: Boolean = false,
     val modelDownloadProgress: Float? = null,
@@ -233,6 +236,13 @@ class NoteDetailViewModel internal constructor(
             speechToTextEngine.selectedModel.collect { spec ->
                 _uiState.update { state ->
                     state.copy(selectedModelSpec = spec)
+                }
+            }
+        }
+        viewModelScope.launch {
+            generateTranscriptUseCase.selectedIndicVariant.collect { variant ->
+                _uiState.update { state ->
+                    state.copy(selectedIndicVariant = variant)
                 }
             }
         }
@@ -550,6 +560,8 @@ class NoteDetailViewModel internal constructor(
                 audioTracks = emptyList(),
                 selectedModelSpec = current.selectedModelSpec,
                 targetDownloadModelSpec = current.targetDownloadModelSpec,
+                selectedIndicVariant = current.selectedIndicVariant,
+                targetDownloadIndicVariant = current.targetDownloadIndicVariant,
                 transcriptionLanguageCode = current.transcriptionLanguageCode,
                 isModelDownloaded = current.isModelDownloaded,
                 modelDownloadProgress = current.modelDownloadProgress,
@@ -832,7 +844,16 @@ class NoteDetailViewModel internal constructor(
                 _uiState.value = _uiState.value.copy(expandedTrackId = track.id)
             } else {
                 val targetSpec = _uiState.value.selectedModelSpec
-                val isDownloaded = generateTranscriptUseCase.isModelDownloadedSync(targetSpec)
+                val targetVariant = if (targetSpec == SttModelSpec.INDIC_CONFORMER) {
+                    _uiState.value.selectedIndicVariant
+                } else {
+                    null
+                }
+                val isDownloaded = if (targetVariant != null) {
+                    generateTranscriptUseCase.isIndicVariantDownloadedSync(targetVariant)
+                } else {
+                    generateTranscriptUseCase.isModelDownloadedSync(targetSpec)
+                }
                 _uiState.update { it.copy(isModelDownloaded = isDownloaded) }
                 if (isDownloaded) {
                     startTranscriptionForTrack(track)
@@ -840,7 +861,8 @@ class NoteDetailViewModel internal constructor(
                     _uiState.update {
                         it.copy(
                             showModelDownloadPromptTrack = track,
-                            targetDownloadModelSpec = targetSpec
+                            targetDownloadModelSpec = targetSpec,
+                            targetDownloadIndicVariant = targetVariant
                         )
                     }
                 }
@@ -852,14 +874,20 @@ class NoteDetailViewModel internal constructor(
         val state = _uiState.value
         val track = state.showModelDownloadPromptTrack ?: return
         val targetSpec = state.targetDownloadModelSpec
+        val targetVariant = state.targetDownloadIndicVariant
         isModelDownloadCancelled = false
         _uiState.update { it.copy(isDownloadingModel = true) }
         viewModelScope.launch {
-            val success = generateTranscriptUseCase.ensureModelDownloaded(targetSpec)
+            val success = if (targetSpec == SttModelSpec.INDIC_CONFORMER && targetVariant != null) {
+                generateTranscriptUseCase.ensureIndicVariantDownloaded(targetVariant)
+            } else {
+                generateTranscriptUseCase.ensureModelDownloaded(targetSpec)
+            }
             val wasCancelled = isModelDownloadCancelled
             _uiState.update {
                 it.copy(
                     showModelDownloadPromptTrack = null,
+                    targetDownloadIndicVariant = null,
                     isModelDownloaded = success,
                     isDownloadingModel = false
                 )
@@ -867,9 +895,14 @@ class NoteDetailViewModel internal constructor(
             if (success) {
                 startTranscriptionForTrack(track)
             } else if (!wasCancelled) {
+                val modelLabel = if (targetSpec == SttModelSpec.INDIC_CONFORMER && targetVariant != null) {
+                    "IndicConformer — ${targetVariant.displayName}"
+                } else {
+                    targetSpec.displayName
+                }
                 _uiState.update {
                     it.copy(
-                        errorMessage = "Failed to download ${targetSpec.displayName}. Please check network connection."
+                        errorMessage = "Failed to download $modelLabel. Please check network connection."
                     )
                 }
             }
@@ -896,14 +929,24 @@ class NoteDetailViewModel internal constructor(
     fun regenerateTranscriptForTrack(track: AudioTrack) {
         if (_uiState.value.isTranscribing) return
         val targetSpec = _uiState.value.selectedModelSpec
-        val isDownloaded = generateTranscriptUseCase.isModelDownloadedSync(targetSpec)
+        val targetVariant = if (targetSpec == SttModelSpec.INDIC_CONFORMER) {
+            _uiState.value.selectedIndicVariant
+        } else {
+            null
+        }
+        val isDownloaded = if (targetVariant != null) {
+            generateTranscriptUseCase.isIndicVariantDownloadedSync(targetVariant)
+        } else {
+            generateTranscriptUseCase.isModelDownloadedSync(targetSpec)
+        }
         _uiState.value = _uiState.value.copy(isModelDownloaded = isDownloaded)
         if (isDownloaded) {
             startTranscriptionForTrack(track)
         } else {
             _uiState.value = _uiState.value.copy(
                 showModelDownloadPromptTrack = track,
-                targetDownloadModelSpec = targetSpec
+                targetDownloadModelSpec = targetSpec,
+                targetDownloadIndicVariant = targetVariant
             )
         }
     }
