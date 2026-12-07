@@ -127,9 +127,15 @@ data class WhisperLanguage(
             "nl", "pl", "cs", "sk", "hu", "ro", "bg", "el", "mt"
         )
 
-        private val INDIC_CONFORMER_SUPPORTED_CODES: Set<String> = setOf(
-            "auto",
-            "hi"
+        private val INDIC_CONFORMER_SUPPORTED_CODES: Set<String> = setOf("auto") +
+            IndicConformerVariant.entries.map { it.code }
+
+        private val SENSE_VOICE_SUPPORTED_CODES: Set<String> = setOf(
+            "auto", "zh", "en", "ja", "ko", "yue"
+        )
+
+        private val HINGLISH_SUPPORTED_CODES: Set<String> = setOf(
+            "auto", "hi", "en"
         )
 
         fun isParakeetSupported(code: String?): Boolean {
@@ -144,6 +150,20 @@ data class WhisperLanguage(
             val normalized = code.trim().lowercase()
             val baseCode = normalized.substringBefore('-').substringBefore('_')
             return normalized in INDIC_CONFORMER_SUPPORTED_CODES || baseCode in INDIC_CONFORMER_SUPPORTED_CODES
+        }
+
+        fun isSenseVoiceSupported(code: String?): Boolean {
+            if (code.isNullOrBlank()) return true
+            val normalized = code.trim().lowercase()
+            val baseCode = normalized.substringBefore('-').substringBefore('_')
+            return normalized in SENSE_VOICE_SUPPORTED_CODES || baseCode in SENSE_VOICE_SUPPORTED_CODES
+        }
+
+        fun isHinglishSupported(code: String?): Boolean {
+            if (code.isNullOrBlank()) return true
+            val normalized = code.trim().lowercase()
+            val baseCode = normalized.substringBefore('-').substringBefore('_')
+            return normalized in HINGLISH_SUPPORTED_CODES || baseCode in HINGLISH_SUPPORTED_CODES
         }
 
         fun findByCode(code: String?): WhisperLanguage? {

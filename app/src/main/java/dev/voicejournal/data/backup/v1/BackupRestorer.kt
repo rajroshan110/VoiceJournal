@@ -374,12 +374,16 @@ class BackupRestorer(
         if (p.transcription.whisperModel.isNotBlank()) {
             val restoredModel = when (p.transcription.whisperModel) {
                 "ggml-base-q5_1", "base.en", "small-q5_1", "large-v3-turbo-q5_0" -> "whisper-small-q8_0"
+                "indicconformer-hi-int8" -> "indicconformer"
                 else -> p.transcription.whisperModel
             }
             prefsManager.setWhisperModel(restoredModel)
         }
         if (p.transcription.transcriptionLanguage.isNotBlank()) {
             prefsManager.setTranscriptionLanguage(p.transcription.transcriptionLanguage)
+        }
+        if (p.transcription.indicVariantCode.isNotBlank()) {
+            prefsManager.setIndicVariantCode(p.transcription.indicVariantCode)
         }
         prefsManager.setSpeechToTextEnabled(p.transcription.speechToTextEnabled)
 

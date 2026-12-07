@@ -52,6 +52,7 @@ class UserPreferencesManager @Inject constructor(
     companion object {
         val AUDIO_FORMAT = stringPreferencesKey("audio_format")
         val WHISPER_MODEL = stringPreferencesKey("whisper_model")
+        val INDIC_VARIANT_CODE = stringPreferencesKey("indic_variant_code")
         val TRANSCRIPTION_LANGUAGE = stringPreferencesKey("transcription_language")
         val APP_THEME_MODE = stringPreferencesKey("app_theme_mode")
         val SORT_OPTION = stringPreferencesKey("sort_option")
@@ -122,6 +123,10 @@ class UserPreferencesManager @Inject constructor(
 
     val transcriptionLanguage: Flow<String> = dataStore.data.map { prefs ->
         prefs[TRANSCRIPTION_LANGUAGE]?.takeIf { it.isNotBlank() } ?: "auto"
+    }
+
+    val indicVariantCode: Flow<String> = dataStore.data.map { prefs ->
+        prefs[INDIC_VARIANT_CODE]?.takeIf { it.isNotBlank() } ?: "hi"
     }
 
     val appThemeMode: StateFlow<AppThemeMode> = dataStore.data.map { prefs ->
@@ -338,6 +343,13 @@ class UserPreferencesManager @Inject constructor(
         val normalized = code.trim().lowercase().ifBlank { "auto" }
         dataStore.edit { prefs ->
             prefs[TRANSCRIPTION_LANGUAGE] = normalized
+        }
+    }
+
+    suspend fun setIndicVariantCode(code: String) {
+        val normalized = code.trim().lowercase().ifBlank { "hi" }
+        dataStore.edit { prefs ->
+            prefs[INDIC_VARIANT_CODE] = normalized
         }
     }
 

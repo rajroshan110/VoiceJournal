@@ -12,6 +12,7 @@ import dev.voicejournal.BuildConfig
 import dev.voicejournal.data.storage.MediaStorageManager
 import dev.voicejournal.transcription.M4aDecoder
 import dev.voicejournal.transcription.WavToFloatConverter
+import dev.voicejournal.transcription.model.IndicConformerVariant
 import dev.voicejournal.transcription.model.ModelFileSpec
 import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.transcription.model.TranscriptResult
@@ -49,13 +50,30 @@ class SherpaIndicConformerEngine private constructor(
     companion object {
         private const val TAG = "SherpaIndicConformerEngine"
         private const val PERF_TAG = "IndicConformerPerf"
+        private const val LEGACY_MODEL_DIR_NAME = "indicconformer-hi-int8"
+        private const val LEGACY_HI_MODEL_FILE_NAME = "model.int8-matmul.onnx"
         private const val SAMPLE_RATE = 16000
         private const val FRAME_MS = 20
         private const val FRAME_SAMPLES = SAMPLE_RATE * FRAME_MS / 1000
         private const val SILENCE_RMS_THRESHOLD = 0.01f
-        private const val MIN_SILENCE_FRAMES = 20 // 400 ms
-        private const val MIN_CHUNK_SAMPLES = SAMPLE_RATE * 6
-        private const val HARD_MAX_CHUNK_SAMPLES = SAMPLE_RATE * 25
+        private const val MIN_SILENCE_FRAMES = 18 // 360 ms (>= 350 ms pause)
+        private const val MIN_CHUNK_SAMPLES = SAMPLE_RATE * 3 // 3 s min chunk
+        private const val HARD_MAX_CHUNK_SAMPLES = SAMPLE_RATE * 22 // 22 s max chunk
+
+        private val TERMINAL_PUNCTUATION = setOf('।', '॥', '.', '?', '!', '؟')
+
+        private val DEVANAGARI_INTERROGATIVE_WORDS = setOf(
+            "क्या", "क्यों", "कब", "कहाँ", "कहां", "कैसे", "कौन",
+            "किसने", "किसको", "किसका", "किसकी", "कितना", "कितनी", "कितने",
+            "किधर", "किसलिए"
+        )
+
+        private val PERSO_ARABIC_INTERROGATIVE_WORDS = setOf(
+            "کیا", "کیوں", "کب", "کہاں", "کیسے", "کون",
+            "کتنا", "کتنی", "کتنے", "کدھر"
+        )
+
+        private val PERSO_ARABIC_VARIANT_CODES = setOf("ur", "ks")
 
         fun resolveRedirectUrl(currentUrl: String, redirectLocation: String): String {
             val resolvedUrl = URL(URL(currentUrl), redirectLocation)
@@ -96,7 +114,8 @@ class SherpaIndicConformerEngine private constructor(
                     consecutiveSilenceFrames = 0
                 } else if (chunkSamples >= MIN_CHUNK_SAMPLES && consecutiveSilenceFrames >= MIN_SILENCE_FRAMES) {
                     val silenceHalfSamples = (consecutiveSilenceFrames * FRAME_SAMPLES) / 2
-                    val splitPoint = (frameEnd - silenceHalfSamples).coerceAtLeast(chunkStart + MIN_CHUNK_SAMPLES)
+                    val splitPoint = (frameEnd - silenceHalfSamples)
+                        .coerceAtLeast(chunkStart + MIN_CHUNK_SAMPLES)
                         .coerceAtMost(frameEnd)
                     if (splitPoint > chunkStart) {
                         segments.add(chunkStart until splitPoint)
@@ -114,18 +133,47 @@ class SherpaIndicConformerEngine private constructor(
             return segments
         }
 
-        internal fun appendUtterance(builder: StringBuilder, segment: String) {
-            val trimmed = segment.trim()
-            if (trimmed.isEmpty()) return
-            if (builder.isNotEmpty()) {
-                val lastChar = builder.lastOrNull { !it.isWhitespace() }
-                if (lastChar == '।' || lastChar == '.') {
-                    builder.append(' ')
-                } else {
-                    builder.append("। ")
-                }
+        internal fun formatIndicUtterance(rawText: String, variantCode: String): String {
+            val trimmed = rawText.trim()
+            if (trimmed.isEmpty()) return ""
+
+            val lastChar = trimmed.last()
+            if (lastChar in TERMINAL_PUNCTUATION) {
+                return trimmed
             }
-            builder.append(trimmed)
+
+            val normalizedCode = variantCode.trim().lowercase()
+            val words = trimmed.split(Regex("\\s+"))
+                .map { it.trim(',', '।', '॥', '.', '?', '!', '؟', '"', '\'') }
+                .filter { it.isNotEmpty() }
+
+            if (normalizedCode in PERSO_ARABIC_VARIANT_CODES) {
+                val isQuestion = words.any { it in PERSO_ARABIC_INTERROGATIVE_WORDS }
+                return if (isQuestion) "$trimmed؟" else "$trimmed."
+            }
+
+            val hasInterrogativeWord = words.any { it in DEVANAGARI_INTERROGATIVE_WORDS }
+            val hasTagQuestion = trimmed.endsWith(" है न") ||
+                trimmed.endsWith(" है ना") ||
+                trimmed.endsWith(" हैं न") ||
+                trimmed.endsWith(" हैं ना") ||
+                trimmed.endsWith(" ना") ||
+                trimmed == "है न" ||
+                trimmed == "है ना" ||
+                trimmed == "ना"
+
+            return if (hasInterrogativeWord || hasTagQuestion) {
+                "$trimmed?"
+            } else {
+                "$trimmed।"
+            }
+        }
+
+        internal fun joinUtterances(segments: List<String>, variantCode: String): String {
+            return segments
+                .map { formatIndicUtterance(it, variantCode) }
+                .filter { it.isNotEmpty() }
+                .joinToString(" ")
         }
     }
 
@@ -133,7 +181,7 @@ class SherpaIndicConformerEngine private constructor(
         get() = File(context.filesDir, "models")
 
     private val modelDir: File
-        get() = SttModelSpec.INDIC_CONFORMER_HI.targetDir(modelsRootDir)
+        get() = SttModelSpec.INDIC_CONFORMER.targetDir(modelsRootDir)
 
     private val mutex = Mutex()
     private val downloadLock = Any()
@@ -143,6 +191,7 @@ class SherpaIndicConformerEngine private constructor(
     private var activeConnection: HttpURLConnection? = null
 
     private var cachedRecognizer: OfflineRecognizer? = null
+    private var cachedVariantCode: String? = null
 
     @Volatile
     private var pendingContextRelease = false
@@ -151,8 +200,17 @@ class SherpaIndicConformerEngine private constructor(
         it.openConnection() as HttpURLConnection
     }
 
-    private val _selectedModel = MutableStateFlow(SttModelSpec.INDIC_CONFORMER_HI)
+    private val _selectedModel = MutableStateFlow(SttModelSpec.INDIC_CONFORMER)
     override val selectedModel: StateFlow<SttModelSpec> = _selectedModel.asStateFlow()
+
+    private val _selectedIndicVariant = MutableStateFlow(IndicConformerVariant.HI)
+    override val selectedIndicVariant: StateFlow<IndicConformerVariant> = _selectedIndicVariant.asStateFlow()
+
+    private val _downloadedIndicVariants = MutableStateFlow<Set<IndicConformerVariant>>(emptySet())
+    override val downloadedIndicVariants: StateFlow<Set<IndicConformerVariant>> = _downloadedIndicVariants.asStateFlow()
+
+    private val _downloadingIndicVariant = MutableStateFlow<IndicConformerVariant?>(null)
+    override val downloadingIndicVariant: StateFlow<IndicConformerVariant?> = _downloadingIndicVariant.asStateFlow()
 
     private val _downloadedModels = MutableStateFlow<Set<SttModelSpec>>(emptySet())
     override val downloadedModels: StateFlow<Set<SttModelSpec>> = _downloadedModels.asStateFlow()
@@ -167,7 +225,41 @@ class SherpaIndicConformerEngine private constructor(
     override val downloadingModel: StateFlow<SttModelSpec?> = _downloadingModel.asStateFlow()
 
     init {
+        migrateLegacyHindiModelIfNeeded()
         refreshModelStates()
+    }
+
+    private fun migrateLegacyHindiModelIfNeeded() {
+        val legacyDir = File(modelsRootDir, LEGACY_MODEL_DIR_NAME)
+        if (!legacyDir.exists() || !legacyDir.isDirectory) return
+
+        val legacyModelFile = File(legacyDir, LEGACY_HI_MODEL_FILE_NAME)
+        val legacyTokensFile = File(legacyDir, IndicConformerVariant.TOKENS_FILE_SPEC.fileName)
+
+        val targetModelFile = IndicConformerVariant.HI.modelFile(modelDir)
+        val targetTokensFile = IndicConformerVariant.HI.tokensFile(modelDir)
+
+        try {
+            if (legacyModelFile.exists() && !isFileValid(targetModelFile, IndicConformerVariant.HI.modelFileSpec)) {
+                targetModelFile.parentFile?.mkdirs()
+                if (!legacyModelFile.renameTo(targetModelFile)) {
+                    legacyModelFile.copyTo(targetModelFile, overwrite = true)
+                    legacyModelFile.delete()
+                }
+            }
+            if (legacyTokensFile.exists() && !isFileValid(targetTokensFile, IndicConformerVariant.TOKENS_FILE_SPEC)) {
+                modelDir.mkdirs()
+                if (!legacyTokensFile.renameTo(targetTokensFile)) {
+                    legacyTokensFile.copyTo(targetTokensFile, overwrite = true)
+                    legacyTokensFile.delete()
+                }
+            }
+            if (legacyDir.listFiles()?.isEmpty() == true) {
+                legacyDir.delete()
+            }
+        } catch (e: Exception) {
+            logError("Legacy Hindi model migration failed: ${e.message}", e)
+        }
     }
 
     private fun isFileValid(file: File, fileSpec: ModelFileSpec): Boolean {
@@ -179,36 +271,47 @@ class SherpaIndicConformerEngine private constructor(
         }
     }
 
-    private fun isAllFilesValid(): Boolean {
-        val spec = SttModelSpec.INDIC_CONFORMER_HI
-        return spec.files.all { fileSpec ->
-            isFileValid(spec.fileFor(modelsRootDir, fileSpec), fileSpec)
-        }
+    private fun isVariantFilesValid(variant: IndicConformerVariant): Boolean {
+        val tokensValid = isFileValid(variant.tokensFile(modelDir), IndicConformerVariant.TOKENS_FILE_SPEC)
+        val modelValid = isFileValid(variant.modelFile(modelDir), variant.modelFileSpec)
+        return tokensValid && modelValid
     }
 
     private fun refreshModelStates() {
-        val downloaded = if (isAllFilesValid()) {
-            setOf(SttModelSpec.INDIC_CONFORMER_HI)
+        val downloadedVariants = IndicConformerVariant.entries
+            .filter { isVariantFilesValid(it) }
+            .toSet()
+        _downloadedIndicVariants.value = downloadedVariants
+        _downloadedModels.value = if (downloadedVariants.isNotEmpty()) {
+            setOf(SttModelSpec.INDIC_CONFORMER)
         } else {
             emptySet()
         }
-        _downloadedModels.value = downloaded
-        _isModelDownloaded.value = SttModelSpec.INDIC_CONFORMER_HI in downloaded
+        _isModelDownloaded.value = _selectedIndicVariant.value in downloadedVariants
     }
 
     override suspend fun selectModel(spec: SttModelSpec) {
-        if (spec == SttModelSpec.INDIC_CONFORMER_HI) {
+        if (spec == SttModelSpec.INDIC_CONFORMER) {
             _selectedModel.value = spec
         }
     }
 
+    override suspend fun selectIndicVariant(variant: IndicConformerVariant) {
+        _selectedIndicVariant.value = variant
+        refreshModelStates()
+    }
+
     override fun resolveEffectiveModelForLanguage(languageCode: String?): SttModelSpec =
-        SttModelSpec.INDIC_CONFORMER_HI
+        SttModelSpec.INDIC_CONFORMER
 
     override fun isModelDownloadedSync(spec: SttModelSpec?): Boolean {
-        val targetSpec = spec ?: SttModelSpec.INDIC_CONFORMER_HI
-        if (targetSpec != SttModelSpec.INDIC_CONFORMER_HI) return false
-        val valid = isAllFilesValid()
+        val targetSpec = spec ?: SttModelSpec.INDIC_CONFORMER
+        if (targetSpec != SttModelSpec.INDIC_CONFORMER) return false
+        return isIndicVariantDownloadedSync(_selectedIndicVariant.value)
+    }
+
+    override fun isIndicVariantDownloadedSync(variant: IndicConformerVariant): Boolean {
+        val valid = isVariantFilesValid(variant)
         refreshModelStates()
         return valid
     }
@@ -228,11 +331,12 @@ class SherpaIndicConformerEngine private constructor(
         } catch (_: Exception) {}
         _downloadProgress.value = null
         _downloadingModel.value = null
+        _downloadingIndicVariant.value = null
     }
 
     override fun deleteModel(spec: SttModelSpec?): Boolean {
-        val targetSpec = spec ?: SttModelSpec.INDIC_CONFORMER_HI
-        if (targetSpec != SttModelSpec.INDIC_CONFORMER_HI) return false
+        val targetSpec = spec ?: SttModelSpec.INDIC_CONFORMER
+        if (targetSpec != SttModelSpec.INDIC_CONFORMER) return false
         if (_downloadingModel.value == targetSpec) {
             cancelDownload()
         }
@@ -257,6 +361,38 @@ class SherpaIndicConformerEngine private constructor(
         }
     }
 
+    override fun deleteIndicVariant(variant: IndicConformerVariant): Boolean {
+        if (_downloadingIndicVariant.value == variant) {
+            cancelDownload()
+        }
+        if (!mutex.tryLock()) {
+            pendingContextRelease = true
+            if (!mutex.tryLock()) {
+                return false
+            }
+        }
+        return try {
+            if (cachedVariantCode == variant.code) {
+                releaseContextLocked()
+            }
+            val modelFile = variant.modelFile(modelDir)
+            val deleted = if (modelFile.exists()) {
+                modelFile.delete()
+            } else {
+                true
+            }
+            val langsDir = File(modelDir, IndicConformerVariant.LANGS_SUBDIR)
+            val remainingLangs = langsDir.listFiles { file -> file.extension == "onnx" }.orEmpty()
+            if (remainingLangs.isEmpty() && modelDir.exists()) {
+                modelDir.deleteRecursively()
+            }
+            refreshModelStates()
+            deleted
+        } finally {
+            mutex.unlock()
+        }
+    }
+
     private fun calculateSha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { fis ->
@@ -271,10 +407,13 @@ class SherpaIndicConformerEngine private constructor(
     }
 
     override suspend fun ensureModelDownloaded(spec: SttModelSpec?): Boolean {
-        val targetSpec = spec ?: SttModelSpec.INDIC_CONFORMER_HI
-        if (targetSpec != SttModelSpec.INDIC_CONFORMER_HI) return false
+        val targetSpec = spec ?: SttModelSpec.INDIC_CONFORMER
+        if (targetSpec != SttModelSpec.INDIC_CONFORMER) return false
+        return ensureIndicVariantDownloaded(_selectedIndicVariant.value)
+    }
 
-        if (isAllFilesValid()) {
+    override suspend fun ensureIndicVariantDownloaded(variant: IndicConformerVariant): Boolean {
+        if (isVariantFilesValid(variant)) {
             refreshModelStates()
             return true
         }
@@ -299,21 +438,27 @@ class SherpaIndicConformerEngine private constructor(
 
             try {
                 withContext(ioDispatcher + downloadJob) {
-                    if (isAllFilesValid()) {
+                    if (isVariantFilesValid(variant)) {
                         refreshModelStates()
                         return@withContext true
                     }
 
-                    modelDir.mkdirs()
-                    _downloadingModel.value = targetSpec
+                    val langsDir = File(modelDir, IndicConformerVariant.LANGS_SUBDIR)
+                    langsDir.mkdirs()
+
+                    _downloadingModel.value = SttModelSpec.INDIC_CONFORMER
+                    _downloadingIndicVariant.value = variant
                     _downloadProgress.value = 0f
 
-                    val totalExpectedBytes = targetSpec.sizeBytes.coerceAtLeast(1L)
+                    val fileTargets = listOf(
+                        variant.modelFileSpec to variant.modelFile(modelDir),
+                        IndicConformerVariant.TOKENS_FILE_SPEC to variant.tokensFile(modelDir)
+                    )
+                    val totalExpectedBytes = variant.totalSizeBytes.coerceAtLeast(1L)
                     var completedBytes = 0L
 
-                    for (fileSpec in targetSpec.files) {
+                    for ((fileSpec, targetFile) in fileTargets) {
                         ensureActive()
-                        val targetFile = targetSpec.fileFor(modelsRootDir, fileSpec)
                         if (isFileValid(targetFile, fileSpec)) {
                             completedBytes += fileSpec.expectedSizeBytes
                             _downloadProgress.value =
@@ -321,7 +466,8 @@ class SherpaIndicConformerEngine private constructor(
                             continue
                         }
 
-                        val tempFile = File(modelDir, "${fileSpec.fileName}.tmp")
+                        val tempDir = targetFile.parentFile ?: modelDir
+                        val tempFile = File(tempDir, "${fileSpec.fileName}.tmp")
                         if (tempFile.exists()) tempFile.delete()
 
                         try {
@@ -346,7 +492,7 @@ class SherpaIndicConformerEngine private constructor(
                     }
 
                     refreshModelStates()
-                    isAllFilesValid()
+                    isVariantFilesValid(variant)
                 }
             } catch (_: CancellationException) {
                 callerJob?.ensureActive()
@@ -363,6 +509,7 @@ class SherpaIndicConformerEngine private constructor(
                 }
                 _downloadProgress.value = null
                 _downloadingModel.value = null
+                _downloadingIndicVariant.value = null
                 refreshModelStates()
             }
         }
@@ -469,12 +616,16 @@ class SherpaIndicConformerEngine private constructor(
         }
     }
 
-    private fun getOrInitRecognizer(): OfflineRecognizer {
-        cachedRecognizer?.let { return it }
+    private fun getOrInitRecognizer(variant: IndicConformerVariant): OfflineRecognizer {
+        val current = cachedRecognizer
+        if (current != null && cachedVariantCode == variant.code) {
+            return current
+        }
 
-        val spec = SttModelSpec.INDIC_CONFORMER_HI
-        val modelFile = spec.fileFor(modelsRootDir, spec.files[0])
-        val tokensFile = spec.fileFor(modelsRootDir, spec.files[1])
+        releaseContextLocked()
+
+        val modelFile = variant.modelFile(modelDir)
+        val tokensFile = variant.tokensFile(modelDir)
         val numThreads = WhisperEngine.calculateNumThreads()
 
         val startLoad = System.currentTimeMillis()
@@ -491,20 +642,22 @@ class SherpaIndicConformerEngine private constructor(
 
         val recognizer = OfflineRecognizer(assetManager = null, config = recognizerConfig)
         val loadDuration = System.currentTimeMillis() - startLoad
-        logPerf("[Pipeline Profiler] IndicConformer Model Loading: ${loadDuration}ms ($numThreads threads)")
+        logPerf("[Pipeline Profiler] IndicConformer (${variant.code}) Model Loading: ${loadDuration}ms ($numThreads threads)")
         cachedRecognizer = recognizer
+        cachedVariantCode = variant.code
         return recognizer
     }
 
     private fun releaseContextLocked() {
         pendingContextRelease = false
         cachedRecognizer?.let { recognizer ->
-            logDebug("Releasing cached IndicConformer OfflineRecognizer")
+            logDebug("Releasing cached IndicConformer OfflineRecognizer ($cachedVariantCode)")
             try {
                 recognizer.release()
             } catch (_: Throwable) {}
             cachedRecognizer = null
         }
+        cachedVariantCode = null
     }
 
     override fun releaseContext() {
@@ -536,13 +689,15 @@ class SherpaIndicConformerEngine private constructor(
         mutex.withLock {
             val totalStart = System.currentTimeMillis()
             try {
-                val spec = SttModelSpec.INDIC_CONFORMER_HI
-                if (!isAllFilesValid()) {
-                    logDebug("IndicConformer model missing/incomplete, downloading...")
-                    val downloaded = ensureModelDownloaded(spec)
+                val spec = SttModelSpec.INDIC_CONFORMER
+                val variant = IndicConformerVariant.findByCode(language) ?: _selectedIndicVariant.value
+
+                if (!isVariantFilesValid(variant)) {
+                    logDebug("IndicConformer (${variant.code}) model missing/incomplete, downloading...")
+                    val downloaded = ensureIndicVariantDownloaded(variant)
                     if (!downloaded) {
                         return@withContext Result.failure(
-                            Exception("${spec.displayName} model download failed. Please check network connection.")
+                            Exception("${spec.displayName} (${variant.displayName}) model download failed. Please check network connection.")
                         )
                     }
                 }
@@ -565,11 +720,11 @@ class SherpaIndicConformerEngine private constructor(
                     return@withContext Result.failure(Exception("Audio file contains no decodable frames."))
                 }
 
-                val recognizer = getOrInitRecognizer()
+                val recognizer = getOrInitRecognizer(variant)
                 val inferStart = System.currentTimeMillis()
 
                 val segments = segmentAudioByPauses(floatArray)
-                val textBuilder = StringBuilder()
+                val formattedSegments = mutableListOf<String>()
 
                 for (range in segments) {
                     coroutineContext.ensureActive()
@@ -589,18 +744,21 @@ class SherpaIndicConformerEngine private constructor(
                     }
 
                     if (chunkText.isNotEmpty()) {
-                        appendUtterance(textBuilder, chunkText)
-                        onPartialResult?.invoke(textBuilder.toString())
+                        formattedSegments.add(chunkText)
+                        val partial = joinUtterances(formattedSegments, variant.code)
+                        if (partial.isNotEmpty()) {
+                            onPartialResult?.invoke(partial)
+                        }
                     }
                 }
 
                 val inferDuration = System.currentTimeMillis() - inferStart
-                logPerf("[Pipeline Profiler] IndicConformer Inference Time: ${inferDuration}ms")
+                logPerf("[Pipeline Profiler] IndicConformer (${variant.code}) Inference Time: ${inferDuration}ms")
 
                 val totalDuration = System.currentTimeMillis() - totalStart
                 logPerf("[Pipeline Profiler] === TOTAL INDICCONFORMER TRANSCRIPTION TIME: ${totalDuration}ms ===")
 
-                val cleanText = textBuilder.toString().trim()
+                val cleanText = joinUtterances(formattedSegments, variant.code).trim()
                 if (cleanText.isBlank()) {
                     return@withContext Result.failure(Exception("No clear speech detected in audio."))
                 }
@@ -609,8 +767,8 @@ class SherpaIndicConformerEngine private constructor(
                     TranscriptResult(
                         text = cleanText,
                         createdAt = System.currentTimeMillis(),
-                        model = spec.displayName,
-                        language = "hi",
+                        model = "${spec.displayName} (${variant.displayName})",
+                        language = variant.code,
                         version = spec.version
                     )
                 )

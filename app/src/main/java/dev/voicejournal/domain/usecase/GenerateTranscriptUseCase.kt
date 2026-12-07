@@ -1,6 +1,7 @@
 package dev.voicejournal.domain.usecase
 
 import dev.voicejournal.transcription.engine.SpeechToTextEngine
+import dev.voicejournal.transcription.model.IndicConformerVariant
 import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.transcription.model.TranscriptResult
 import kotlinx.coroutines.flow.StateFlow
@@ -12,6 +13,15 @@ class GenerateTranscriptUseCase @Inject constructor(
 ) {
     val selectedModel: StateFlow<SttModelSpec>
         get() = speechToTextEngine.selectedModel
+
+    val selectedIndicVariant: StateFlow<IndicConformerVariant>
+        get() = speechToTextEngine.selectedIndicVariant
+
+    val downloadedIndicVariants: StateFlow<Set<IndicConformerVariant>>
+        get() = speechToTextEngine.downloadedIndicVariants
+
+    val downloadingIndicVariant: StateFlow<IndicConformerVariant?>
+        get() = speechToTextEngine.downloadingIndicVariant
 
     suspend operator fun invoke(
         audioFile: File,
@@ -31,5 +41,21 @@ class GenerateTranscriptUseCase @Inject constructor(
 
     suspend fun ensureModelDownloaded(spec: SttModelSpec? = null): Boolean {
         return speechToTextEngine.ensureModelDownloaded(spec)
+    }
+
+    suspend fun selectIndicVariant(variant: IndicConformerVariant) {
+        speechToTextEngine.selectIndicVariant(variant)
+    }
+
+    fun isIndicVariantDownloadedSync(variant: IndicConformerVariant = selectedIndicVariant.value): Boolean {
+        return speechToTextEngine.isIndicVariantDownloadedSync(variant)
+    }
+
+    suspend fun ensureIndicVariantDownloaded(variant: IndicConformerVariant = selectedIndicVariant.value): Boolean {
+        return speechToTextEngine.ensureIndicVariantDownloaded(variant)
+    }
+
+    fun deleteIndicVariant(variant: IndicConformerVariant): Boolean {
+        return speechToTextEngine.deleteIndicVariant(variant)
     }
 }
