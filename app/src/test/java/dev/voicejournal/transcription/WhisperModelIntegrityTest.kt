@@ -240,8 +240,7 @@ class WhisperModelIntegrityTest {
         val formatted = SherpaOmnilingualEngine.formatOmnilingualChunks(
             listOf("hello world", "  how are you  ", "")
         )
-        assertTrue(formatted.contains("hello world"))
-        assertTrue(formatted.contains("how are you"))
+        assertEquals("Hello world. How are you.", formatted)
         assertEquals("", SherpaOmnilingualEngine.formatOmnilingualChunks(listOf("", "   ")))
 
         val emptySegments = SherpaOmnilingualEngine.segmentAudioByPauses(FloatArray(0))

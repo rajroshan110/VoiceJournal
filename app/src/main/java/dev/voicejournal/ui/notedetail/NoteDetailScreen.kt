@@ -625,14 +625,14 @@ fun NoteDetailScreen(
                                                 }
                                             },
                                             onLongClick = {
-                                                if (!trackSelectionState.isSelectionMode && !isTrackTranscribing) {
+                                                if (!trackSelectionState.isSelectionMode && !uiState.isTranscribing) {
                                                     modelPickerTrackId = track.id
                                                 }
                                             }
                                         )
 
                                         DropdownMenu(
-                                            expanded = modelPickerTrackId == track.id,
+                                            expanded = modelPickerTrackId == track.id && !uiState.isTranscribing,
                                             onDismissRequest = { modelPickerTrackId = null },
                                             containerColor = colors.surface,
                                             shape = RoundedCornerShape(Radius.RadiusMd)
