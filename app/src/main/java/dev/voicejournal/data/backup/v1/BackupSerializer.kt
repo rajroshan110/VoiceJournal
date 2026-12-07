@@ -9,6 +9,7 @@ import dev.voicejournal.data.backup.v1.dto.BackupTag
 import dev.voicejournal.data.backup.v1.dto.DataManagementPreferences
 import dev.voicejournal.data.backup.v1.dto.DisplayPreferences
 import dev.voicejournal.data.backup.v1.dto.EditorPreferences
+import dev.voicejournal.data.backup.v1.dto.NavigationBarPreferences
 import dev.voicejournal.data.backup.v1.dto.RecordingPreferences
 import dev.voicejournal.data.backup.v1.dto.SecurityPreferences
 import dev.voicejournal.data.backup.v1.dto.TagOrganiserPreferences
@@ -65,7 +66,7 @@ class BackupSerializer {
 
             jsonArray.put(backupEntry.toJson())
         }
-        return jsonArray.toString(2)
+        return jsonArray.toString()
     }
 
     fun serializeTags(tags: List<TagEntity>): String {
@@ -78,7 +79,7 @@ class BackupSerializer {
             )
             jsonArray.put(backupTag.toJson())
         }
-        return jsonArray.toString(2)
+        return jsonArray.toString()
     }
 
     fun serializeAttachments(attachments: List<BackupAttachment>): String {
@@ -86,12 +87,12 @@ class BackupSerializer {
         attachments.forEach { a ->
             jsonArray.put(a.toJson())
         }
-        return jsonArray.toString(2)
+        return jsonArray.toString()
     }
 
     fun serializePreferences(
         audioFormat: String,
-        whisperModel: String,
+        sttModel: String = "parakeet-ultra-v3",
         themeMode: String,
         colorTheme: String,
         timeFormat: String,
@@ -111,7 +112,9 @@ class BackupSerializer {
         isNotesOrganisationEnabled: Boolean = false,
         isTopicsEnabled: Boolean = true,
         isPeopleEnabled: Boolean = true,
-        isMoodEnabled: Boolean = true
+        isMoodEnabled: Boolean = true,
+        indicVariantCode: String = "hi",
+        navigationBar: NavigationBarPreferences? = NavigationBarPreferences()
     ): String {
         val prefs = BackupPreferences(
             schemaVersion = 1,
@@ -120,8 +123,9 @@ class BackupSerializer {
                 autoTranscribe = autoTranscribe
             ),
             transcription = TranscriptionPreferences(
-                whisperModel = whisperModel,
-                speechToTextEnabled = speechToTextEnabled
+                sttModel = sttModel,
+                speechToTextEnabled = speechToTextEnabled,
+                indicVariantCode = indicVariantCode
             ),
             appearance = AppearancePreferences(
                 themeMode = themeMode.lowercase(Locale.ROOT),
@@ -152,9 +156,10 @@ class BackupSerializer {
                 isTopicsEnabled = isTopicsEnabled,
                 isPeopleEnabled = isPeopleEnabled,
                 isMoodEnabled = isMoodEnabled
-            )
+            ),
+            navigationBar = navigationBar
         )
 
-        return prefs.toJson().toString(2)
+        return prefs.toJson().toString()
     }
 }

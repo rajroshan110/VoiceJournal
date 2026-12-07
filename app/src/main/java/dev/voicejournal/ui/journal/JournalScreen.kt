@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Info
@@ -18,35 +20,48 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.filled.Share
 import dev.voicejournal.domain.model.Tag
 import dev.voicejournal.domain.model.TagType
+import dev.voicejournal.ui.designsystem.motion.NavigationMotion
 import dev.voicejournal.ui.journal.components.*
-import dev.voicejournal.ui.navigation.BottomNavBar
+import dev.voicejournal.ui.navigation.BottomNavScrollState
 import dev.voicejournal.ui.navigation.Screen
+import dev.voicejournal.ui.designsystem.components.buttons.AppCompactPillButton
+import dev.voicejournal.ui.designsystem.components.buttons.AppPrimaryButton
+import dev.voicejournal.ui.designsystem.components.buttons.AppSecondaryOutlinedButton
+import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
 import dev.voicejournal.ui.designsystem.theme.AppTheme
+import dev.voicejournal.ui.designsystem.tokens.IconSize
+import dev.voicejournal.ui.designsystem.tokens.Radius
+import dev.voicejournal.ui.designsystem.tokens.Spacing
 import dev.voicejournal.ui.util.findActivity
 import kotlinx.coroutines.launch
 
@@ -117,8 +132,12 @@ enum class ActiveSheet {
 @Composable
 fun JournalScreen(
     navController: NavController,
-    initialPerson: String? = null,
-    initialTag: String? = null,
+    bottomContentClearance: Dp,
+    bottomNavScrollState: BottomNavScrollState,
+    isActiveTab: Boolean = true,
+    reselectTrigger: Int = 0,
+    onOpenDrawer: () -> Unit = {},
+    onScrollableChanged: (Boolean) -> Unit = {},
     viewModel: JournalViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -127,7 +146,6 @@ fun JournalScreen(
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
     var activeSheet by rememberSaveable { mutableStateOf(ActiveSheet.NONE) }
@@ -169,14 +187,6 @@ fun JournalScreen(
 
     val listState = rememberLazyListState()
 
-    LaunchedEffect(initialPerson, initialTag) {
-        if (!initialPerson.isNullOrEmpty()) {
-            viewModel.setPersonFilter(initialPerson)
-        } else if (!initialTag.isNullOrEmpty()) {
-            viewModel.setTagFilter(initialTag)
-        }
-    }
-
     // Smooth sort repositioning with fluid animation ONLY when user changes sort option
     var prevSortOption by remember { mutableStateOf<SortOption?>(null) }
     LaunchedEffect(uiState.sortOption) {
@@ -202,11 +212,9 @@ fun JournalScreen(
                      uiState.filterState.selectedPeople.isNotEmpty() ||
                      uiState.filterState.selectedMoods.isNotEmpty()
 
-    // Handle back button presses for navigation drawer, selection mode, search bar, and filters
-    BackHandler(enabled = drawerState.isOpen || selectionState.isSelectionMode || uiState.isSearchActive || hasFilters) {
-        if (drawerState.isOpen) {
-            scope.launch { drawerState.close() }
-        } else if (selectionState.isSelectionMode) {
+    // Handle back button presses for selection mode, search bar, and filters when Journal tab is active
+    BackHandler(enabled = isActiveTab && (selectionState.isSelectionMode || uiState.isSearchActive || hasFilters)) {
+        if (selectionState.isSelectionMode) {
             viewModel.clearSelection()
         } else if (uiState.isSearchActive) {
             viewModel.toggleSearch()
@@ -252,149 +260,165 @@ fun JournalScreen(
     }
 
     if (!audioErrorDialogMessage.isNullOrBlank()) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { audioErrorDialogMessage = null },
             title = {
                 Text(
                     text = "Playback Error",
-                    color = AppTheme.colors.textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
             },
             text = {
                 Text(
                     text = audioErrorDialogMessage ?: "",
-                    color = AppTheme.colors.textSecondary
+                    style = MaterialTheme.typography.bodyMedium
                 )
             },
             confirmButton = {
                 TextButton(onClick = { audioErrorDialogMessage = null }) {
-                    Text("OK", color = AppTheme.colors.primary, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "OK",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = AppTheme.colors.primary,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
-            },
-            containerColor = AppTheme.colors.surface,
-            shape = RoundedCornerShape(24.dp)
+            }
         )
     }
 
-    val configuration = LocalConfiguration.current
-    val isCompactLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE || configuration.screenHeightDp < 480
+    val windowInfo = AppTheme.windowInfo
+    val isCompactLandscape = windowInfo.isCompactLandscape
+    val isNarrowPhone = windowInfo.isNarrowPhone
+    val isReducedMotion = remember(context) { NavigationMotion.isReducedMotion(context) }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        gesturesEnabled = !selectionState.isSelectionMode,
-        drawerContent = {
-            JournalDrawerContent(
-                isFolderEnabled = uiState.isFolderEnabled,
-                onNavigateToArchive = {
-                    scope.launch { drawerState.close() }
-                    navController.navigate(Screen.Archive.route)
-                },
-                onNavigateToDraft = {
-                    scope.launch { drawerState.close() }
-                    navController.navigate(Screen.Draft.route)
-                },
-                onNavigateToFolders = {
-                    scope.launch { drawerState.close() }
-                    navController.navigate(Screen.Folders.route)
-                },
-                onNavigateToTags = {
-                    scope.launch { drawerState.close() }
-                    navController.navigate(Screen.Tags.route)
-                },
-                onNavigateToTrash = {
-                    scope.launch { drawerState.close() }
-                    navController.navigate(Screen.Trash.route)
-                },
-                onCloseDrawer = { scope.launch { drawerState.close() } }
-            )
+    val canListScroll by remember {
+        derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
+    }
+    LaunchedEffect(canListScroll) {
+        onScrollableChanged(canListScroll)
+    }
+
+    val hasFilterBar = uiState.isTopicsEnabled || uiState.isPeopleEnabled || uiState.isMoodEnabled
+    val isFilterCollapsible = !isCompactLandscape &&
+        hasFilterBar &&
+        !uiState.isSearchActive &&
+        !selectionState.isSelectionMode &&
+        uiState.feedState is FeedState.Success &&
+        canListScroll
+
+    val pullToRefreshState = rememberPullToRefreshState()
+    val filterScrollState = rememberJournalFilterScrollState(
+        isEnabled = isFilterCollapsible,
+        isReducedMotion = isReducedMotion,
+        isAtTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
+        isPullToRefreshActive = { pullToRefreshState.distanceFraction > 0f || uiState.isRefreshing }
+    )
+
+    LaunchedEffect(reselectTrigger) {
+        if (reselectTrigger > 0) {
+            filterScrollState.resetExpanded()
+            listState.animateScrollToItem(0)
         }
-    ) {
-        Scaffold(
-            containerColor = AppTheme.colors.background,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            topBar = {
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(AppTheme.colors.background)
+                .nestedScroll(bottomNavScrollState.nestedScrollConnection)
+                .nestedScroll(filterScrollState.nestedScrollConnection)
+        ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(AppTheme.colors.background)
                 ) {
-                    JournalHeader(
-                        isSearchActive = uiState.isSearchActive,
-                        searchQuery = uiState.searchQuery,
-                        currentSortOption = uiState.sortOption,
-                        onSearchToggle = { viewModel.toggleSearch() },
-                        onSearchQueryChange = { query -> viewModel.setSearchQuery(query) },
-                        onSortOptionSelect = { option -> viewModel.setSortOption(option) },
-                        onSettingsClick = { navController.navigate(Screen.Settings.route) },
-                        onMenuClick = { scope.launch { drawerState.open() } },
-                        isSelectionMode = selectionState.isSelectionMode,
-                        selectedCount = selectionState.selectedEntryIds.size,
-                        isNotesOrganisationEnabled = uiState.isNotesOrganisationEnabled,
-                        isFolderEnabled = uiState.isFolderEnabled,
-                        isTopicsEnabled = uiState.isTopicsEnabled,
-                        isPeopleEnabled = uiState.isPeopleEnabled,
-                        onCategorizeSelected = { showCategorizeSheet = true },
-                        onDeleteSelected = { showDeleteDialog = true },
-                        onClearSelection = { viewModel.clearSelection() },
-                        filterContent = if (isCompactLandscape && !uiState.isSearchActive && (uiState.isTopicsEnabled || uiState.isPeopleEnabled || uiState.isMoodEnabled)) {
-                            {
-                                FilterBar(
-                                    selectedTagsCount = uiState.filterState.selectedTags.size,
-                                    selectedPeopleCount = uiState.filterState.selectedPeople.size,
-                                    selectedMoodsCount = uiState.filterState.selectedMoods.size,
-                                    isTopicsEnabled = uiState.isTopicsEnabled,
-                                    isPeopleEnabled = uiState.isPeopleEnabled,
-                                    isMoodEnabled = uiState.isMoodEnabled,
-                                    onAllClick = { viewModel.clearAllFilters() },
-                                    onTagsClick = { activeSheet = ActiveSheet.TAGS },
-                                    onPeopleClick = { activeSheet = ActiveSheet.PEOPLE },
-                                    onMoodClick = { activeSheet = ActiveSheet.MOOD }
-                                )
-                            }
-                        } else null
-                    )
-                    if (!isCompactLandscape && (uiState.isTopicsEnabled || uiState.isPeopleEnabled || uiState.isMoodEnabled)) {
-                        FilterBar(
-                            selectedTagsCount = uiState.filterState.selectedTags.size,
-                            selectedPeopleCount = uiState.filterState.selectedPeople.size,
-                            selectedMoodsCount = uiState.filterState.selectedMoods.size,
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .zIndex(1f)
+                            .background(AppTheme.colors.background)
+                    ) {
+                        JournalHeader(
+                            isSearchActive = uiState.isSearchActive,
+                            searchQuery = uiState.searchQuery,
+                            currentSortOption = uiState.sortOption,
+                            onSearchToggle = { viewModel.toggleSearch() },
+                            onSearchQueryChange = { query -> viewModel.setSearchQuery(query) },
+                            onSortOptionSelect = { option -> viewModel.setSortOption(option) },
+                            onSettingsClick = { navController.navigate(Screen.Settings.route) },
+                            onMenuClick = onOpenDrawer,
+                            isSelectionMode = selectionState.isSelectionMode,
+                            selectedCount = selectionState.selectedEntryIds.size,
+                            isNotesOrganisationEnabled = uiState.isNotesOrganisationEnabled,
+                            isFolderEnabled = uiState.isFolderEnabled,
                             isTopicsEnabled = uiState.isTopicsEnabled,
                             isPeopleEnabled = uiState.isPeopleEnabled,
-                            isMoodEnabled = uiState.isMoodEnabled,
-                            onAllClick = { viewModel.clearAllFilters() },
-                            onTagsClick = { activeSheet = ActiveSheet.TAGS },
-                            onPeopleClick = { activeSheet = ActiveSheet.PEOPLE },
-                            onMoodClick = { activeSheet = ActiveSheet.MOOD }
+                            onCategorizeSelected = { showCategorizeSheet = true },
+                            onDeleteSelected = { showDeleteDialog = true },
+                            onClearSelection = { viewModel.clearSelection() },
+                            filterContent = if (isCompactLandscape && !uiState.isSearchActive && hasFilterBar) {
+                                {
+                                    FilterBar(
+                                        selectedTagsCount = uiState.filterState.selectedTags.size,
+                                        selectedPeopleCount = uiState.filterState.selectedPeople.size,
+                                        selectedMoodsCount = uiState.filterState.selectedMoods.size,
+                                        isTopicsEnabled = uiState.isTopicsEnabled,
+                                        isPeopleEnabled = uiState.isPeopleEnabled,
+                                        isMoodEnabled = uiState.isMoodEnabled,
+                                        onAllClick = { viewModel.clearAllFilters() },
+                                        onTagsClick = { activeSheet = ActiveSheet.TAGS },
+                                        onPeopleClick = { activeSheet = ActiveSheet.PEOPLE },
+                                        onMoodClick = { activeSheet = ActiveSheet.MOOD }
+                                    )
+                                }
+                            } else null
                         )
                     }
-                }
-            },
-            bottomBar = {
-                BottomNavBar(
-                    navController = navController,
-                    onJournalReselected = {
-                        scope.launch {
-                            listState.animateScrollToItem(0)
+                    if (!isCompactLandscape && hasFilterBar) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .zIndex(0f)
+                                .clipToBounds()
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints)
+                                    filterScrollState.maxHeightPx = placeable.height.toFloat()
+                                    val currentHeight = (placeable.height + filterScrollState.offsetPx.roundToInt())
+                                        .coerceAtLeast(0)
+                                    layout(placeable.width, currentHeight) {
+                                        placeable.placeRelative(0, filterScrollState.offsetPx.roundToInt())
+                                    }
+                                }
+                                .graphicsLayer {
+                                    alpha = filterScrollState.visibleFraction
+                                }
+                        ) {
+                            FilterBar(
+                                selectedTagsCount = uiState.filterState.selectedTags.size,
+                                selectedPeopleCount = uiState.filterState.selectedPeople.size,
+                                selectedMoodsCount = uiState.filterState.selectedMoods.size,
+                                isTopicsEnabled = uiState.isTopicsEnabled,
+                                isPeopleEnabled = uiState.isPeopleEnabled,
+                                isMoodEnabled = uiState.isMoodEnabled,
+                                onAllClick = { viewModel.clearAllFilters() },
+                                onTagsClick = { activeSheet = ActiveSheet.TAGS },
+                                onPeopleClick = { activeSheet = ActiveSheet.PEOPLE },
+                                onMoodClick = { activeSheet = ActiveSheet.MOOD }
+                            )
                         }
                     }
-                )
-            },
-            floatingActionButton = {
-                if (uiState.feedState !is FeedState.EmptyGlobal) {
-                    MicFab(
-                        onClick = { navController.navigate(Screen.NoteDetail.createRoute(-1L)) },
-                        modifier = Modifier.padding(bottom = 8.dp, end = 8.dp)
-                    )
                 }
-            }
-        ) { paddingValues ->
         PullToRefreshBox(
             isRefreshing = uiState.isRefreshing,
             onRefresh = { viewModel.refreshFeed() },
+            state = pullToRefreshState,
             modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
+                .weight(1f)
+                .fillMaxWidth()
                 .background(AppTheme.colors.background)
         ) {
             // Render State Matrix
@@ -410,41 +434,72 @@ fun JournalScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(16.dp),
+                            .padding(Spacing.SpaceLg)
+                            .padding(bottom = bottomContentClearance),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(Radius.RadiusMd),
                             color = MaterialTheme.colorScheme.errorContainer,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier.padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically
+                            if (isNarrowPhone) {
+                                Column(
+                                    modifier = Modifier.padding(Spacing.SpaceLg),
+                                    verticalArrangement = Arrangement.spacedBy(Spacing.SpaceMd)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Warning,
-                                        contentDescription = "Error",
-                                        tint = MaterialTheme.colorScheme.onErrorContainer
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Text(
-                                        text = state.message,
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.Warning,
+                                            contentDescription = "Error",
+                                            tint = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                        Spacer(modifier = Modifier.width(Spacing.SpaceMd))
+                                        Text(
+                                            text = state.message,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    }
+                                    AppCompactPillButton(
+                                        onClick = { viewModel.retryFeedLoad() },
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError,
+                                        modifier = Modifier.align(Alignment.End)
+                                    ) {
+                                        Text("Retry", maxLines = 1, softWrap = false)
+                                    }
                                 }
-                                Button(
-                                    onClick = { viewModel.retryFeedLoad() },
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                            } else {
+                                Row(
+                                    modifier = Modifier.padding(Spacing.SpaceLg),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceMd)
                                 ) {
-                                    Text("Retry")
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Warning,
+                                            contentDescription = "Error",
+                                            tint = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                        Spacer(modifier = Modifier.width(Spacing.SpaceMd))
+                                        Text(
+                                            text = state.message,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    }
+                                    AppCompactPillButton(
+                                        onClick = { viewModel.retryFeedLoad() },
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError
+                                    ) {
+                                        Text("Retry", maxLines = 1, softWrap = false)
+                                    }
                                 }
                             }
                         }
@@ -454,61 +509,72 @@ fun JournalScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(32.dp),
+                            .verticalScroll(rememberScrollState())
+                            .padding(Spacing.Space2Xl)
+                            .padding(bottom = bottomContentClearance),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Icon(
                             imageVector = MicIcon,
                             contentDescription = "No journal entries",
-                            tint = Color(0xFF666666),
-                            modifier = Modifier.size(72.dp)
+                            tint = AppTheme.colors.textSecondary.copy(alpha = 0.6f),
+                            modifier = Modifier.size(IconSize.IconHero)
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(Spacing.SpaceLg))
                         Text(
                             text = "No journal entries yet",
                             style = MaterialTheme.typography.titleMedium,
                             color = AppTheme.colors.textPrimary,
                             fontWeight = FontWeight.Bold
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(Spacing.SpaceXs))
                         Text(
                             text = "Capture your thoughts and voice notes to start your journal.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = AppTheme.colors.textSecondary,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(24.dp))
-                        Button(
+                        Spacer(modifier = Modifier.height(Spacing.SpaceXl))
+                        AppPrimaryButton(
                             onClick = { navController.navigate(Screen.NoteDetail.createRoute(-1L)) },
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                            shape = RoundedCornerShape(24.dp),
-                            modifier = Modifier.minimumInteractiveComponentSize()
+                            shape = RoundedCornerShape(Radius.RadiusPill)
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = "Create new entry")
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Record Your First Note")
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Create new entry",
+                                modifier = Modifier.size(IconSize.IconSm)
+                            )
+                            Spacer(modifier = Modifier.width(Spacing.SpaceXs))
+                            Text(
+                                text = "Record Your First Note",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
 
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(Spacing.SpaceMd))
 
-                        OutlinedButton(
+                        AppSecondaryOutlinedButton(
                             onClick = {
                                 dev.voicejournal.ui.util.AppLockStateManager.notifySystemPickerLaunched()
                                 importLauncher.launch(arrayOf("application/zip", "*/*"))
                             },
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = AppTheme.colors.textPrimary),
-                            border = BorderStroke(1.dp, AppTheme.colors.border),
-                            shape = RoundedCornerShape(24.dp),
-                            modifier = Modifier.minimumInteractiveComponentSize()
+                            shape = RoundedCornerShape(Radius.RadiusPill)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Share,
                                 contentDescription = "Import Backup",
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(IconSize.IconSm)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Import Backup")
+                            Spacer(modifier = Modifier.width(Spacing.SpaceXs))
+                            Text(
+                                text = "Import Backup",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
@@ -516,73 +582,110 @@ fun JournalScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(32.dp),
+                            .verticalScroll(rememberScrollState())
+                            .padding(Spacing.Space2Xl)
+                            .padding(bottom = bottomContentClearance),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Icon(
                             imageVector = FilterOffIcon,
                             contentDescription = "No matching entries",
-                            tint = Color(0xFF666666),
-                            modifier = Modifier.size(72.dp)
+                            tint = AppTheme.colors.textSecondary.copy(alpha = 0.6f),
+                            modifier = Modifier.size(IconSize.IconHero)
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(Spacing.SpaceLg))
                         Text(
                             text = "No matching entries found",
                             style = MaterialTheme.typography.titleMedium,
                             color = AppTheme.colors.textPrimary,
                             fontWeight = FontWeight.Bold
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(Spacing.SpaceXs))
                         Text(
                             text = "Try adjusting your filters or search terms.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = AppTheme.colors.textSecondary,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(24.dp))
-                        OutlinedButton(
+                        Spacer(modifier = Modifier.height(Spacing.SpaceXl))
+                        AppSecondaryOutlinedButton(
                             onClick = { viewModel.clearAllFilters() },
-                            shape = RoundedCornerShape(24.dp),
-                            modifier = Modifier.minimumInteractiveComponentSize()
+                            shape = RoundedCornerShape(Radius.RadiusPill)
                         ) {
-                            Text("Clear Filters")
+                            Text(
+                                text = "Clear Filters",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
                 is FeedState.Success -> {
                     LazyColumn(
                         state = listState,
-                        contentPadding = PaddingValues(vertical = 4.dp),
+                        overscrollEffect = null,
+                        contentPadding = PaddingValues(top = Spacing.SpaceX2s, bottom = bottomContentClearance),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         if (!uiState.permissionGranted) {
                             item {
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(Radius.RadiusMd),
                                     color = Color(0xFF2B2618),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                                        .padding(horizontal = Spacing.SpaceLg, vertical = Spacing.SpaceXs)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(16.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
+                                    if (isNarrowPhone) {
+                                        Column(
+                                            modifier = Modifier.padding(Spacing.SpaceLg),
+                                            verticalArrangement = Arrangement.spacedBy(Spacing.SpaceMd)
+                                        ) {
                                             Text(
                                                 text = "Storage permission required to play voice notes and view media previews",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = Color(0xFFFFD54F)
                                             )
+                                            AppCompactPillButton(
+                                                onClick = { viewModel.setPermissionGranted(true) },
+                                                containerColor = Color(0xFFFFD54F),
+                                                contentColor = Color.Black,
+                                                modifier = Modifier.align(Alignment.End)
+                                            ) {
+                                                Text(
+                                                    text = "Grant Permission",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
                                         }
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Button(
-                                            onClick = { viewModel.setPermissionGranted(true) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFD54F), contentColor = Color.Black)
+                                    } else {
+                                        Row(
+                                            modifier = Modifier.padding(Spacing.SpaceLg),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)
                                         ) {
-                                            Text("Grant Permission", fontSize = 12.sp)
+                                            Text(
+                                                text = "Storage permission required to play voice notes and view media previews",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color(0xFFFFD54F),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            AppCompactPillButton(
+                                                onClick = { viewModel.setPermissionGranted(true) },
+                                                containerColor = Color(0xFFFFD54F),
+                                                contentColor = Color.Black
+                                            ) {
+                                                Text(
+                                                    text = "Grant Permission",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -604,6 +707,11 @@ fun JournalScreen(
                                     cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Buffering
                                 }
                             }
+                            val isAudioError by remember(entry.id) {
+                                derivedStateOf {
+                                    cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Error
+                                }
+                            }
                             val currentPos by remember(entry.id) {
                                 derivedStateOf {
                                     if (cardPlaybackState.activeEntryId == entry.id) cardPlaybackState.currentPositionMs else 0L
@@ -617,7 +725,7 @@ fun JournalScreen(
                                 activeTrackId = cardPlaybackState.activeTrackId,
                                 isPlaying = isPlaying,
                                 isBuffering = isBuffering,
-                                isAudioError = false,
+                                isAudioError = isAudioError,
                                 currentPositionMs = currentPos,
                                 timeFormat = uiState.timeFormat,
                                 isMoodEnabled = uiState.isMoodEnabled,
@@ -776,6 +884,6 @@ fun JournalScreen(
                 ActiveSheet.NONE -> {}
             }
         }
+        }
     }
-}
 }

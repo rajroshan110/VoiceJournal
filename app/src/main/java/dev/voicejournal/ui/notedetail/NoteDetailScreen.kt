@@ -46,7 +46,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -54,8 +53,14 @@ import androidx.navigation.NavController
 import dev.voicejournal.ui.notedetail.components.AddItemSheet
 import dev.voicejournal.data.storage.MediaStorageManager
 import dev.voicejournal.domain.model.TagType
+import dev.voicejournal.transcription.model.IndicConformerVariant
+import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.ui.util.findActivity
 import dev.voicejournal.ui.designsystem.components.audio.UnifiedAudioPlayerBar
+import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
+import dev.voicejournal.ui.designsystem.tokens.IconSize
+import dev.voicejournal.ui.designsystem.tokens.Radius
+import dev.voicejournal.ui.designsystem.tokens.Spacing
 import dev.voicejournal.ui.notedetail.components.TranscriptionButton
 import dev.voicejournal.ui.notedetail.components.TranscriptSection
 import dev.voicejournal.ui.notedetail.components.EditorToolbar
@@ -71,7 +76,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.voicejournal.util.TimeFormatter
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun NoteDetailScreen(
     navController: NavController,
@@ -99,6 +104,7 @@ fun NoteDetailScreen(
     var showUnsavedPromptDialog by rememberSaveable { mutableStateOf(false) }
     var showDraftOrDiscardDialog by rememberSaveable { mutableStateOf(false) }
     var showDiscardRecordingConfirmDialog by rememberSaveable { mutableStateOf(false) }
+    var modelPickerTrackId by remember { mutableStateOf<String?>(null) }
 
     fun handleExit() {
         if (trackSelectionState.isSelectionMode) {
@@ -172,8 +178,13 @@ fun NoteDetailScreen(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
         val file = currentPhotoFile
-        if (success && file != null && file.exists() && file.length() > 0L) {
-            viewModel.addImage(file.absolutePath)
+        currentPhotoFile = null
+        if (file != null) {
+            if (success) {
+                viewModel.addImage(file.absolutePath)
+            } else {
+                viewModel.discardTempImageFile(file.absolutePath)
+            }
         }
     }
 
@@ -386,8 +397,7 @@ fun NoteDetailScreen(
                     Text(
                         "Add title",
                         color = colors.textSecondary,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.SemiBold
+                        style = MaterialTheme.typography.headlineSmall
                     )
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -399,38 +409,45 @@ fun NoteDetailScreen(
                     focusedTextColor = colors.textPrimary,
                     unfocusedTextColor = colors.textPrimary
                 ),
-                textStyle = LocalTextStyle.current.copy(
-                    color = colors.textPrimary,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.SemiBold
+                textStyle = MaterialTheme.typography.headlineSmall.copy(
+                    color = colors.textPrimary
                 ),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
             )
 
-            // Date, Time & Tag Control Row
-            Row(
+            // Date, Time & Tag Control FlowRow
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs),
+                verticalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)
             ) {
+                val pillShape = RoundedCornerShape(Radius.RadiusPill)
                 Surface(
                     color = colors.surfaceVariant,
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.clickable {
-                        datePickerTab = 0
-                        showDatePicker = true
-                    }
+                    shape = pillShape,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 32.dp)
+                        .clip(pillShape)
+                        .clickable {
+                            datePickerTab = 0
+                            showDatePicker = true
+                        }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = Spacing.SpaceMd, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.DateRange, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.Default.DateRange,
+                            contentDescription = null,
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(IconSize.IconXs)
+                        )
+                        Spacer(modifier = Modifier.width(Spacing.SpaceX2s))
                         Text(
                             text = formattedDate,
                             color = colors.textPrimary,
-                            fontSize = 12.sp,
+                            style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -439,29 +456,35 @@ fun NoteDetailScreen(
 
                 Surface(
                     color = colors.surfaceVariant,
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.clickable {
-                        datePickerTab = 1
-                        showDatePicker = true
-                    }
+                    shape = pillShape,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 32.dp)
+                        .clip(pillShape)
+                        .clickable {
+                            datePickerTab = 1
+                            showDatePicker = true
+                        }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = Spacing.SpaceMd, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Info, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = null,
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(IconSize.IconXs)
+                        )
+                        Spacer(modifier = Modifier.width(Spacing.SpaceX2s))
                         Text(
                             text = formattedTime,
                             color = colors.textPrimary,
-                            fontSize = 12.sp,
+                            style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             softWrap = false
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.weight(1f, fill = false))
 
                 val hasAnyTagsEnabled = uiState.isFolderEnabled || uiState.isTopicsEnabled || uiState.isPeopleEnabled
                 if (hasAnyTagsEnabled) {
@@ -478,18 +501,21 @@ fun NoteDetailScreen(
 
                     Surface(
                         color = if (visibleTags.isNotEmpty()) colors.primaryContainer else colors.surfaceVariant,
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.clickable { showTagsDialog = true }
+                        shape = pillShape,
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 32.dp)
+                            .clip(pillShape)
+                            .clickable { showTagsDialog = true }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = Spacing.SpaceMd, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("🏷️ ", fontSize = 12.sp)
+                            Text("🏷️ ", style = MaterialTheme.typography.labelMedium)
                             Text(
                                 text = if (visibleTags.isNotEmpty()) "Tags (${visibleTags.size})" else "Tags",
                                 color = if (visibleTags.isNotEmpty()) colors.primary else colors.textSecondary,
-                                fontSize = 12.sp,
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 softWrap = false
@@ -542,7 +568,7 @@ fun NoteDetailScreen(
                                 Text(
                                     text = if (uiState.audioTracks.size > 1) "Track ${index + 1}" else "Voice Note",
                                     color = if (isTrackSelected) colors.primary else colors.textSecondary,
-                                    fontSize = 12.sp,
+                                    style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold
                                 )
 
@@ -588,16 +614,119 @@ fun NoteDetailScreen(
 
                                 if (uiState.isSpeechToTextEnabled) {
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    TranscriptionButton(
-                                        isTranscribing = isTrackTranscribing,
-                                        onClick = {
-                                            if (trackSelectionState.isSelectionMode) {
-                                                viewModel.toggleTrackSelection(track.id)
+                                    Box {
+                                        TranscriptionButton(
+                                            isTranscribing = isTrackTranscribing,
+                                            onClick = {
+                                                if (trackSelectionState.isSelectionMode) {
+                                                    viewModel.toggleTrackSelection(track.id)
+                                                } else {
+                                                    viewModel.toggleAaTranscriptForTrack(track)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                if (!trackSelectionState.isSelectionMode && !uiState.isTranscribing) {
+                                                    modelPickerTrackId = track.id
+                                                }
+                                            }
+                                        )
+
+                                        DropdownMenu(
+                                            expanded = modelPickerTrackId == track.id && !uiState.isTranscribing,
+                                            onDismissRequest = { modelPickerTrackId = null },
+                                            containerColor = colors.surface,
+                                            shape = RoundedCornerShape(Radius.RadiusMd)
+                                        ) {
+                                            Text(
+                                                text = "Transcribe with",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = colors.textSecondary,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                            )
+                                            HorizontalDivider(color = colors.border)
+
+                                            val options = uiState.availableDownloadedModelOptions()
+                                            if (options.isEmpty()) {
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = "No offline models downloaded",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = colors.textSecondary
+                                                        )
+                                                    },
+                                                    onClick = {},
+                                                    enabled = false
+                                                )
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = "Download ${uiState.selectedModelSpec.displayName}",
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = colors.primary,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        modelPickerTrackId = null
+                                                        viewModel.toggleAaTranscriptForTrack(track)
+                                                    }
+                                                )
                                             } else {
-                                                viewModel.toggleAaTranscriptForTrack(track)
+                                                options.forEach { option ->
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = option.displayLabel,
+                                                                    style = MaterialTheme.typography.bodyMedium,
+                                                                    color = if (option.isActive) colors.primary else colors.textPrimary,
+                                                                    fontWeight = if (option.isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                                                    modifier = Modifier.weight(1f, fill = false)
+                                                                )
+                                                                if (option.isActive) {
+                                                                    Surface(
+                                                                        color = colors.primary.copy(alpha = 0.16f),
+                                                                        shape = RoundedCornerShape(Radius.RadiusPill)
+                                                                    ) {
+                                                                        Text(
+                                                                            text = "Active",
+                                                                            style = MaterialTheme.typography.labelSmall,
+                                                                            color = colors.primary,
+                                                                            fontWeight = FontWeight.SemiBold,
+                                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        trailingIcon = if (option.isActive) {
+                                                            {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.Check,
+                                                                    contentDescription = "Active",
+                                                                    tint = colors.primary,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                        } else null,
+                                                        onClick = {
+                                                            modelPickerTrackId = null
+                                                            viewModel.switchModelAndTranscribeTrack(
+                                                                track = track,
+                                                                spec = option.spec,
+                                                                indicVariant = option.indicVariant
+                                                            )
+                                                        }
+                                                    )
+                                                }
                                             }
                                         }
-                                    )
+                                    }
                                 }
                             }
 
@@ -624,9 +753,7 @@ fun NoteDetailScreen(
             UserTextInput(
                 richTextState = viewModel.richTextState,
                 focusRequester = focusRequester,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 350.dp)
+                modifier = Modifier.fillMaxWidth()
             )
 
             // Standardized bottom breathing space:
@@ -670,8 +797,10 @@ fun NoteDetailScreen(
         AddItemSheet(
             onDismiss = { showAddItemSheet = false },
             onTakePhotoClick = {
+                var createdFile: File? = null
                 try {
                     val photoFile = MediaStorageManager.generateImageFile(context)
+                    createdFile = photoFile
                     currentPhotoFile = photoFile
                     val photoUri = FileProvider.getUriForFile(
                         context,
@@ -681,6 +810,8 @@ fun NoteDetailScreen(
                     dev.voicejournal.ui.util.AppLockStateManager.notifySystemPickerLaunched()
                     cameraLauncher.launch(photoUri)
                 } catch (e: Exception) {
+                    currentPhotoFile = null
+                    createdFile?.let { viewModel.discardTempImageFile(it.absolutePath) }
                     Toast.makeText(context, "Failed to launch camera: ${e.message}", Toast.LENGTH_SHORT).show()
                 }
             },
@@ -729,10 +860,23 @@ fun NoteDetailScreen(
     // Delete Selected Items (Voice Tracks & Images) Confirmation Dialog
     if (showDeleteSelectedTracksDialog) {
         val count = trackSelectionState.totalSelectedCount
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showDeleteSelectedTracksDialog = false },
-            title = { Text("Delete selected items?", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
-            text = { Text("Are you sure you want to delete the selected $count item(s)?", color = colors.textSecondary) },
+            title = {
+                Text(
+                    text = "Delete selected items?",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Are you sure you want to delete the selected $count item(s)?",
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -740,25 +884,45 @@ fun NoteDetailScreen(
                         viewModel.deleteSelectedItems()
                     }
                 ) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Delete",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteSelectedTracksDialog = false }) {
-                    Text("Cancel", color = colors.textSecondary)
+                    Text(
+                        text = "Cancel",
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
-            },
-            containerColor = colors.surface,
-            shape = RoundedCornerShape(24.dp)
+            }
         )
     }
 
     // Archive Confirmation Dialog
     if (showArchiveConfirmDialog) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showArchiveConfirmDialog = false },
-            title = { Text("Archive note?", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
-            text = { Text("Are you sure you want to archive this note? It will be hidden from your Journal and Calendar tabs and moved to Archive.", color = colors.textSecondary) },
+            title = {
+                Text(
+                    text = "Archive note?",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Are you sure you want to archive this note? It will be hidden from your Journal and Calendar tabs and moved to Archive.",
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -769,15 +933,23 @@ fun NoteDetailScreen(
                         }
                     }
                 ) {
-                    Text("Archive", color = colors.primary, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Archive",
+                        color = colors.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showArchiveConfirmDialog = false }) {
-                    Text("Cancel", color = colors.textSecondary)
+                    Text(
+                        text = "Cancel",
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
-            },
-            containerColor = colors.surface
+            }
         )
     }
 
@@ -796,111 +968,167 @@ fun NoteDetailScreen(
     // Error Message Dialog
     val currentErrorMessage = uiState.errorMessage
     if (!currentErrorMessage.isNullOrBlank()) {
-        AlertDialog(
+        val errorTitle = uiState.errorTitle ?: if (
+            currentErrorMessage.contains("audio", ignoreCase = true) ||
+            currentErrorMessage.contains("playback", ignoreCase = true)
+        ) {
+            "Playback Error"
+        } else {
+            "Error"
+        }
+        AppAlertDialog(
             onDismissRequest = { viewModel.clearErrorMessage() },
             title = {
                 Text(
-                    text = "Playback Error",
+                    text = errorTitle,
                     color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
             },
             text = {
                 Text(
                     text = currentErrorMessage,
-                    color = colors.textSecondary
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.bodyMedium
                 )
             },
             confirmButton = {
                 TextButton(onClick = { viewModel.clearErrorMessage() }) {
-                    Text("OK", color = colors.primary, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "OK",
+                        color = colors.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
-            },
-            containerColor = colors.surface,
-            shape = RoundedCornerShape(24.dp)
+            }
         )
     }
 
-    // Generate Transcript Confirmation Dialog
-    if (uiState.showTranscriptConfirmTrack != null) {
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissTranscriptConfirmDialog() },
-            title = { Text("Generate transcript?", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
-            text = {
+    // STT Model Download Prompt Dialog
+    if (uiState.showModelDownloadPromptTrack != null) {
+        val targetSpec = uiState.targetDownloadModelSpec
+        val targetVariant = uiState.targetDownloadIndicVariant
+        val modelLabel = if (targetSpec == SttModelSpec.INDIC_CONFORMER && targetVariant != null) {
+            "IndicConformer — ${targetVariant.displayName}"
+        } else {
+            targetSpec.displayName
+        }
+        val sizeBytes = if (targetSpec == SttModelSpec.INDIC_CONFORMER && targetVariant != null) {
+            targetVariant.modelFileSpec.expectedSizeBytes + IndicConformerVariant.TOKENS_FILE_SPEC.expectedSizeBytes
+        } else {
+            targetSpec.sizeBytes
+        }
+        val sizeMb = (sizeBytes + 500_000L) / 1_000_000L
+        val isDownloading = uiState.isDownloadingModel || uiState.modelDownloadProgress != null
+
+        AppAlertDialog(
+            onDismissRequest = {
+                if (!isDownloading) viewModel.dismissModelDownloadPrompt()
+            },
+            title = {
                 Text(
-                    "This will transcribe the audio locally on your device. No internet connection is required.",
-                    color = colors.textSecondary
+                    text = "Download Model",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
                 )
             },
-            confirmButton = {
-                TextButton(onClick = { viewModel.confirmGenerateTranscript() }) {
-                    Text("Generate", color = colors.primary, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { viewModel.dismissTranscriptConfirmDialog() }) {
-                    Text("Cancel", color = colors.textSecondary)
-                }
-            },
-            containerColor = colors.surface
-        )
-    }
-
-    // Whisper Model Download Prompt Dialog
-    if (uiState.showModelDownloadPromptTrack != null) {
-        AlertDialog(
-            onDismissRequest = {
-                if (uiState.modelDownloadProgress == null) viewModel.dismissModelDownloadPrompt()
-            },
-            title = { Text("Download Whisper Model", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Column {
                     Text(
-                        "Whisper Base Q5 model (~59 MB - English & Hindi) is required for offline audio transcription. Would you like to download it now?",
-                        color = colors.textSecondary
+                        text = "$modelLabel (~${sizeMb} MB) is required for offline audio transcription. Would you like to download it now?",
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodyMedium
                     )
-                    if (uiState.modelDownloadProgress != null) {
-                        Spacer(modifier = Modifier.height(16.dp))
-                        LinearProgressIndicator(
-                            progress = { uiState.modelDownloadProgress ?: 0f },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = colors.primary
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Downloading: ${(uiState.modelDownloadProgress!! * 100).toInt()}%",
-                            color = colors.textSecondary,
-                            fontSize = 12.sp
-                        )
+                    if (isDownloading) {
+                        Spacer(modifier = Modifier.height(Spacing.SpaceLg))
+                        val progress = uiState.modelDownloadProgress
+                        if (progress != null) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = colors.primary
+                            )
+                            Spacer(modifier = Modifier.height(Spacing.SpaceX2s))
+                            Text(
+                                text = "Downloading: ${(progress * 100).toInt()}%",
+                                color = colors.textSecondary,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = colors.primary
+                            )
+                            Spacer(modifier = Modifier.height(Spacing.SpaceX2s))
+                            Text(
+                                text = "Starting download...",
+                                color = colors.textSecondary,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     }
                 }
             },
             confirmButton = {
-                if (uiState.modelDownloadProgress == null) {
+                if (!isDownloading) {
                     TextButton(onClick = { viewModel.confirmDownloadModel() }) {
-                        Text("Download", color = colors.primary, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Download",
+                            color = colors.primary,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             },
             dismissButton = {
-                if (uiState.modelDownloadProgress == null) {
+                if (isDownloading) {
+                    TextButton(onClick = { viewModel.cancelModelDownload() }) {
+                        Text(
+                            text = "Cancel",
+                            color = colors.error,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else {
                     TextButton(onClick = { viewModel.dismissModelDownloadPrompt() }) {
-                        Text("Cancel", color = colors.textSecondary)
+                        Text(
+                            text = "Cancel",
+                            color = colors.textSecondary,
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     }
                 }
-            },
-            containerColor = colors.surface
+            }
         )
     }
 
     // Draft Note and Discard Confirmation Dialog for New Notes & Drafts
     if (showDraftOrDiscardDialog) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showDraftOrDiscardDialog = false },
-            title = { Text("Save to Drafts?", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
-            text = { Text("You have unsaved changes. Would you like to save this note as a draft or discard it?", color = colors.textSecondary) },
+            title = {
+                Text(
+                    text = "Save to Drafts?",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "You have unsaved changes. Would you like to save this note as a draft or discard it?",
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
             confirmButton = {
                 TextButton(
+                    contentPadding = PaddingValues(horizontal = Spacing.SpaceXs),
                     onClick = {
                         showDraftOrDiscardDialog = false
                         viewModel.saveDraftOnExit {
@@ -909,38 +1137,77 @@ fun NoteDetailScreen(
                         }
                     }
                 ) {
-                    Text("Draft Note", color = colors.primary, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Draft Note",
+                        color = colors.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             },
             dismissButton = {
-                Row {
-                    TextButton(onClick = { showDraftOrDiscardDialog = false }) {
-                        Text("Cancel", color = colors.textSecondary)
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)
+                ) {
                     TextButton(
+                        contentPadding = PaddingValues(horizontal = Spacing.SpaceXs),
+                        onClick = { showDraftOrDiscardDialog = false }
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            color = colors.textSecondary,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    TextButton(
+                        contentPadding = PaddingValues(horizontal = Spacing.SpaceXs),
                         onClick = {
                             showDraftOrDiscardDialog = false
                             viewModel.discardRecordingAndReset()
                             navController.popBackStack()
                         }
                     ) {
-                        Text("Discard", color = colors.error, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = "Discard",
+                            color = colors.error,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
-            },
-            containerColor = colors.surface
+            }
         )
     }
 
     // Unsaved Progress Confirmation Dialog for Existing Notes
     if (showUnsavedPromptDialog) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showUnsavedPromptDialog = false },
-            title = { Text("Save Changes?", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
-            text = { Text("Would you like to save your progress before leaving?", color = colors.textSecondary) },
+            title = {
+                Text(
+                    text = "Save Changes?",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Would you like to save your progress before leaving?",
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
             confirmButton = {
                 TextButton(
+                    contentPadding = PaddingValues(horizontal = Spacing.SpaceXs),
                     onClick = {
                         showUnsavedPromptDialog = false
                         viewModel.saveEntryWithFeedback { msg ->
@@ -949,35 +1216,73 @@ fun NoteDetailScreen(
                         }
                     }
                 ) {
-                    Text("Save", color = colors.primary, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Save",
+                        color = colors.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             },
             dismissButton = {
-                Row {
-                    TextButton(onClick = { showUnsavedPromptDialog = false }) {
-                        Text("Cancel", color = colors.textSecondary)
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)
+                ) {
                     TextButton(
+                        contentPadding = PaddingValues(horizontal = Spacing.SpaceXs),
+                        onClick = { showUnsavedPromptDialog = false }
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            color = colors.textSecondary,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    TextButton(
+                        contentPadding = PaddingValues(horizontal = Spacing.SpaceXs),
                         onClick = {
                             showUnsavedPromptDialog = false
                             navController.popBackStack()
                         }
                     ) {
-                        Text("Discard", color = colors.error, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = "Discard",
+                            color = colors.error,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
-            },
-            containerColor = colors.surface
+            }
         )
     }
 
     // Discard Active Recording Confirmation Dialog
     if (showDiscardRecordingConfirmDialog) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showDiscardRecordingConfirmDialog = false },
-            title = { Text("Discard recording?", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
-            text = { Text("Are you sure you want to discard this voice recording?", color = colors.textSecondary) },
+            title = {
+                Text(
+                    text = "Discard recording?",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Are you sure you want to discard this voice recording?",
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -985,15 +1290,23 @@ fun NoteDetailScreen(
                         viewModel.discardRecordingAndReset()
                     }
                 ) {
-                    Text("Discard", color = colors.error, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Discard",
+                        color = colors.error,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDiscardRecordingConfirmDialog = false }) {
-                    Text("Cancel", color = colors.textSecondary)
+                    Text(
+                        text = "Cancel",
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
-            },
-            containerColor = colors.surface
+            }
         )
     }
 }

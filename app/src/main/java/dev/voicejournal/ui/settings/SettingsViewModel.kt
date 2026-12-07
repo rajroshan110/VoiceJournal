@@ -14,10 +14,13 @@ import dev.voicejournal.domain.model.AppLockTimeout
 import dev.voicejournal.domain.model.AudioFormat
 import dev.voicejournal.domain.model.InsightDateRangeMode
 import dev.voicejournal.domain.model.ModelDownloadState
+import dev.voicejournal.domain.model.NavigationBarConfig
 import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.domain.repository.JournalRepository
-import dev.voicejournal.transcription.WhisperManager
+import dev.voicejournal.transcription.SpeechModelManager
+import dev.voicejournal.transcription.model.IndicConformerVariant
+import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.ui.settings.model.SearchResultItem
 import dev.voicejournal.ui.settings.model.SettingRegistry
 import dev.voicejournal.ui.settings.model.SettingsSubScreen
@@ -25,6 +28,7 @@ import dev.voicejournal.ui.theme.AppThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 import javax.inject.Inject
@@ -40,16 +44,25 @@ data class SettingsUiState(
     val searchResults: List<SearchResultItem> = emptyList(),
     val activeSubScreen: SettingsSubScreen = SettingsSubScreen.GENERAL,
     val isViewingAppLockDetail: Boolean = false,
+    val isViewingNavigationBarDetail: Boolean = false,
+    val navigationBarConfig: NavigationBarConfig = NavigationBarConfig(),
     val audioFormat: AudioFormat = AudioFormat.M4A_AAC_128KBPS,
     val appThemeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val insightDateRangeMode: InsightDateRangeMode = InsightDateRangeMode.LAST_DAYS,
-    val whisperModel: String = "base.en",
+    val selectedModelSpec: SttModelSpec = SttModelSpec.PARAKEET_ULTRA,
+    val downloadedModels: Set<SttModelSpec> = emptySet(),
+    val downloadingModelSpec: SttModelSpec? = null,
+    val selectedIndicVariant: IndicConformerVariant = IndicConformerVariant.HI,
+    val downloadedIndicVariants: Set<IndicConformerVariant> = emptySet(),
+    val downloadingIndicVariant: IndicConformerVariant? = null,
+    val downloadErrorModelSpec: SttModelSpec? = null,
+    val downloadErrorMessage: String? = null,
     val isMarkdownEnabled: Boolean = true,
     val timeFormat: TimeFormat = TimeFormat.SYSTEM_DEFAULT,
     val startOfWeek: StartOfWeek = StartOfWeek.SYSTEM_DEFAULT,
     val appLockMode: AppLockMode = AppLockMode.NONE,
     val appLockTimeout: AppLockTimeout = AppLockTimeout.IMMEDIATELY,
-    val customPin: String? = null,
+    val hasCustomPin: Boolean = false,
     val isScreenPrivacyEnabled: Boolean = false,
     val isSpeechToTextEnabled: Boolean = true,
     val isFolderEnabled: Boolean = false,
@@ -77,8 +90,11 @@ class SettingsViewModel @Inject constructor(
     private val journalRepository: JournalRepository,
     private val exportManager: ExportManager,
     private val importManager: ImportManager,
-    private val whisperManager: WhisperManager
+    private val speechModelManager: SpeechModelManager
 ) : ViewModel() {
+
+    @Volatile
+    private var downloadCancelledByUser = false
 
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -86,105 +102,184 @@ class SettingsViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             userPreferencesManager.audioFormat.collect { format ->
-                _uiState.value = _uiState.value.copy(audioFormat = format)
+                _uiState.update { it.copy(audioFormat = format) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.appThemeMode.collect { mode ->
-                _uiState.value = _uiState.value.copy(appThemeMode = mode)
+                _uiState.update { it.copy(appThemeMode = mode) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.insightDateRangeMode.collect { mode ->
-                _uiState.value = _uiState.value.copy(insightDateRangeMode = mode)
-            }
-        }
-        viewModelScope.launch {
-            userPreferencesManager.whisperModel.collect { model ->
-                _uiState.value = _uiState.value.copy(whisperModel = model)
+                _uiState.update { it.copy(insightDateRangeMode = mode) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.isMarkdownEnabled.collect { enabled ->
-                _uiState.value = _uiState.value.copy(isMarkdownEnabled = enabled)
+                _uiState.update { it.copy(isMarkdownEnabled = enabled) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.timeFormat.collect { format ->
-                _uiState.value = _uiState.value.copy(timeFormat = format)
+                _uiState.update { it.copy(timeFormat = format) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.startOfWeek.collect { start ->
-                _uiState.value = _uiState.value.copy(startOfWeek = start)
+                _uiState.update { it.copy(startOfWeek = start) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.appLockMode.collect { lockMode ->
-                _uiState.value = _uiState.value.copy(appLockMode = lockMode)
+                _uiState.update { it.copy(appLockMode = lockMode) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.appLockTimeout.collect { timeout ->
-                _uiState.value = _uiState.value.copy(appLockTimeout = timeout)
+                _uiState.update { it.copy(appLockTimeout = timeout) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.customPin.collect { pin ->
-                _uiState.value = _uiState.value.copy(customPin = pin)
+                _uiState.update { it.copy(hasCustomPin = !pin.isNullOrBlank()) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.isScreenPrivacyEnabled.collect { enabled ->
-                _uiState.value = _uiState.value.copy(isScreenPrivacyEnabled = enabled)
+                _uiState.update { it.copy(isScreenPrivacyEnabled = enabled) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.isSpeechToTextEnabled.collect { enabled ->
-                _uiState.value = _uiState.value.copy(isSpeechToTextEnabled = enabled)
+                _uiState.update { it.copy(isSpeechToTextEnabled = enabled) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.isFolderEnabled.collect { enabled ->
-                _uiState.value = _uiState.value.copy(isFolderEnabled = enabled)
+                _uiState.update { it.copy(isFolderEnabled = enabled) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.isNotesOrganisationEnabled.collect { enabled ->
-                _uiState.value = _uiState.value.copy(isNotesOrganisationEnabled = enabled)
+                _uiState.update { it.copy(isNotesOrganisationEnabled = enabled) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.isTopicsEnabled.collect { enabled ->
-                _uiState.value = _uiState.value.copy(isTopicsEnabled = enabled)
+                _uiState.update { it.copy(isTopicsEnabled = enabled) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.isPeopleEnabled.collect { enabled ->
-                _uiState.value = _uiState.value.copy(isPeopleEnabled = enabled)
+                _uiState.update { it.copy(isPeopleEnabled = enabled) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.isMoodEnabled.collect { enabled ->
-                _uiState.value = _uiState.value.copy(isMoodEnabled = enabled)
+                _uiState.update { it.copy(isMoodEnabled = enabled) }
             }
         }
         viewModelScope.launch {
-            whisperManager.isModelDownloaded.collect { downloaded ->
-                val state = if (downloaded) ModelDownloadState.Downloaded else ModelDownloadState.Idle
-                _uiState.value = _uiState.value.copy(
-                    isModelDownloaded = downloaded,
-                    sttModelDownloadState = state
-                )
+            userPreferencesManager.navigationBarConfig.collect { config ->
+                _uiState.update { it.copy(navigationBarConfig = config) }
             }
         }
         viewModelScope.launch {
-            whisperManager.downloadProgress.collect { progress ->
-                _uiState.value = _uiState.value.copy(downloadProgress = progress)
-                if (progress != null && progress < 1.0f) {
-                    _uiState.value = _uiState.value.copy(
-                        sttModelDownloadState = ModelDownloadState.Downloading(progress)
+            speechModelManager.selectedModel.collect { spec ->
+                _uiState.update { state ->
+                    val isSelectedDownloaded = spec in state.downloadedModels
+                    state.copy(
+                        selectedModelSpec = spec,
+                        isModelDownloaded = isSelectedDownloaded,
+                        sttModelDownloadState = when {
+                            state.downloadingModelSpec == spec -> ModelDownloadState.Downloading(state.downloadProgress ?: 0f)
+                            state.downloadingModelSpec != null -> state.sttModelDownloadState
+                            isSelectedDownloaded -> ModelDownloadState.Downloaded
+                            state.downloadErrorModelSpec == spec && state.downloadErrorMessage != null ->
+                                ModelDownloadState.Error(state.downloadErrorMessage)
+                            else -> ModelDownloadState.Idle
+                        }
                     )
+                }
+            }
+        }
+        viewModelScope.launch {
+            speechModelManager.downloadedModels.collect { downloaded ->
+                _uiState.update { state ->
+                    val isSelectedDownloaded = state.selectedModelSpec in downloaded
+                    state.copy(
+                        downloadedModels = downloaded,
+                        isModelDownloaded = isSelectedDownloaded,
+                        sttModelDownloadState = when {
+                            state.downloadingModelSpec != null -> state.sttModelDownloadState
+                            isSelectedDownloaded -> ModelDownloadState.Downloaded
+                            state.downloadErrorModelSpec == state.selectedModelSpec && state.downloadErrorMessage != null ->
+                                ModelDownloadState.Error(state.downloadErrorMessage)
+                            else -> ModelDownloadState.Idle
+                        }
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            speechModelManager.downloadingModel.collect { downloading ->
+                _uiState.update { state ->
+                    state.copy(downloadingModelSpec = downloading)
+                }
+            }
+        }
+        viewModelScope.launch {
+            speechModelManager.selectedIndicVariant.collect { variant ->
+                _uiState.update { state ->
+                    state.copy(selectedIndicVariant = variant)
+                }
+            }
+        }
+        viewModelScope.launch {
+            speechModelManager.downloadedIndicVariants.collect { variants ->
+                _uiState.update { state ->
+                    state.copy(downloadedIndicVariants = variants)
+                }
+            }
+        }
+        viewModelScope.launch {
+            speechModelManager.downloadingIndicVariant.collect { variant ->
+                _uiState.update { state ->
+                    state.copy(downloadingIndicVariant = variant)
+                }
+            }
+        }
+        viewModelScope.launch {
+            speechModelManager.isModelDownloaded.collect { downloaded ->
+                _uiState.update { state ->
+                    val updatedState = if (state.downloadingModelSpec != null) {
+                        state.sttModelDownloadState
+                    } else if (downloaded) {
+                        ModelDownloadState.Downloaded
+                    } else if (state.downloadErrorModelSpec == state.selectedModelSpec && state.downloadErrorMessage != null) {
+                        ModelDownloadState.Error(state.downloadErrorMessage)
+                    } else {
+                        ModelDownloadState.Idle
+                    }
+                    state.copy(
+                        isModelDownloaded = downloaded,
+                        sttModelDownloadState = updatedState
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            speechModelManager.downloadProgress.collect { progress ->
+                _uiState.update { state ->
+                    if (progress != null && progress < 1.0f) {
+                        state.copy(
+                            downloadProgress = progress,
+                            sttModelDownloadState = ModelDownloadState.Downloading(progress)
+                        )
+                    } else {
+                        state.copy(downloadProgress = progress)
+                    }
                 }
             }
         }
@@ -210,7 +305,8 @@ class SettingsViewModel @Inject constructor(
     fun setActiveSubScreen(subScreen: SettingsSubScreen) {
         _uiState.value = _uiState.value.copy(
             activeSubScreen = subScreen,
-            isViewingAppLockDetail = false
+            isViewingAppLockDetail = false,
+            isViewingNavigationBarDetail = false
         )
     }
 
@@ -228,6 +324,76 @@ class SettingsViewModel @Inject constructor(
 
     fun setViewingAppLockDetail(viewing: Boolean) {
         _uiState.value = _uiState.value.copy(isViewingAppLockDetail = viewing)
+    }
+
+    fun setViewingNavigationBarDetail(viewing: Boolean) {
+        _uiState.value = _uiState.value.copy(isViewingNavigationBarDetail = viewing)
+    }
+
+    fun setNavBarGlassEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarGlassEnabled(enabled)
+        }
+    }
+
+    fun setNavBarGlassOpacity(percent: Int) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarGlassOpacity(percent)
+        }
+    }
+
+    fun setNavBarRoundGlass(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarRoundGlass(enabled)
+        }
+    }
+
+    fun setNavBarGlassEdgeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarGlassEdgeEnabled(enabled)
+        }
+    }
+
+    fun setNavBarBottomMarginDp(marginDp: Int) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarBottomMarginDp(marginDp)
+        }
+    }
+
+    fun setNavBarHeightPercent(percent: Int) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarHeightPercent(percent)
+        }
+    }
+
+    fun setNavBarMaxWidthPercent(percent: Int) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarMaxWidthPercent(percent)
+        }
+    }
+
+    fun setNavBarButtonSpacingDp(spacingDp: Int) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarButtonSpacingDp(spacingDp)
+        }
+    }
+
+    fun setNavBarDisableAutoHide(disabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarDisableAutoHide(disabled)
+        }
+    }
+
+    fun setNavBarTabSwipeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesManager.setNavBarTabSwipeEnabled(enabled)
+        }
+    }
+
+    fun resetNavBarSize() {
+        viewModelScope.launch {
+            userPreferencesManager.resetNavBarSize()
+        }
     }
 
     fun setAudioFormat(format: AudioFormat) {
@@ -267,22 +433,18 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setAppLockMode(mode: AppLockMode) {
+        if (mode == AppLockMode.CUSTOM_PIN) {
+            _uiState.update { it.copy(showPinSetupDialog = true) }
+            return
+        }
         viewModelScope.launch {
-            if (mode == AppLockMode.NONE || mode == AppLockMode.BIOMETRIC) {
-                userPreferencesManager.setCustomPin(null)
-                userPreferencesManager.setAppLockMode(mode)
-            } else if (mode == AppLockMode.CUSTOM_PIN) {
-                userPreferencesManager.setCustomPin(null)
-                _uiState.value = _uiState.value.copy(showPinSetupDialog = true)
-            }
+            userPreferencesManager.setAppLockMode(mode)
+            userPreferencesManager.setCustomPin(null)
         }
     }
 
     fun modifyCustomPin() {
-        viewModelScope.launch {
-            userPreferencesManager.setCustomPin(null)
-            _uiState.value = _uiState.value.copy(showPinSetupDialog = true)
-        }
+        _uiState.update { it.copy(showPinSetupDialog = true) }
     }
 
     fun setAppLockTimeout(timeout: AppLockTimeout) {
@@ -295,13 +457,14 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             userPreferencesManager.setCustomPin(pin)
             userPreferencesManager.setAppLockMode(AppLockMode.CUSTOM_PIN)
-            _uiState.value = _uiState.value.copy(showPinSetupDialog = false)
+            _uiState.update { it.copy(showPinSetupDialog = false) }
         }
     }
 
     fun dismissPinSetupDialog() {
-        _uiState.value = _uiState.value.copy(showPinSetupDialog = false)
-        if (_uiState.value.customPin.isNullOrBlank() && _uiState.value.appLockMode == AppLockMode.CUSTOM_PIN) {
+        _uiState.update { it.copy(showPinSetupDialog = false) }
+        val current = _uiState.value
+        if (!current.hasCustomPin && current.appLockMode == AppLockMode.CUSTOM_PIN) {
             viewModelScope.launch {
                 userPreferencesManager.setAppLockMode(AppLockMode.NONE)
             }
@@ -350,42 +513,187 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun downloadWhisperModel() {
+    fun selectSttModel(spec: SttModelSpec) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                sttModelDownloadState = ModelDownloadState.Downloading(0f)
-            )
-            val success = whisperManager.ensureModelDownloaded()
-            if (success) {
-                userPreferencesManager.setWhisperModel("base.en")
-                _uiState.value = _uiState.value.copy(
-                    isModelDownloaded = true,
-                    sttModelDownloadState = ModelDownloadState.Downloaded
+            speechModelManager.selectModel(spec)
+        }
+    }
+
+    fun selectIndicVariant(variant: IndicConformerVariant) {
+        viewModelScope.launch {
+            speechModelManager.selectIndicVariant(variant)
+        }
+    }
+
+    fun downloadIndicVariant(variant: IndicConformerVariant) {
+        viewModelScope.launch {
+            downloadCancelledByUser = false
+            _uiState.update {
+                it.copy(
+                    downloadingModelSpec = SttModelSpec.INDIC_CONFORMER,
+                    downloadingIndicVariant = variant,
+                    downloadProgress = 0f,
+                    downloadErrorModelSpec = null,
+                    downloadErrorMessage = null,
+                    sttModelDownloadState = ModelDownloadState.Downloading(0f)
                 )
-            } else {
-                _uiState.value = _uiState.value.copy(
-                    sttModelDownloadState = ModelDownloadState.Error("Download failed — Insufficient storage or network error")
+            }
+            val success = speechModelManager.ensureIndicVariantDownloaded(variant)
+            if (success) {
+                speechModelManager.selectIndicVariant(variant)
+                speechModelManager.selectModel(SttModelSpec.INDIC_CONFORMER)
+                _uiState.update {
+                    it.copy(
+                        downloadingModelSpec = null,
+                        downloadingIndicVariant = null,
+                        downloadProgress = null,
+                        downloadErrorModelSpec = null,
+                        downloadErrorMessage = null,
+                        isModelDownloaded = true,
+                        sttModelDownloadState = ModelDownloadState.Downloaded
+                    )
+                }
+            } else if (!downloadCancelledByUser) {
+                val errMsg = "Download failed — Insufficient storage or network error"
+                _uiState.update {
+                    it.copy(
+                        downloadingModelSpec = null,
+                        downloadingIndicVariant = null,
+                        downloadProgress = null,
+                        downloadErrorModelSpec = SttModelSpec.INDIC_CONFORMER,
+                        downloadErrorMessage = errMsg,
+                        sttModelDownloadState = ModelDownloadState.Error(errMsg)
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteIndicVariant(variant: IndicConformerVariant) {
+        viewModelScope.launch {
+            speechModelManager.deleteIndicVariant(variant)
+            val remainingVariants = IndicConformerVariant.entries.filter {
+                it != variant && speechModelManager.isIndicVariantDownloadedSync(it)
+            }
+            if (variant == _uiState.value.selectedIndicVariant) {
+                val fallbackVariant = remainingVariants.firstOrNull()
+                if (fallbackVariant != null) {
+                    speechModelManager.selectIndicVariant(fallbackVariant)
+                } else if (_uiState.value.selectedModelSpec == SttModelSpec.INDIC_CONFORMER) {
+                    val remainingModels = SttModelSpec.entries.filter {
+                        it != SttModelSpec.INDIC_CONFORMER && speechModelManager.isModelDownloadedSync(it)
+                    }
+                    val fallbackModel = remainingModels.firstOrNull()
+                    if (fallbackModel != null) {
+                        speechModelManager.selectModel(fallbackModel)
+                    } else {
+                        userPreferencesManager.setSttModel("NONE")
+                    }
+                }
+            }
+            _uiState.update { state ->
+                val isSelectedDownloaded = if (state.selectedModelSpec == SttModelSpec.INDIC_CONFORMER) {
+                    speechModelManager.isIndicVariantDownloadedSync(state.selectedIndicVariant)
+                } else {
+                    state.selectedModelSpec in state.downloadedModels
+                }
+                state.copy(
+                    downloadErrorModelSpec = if (state.downloadErrorModelSpec == SttModelSpec.INDIC_CONFORMER) null else state.downloadErrorModelSpec,
+                    downloadErrorMessage = if (state.downloadErrorModelSpec == SttModelSpec.INDIC_CONFORMER) null else state.downloadErrorMessage,
+                    isModelDownloaded = isSelectedDownloaded,
+                    sttModelDownloadState = if (isSelectedDownloaded) ModelDownloadState.Downloaded else ModelDownloadState.Idle
                 )
             }
         }
     }
 
-    fun deleteWhisperModel() {
+    fun downloadSttModel(spec: SttModelSpec = _uiState.value.selectedModelSpec) {
+        if (spec == SttModelSpec.INDIC_CONFORMER) {
+            downloadIndicVariant(_uiState.value.selectedIndicVariant)
+            return
+        }
         viewModelScope.launch {
-            whisperManager.deleteModel()
-            userPreferencesManager.setWhisperModel("NONE")
-            _uiState.value = _uiState.value.copy(
-                isModelDownloaded = false,
-                sttModelDownloadState = ModelDownloadState.Idle
-            )
+            downloadCancelledByUser = false
+            _uiState.update {
+                it.copy(
+                    downloadingModelSpec = spec,
+                    downloadProgress = 0f,
+                    downloadErrorModelSpec = null,
+                    downloadErrorMessage = null,
+                    sttModelDownloadState = ModelDownloadState.Downloading(0f)
+                )
+            }
+            val success = speechModelManager.ensureModelDownloaded(spec)
+            if (success) {
+                speechModelManager.selectModel(spec)
+                _uiState.update {
+                    it.copy(
+                        downloadingModelSpec = null,
+                        downloadProgress = null,
+                        downloadErrorModelSpec = null,
+                        downloadErrorMessage = null,
+                        isModelDownloaded = true,
+                        sttModelDownloadState = ModelDownloadState.Downloaded
+                    )
+                }
+            } else if (!downloadCancelledByUser) {
+                val errMsg = "Download failed — Insufficient storage or network error"
+                _uiState.update {
+                    it.copy(
+                        downloadingModelSpec = null,
+                        downloadProgress = null,
+                        downloadErrorModelSpec = spec,
+                        downloadErrorMessage = errMsg,
+                        sttModelDownloadState = ModelDownloadState.Error(errMsg)
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteSttModel(spec: SttModelSpec = _uiState.value.selectedModelSpec) {
+        if (spec == SttModelSpec.INDIC_CONFORMER) {
+            deleteIndicVariant(_uiState.value.selectedIndicVariant)
+            return
+        }
+        viewModelScope.launch {
+            speechModelManager.deleteModel(spec)
+            val remaining = SttModelSpec.entries.filter {
+                it != spec && speechModelManager.isModelDownloadedSync(it)
+            }
+            if (spec == _uiState.value.selectedModelSpec) {
+                val fallback = remaining.firstOrNull()
+                if (fallback != null) {
+                    speechModelManager.selectModel(fallback)
+                } else {
+                    userPreferencesManager.setSttModel("NONE")
+                }
+            }
+            _uiState.update { state ->
+                val isSelectedDownloaded = state.selectedModelSpec in remaining
+                state.copy(
+                    downloadErrorModelSpec = if (state.downloadErrorModelSpec == spec) null else state.downloadErrorModelSpec,
+                    downloadErrorMessage = if (state.downloadErrorModelSpec == spec) null else state.downloadErrorMessage,
+                    isModelDownloaded = isSelectedDownloaded,
+                    sttModelDownloadState = if (isSelectedDownloaded) ModelDownloadState.Downloaded else ModelDownloadState.Idle
+                )
+            }
         }
     }
 
     fun cancelModelDownload() {
-        _uiState.value = _uiState.value.copy(
-            sttModelDownloadState = ModelDownloadState.Idle,
-            downloadProgress = null
-        )
+        downloadCancelledByUser = true
+        speechModelManager.cancelDownload()
+        _uiState.update {
+            it.copy(
+                downloadingModelSpec = null,
+                downloadingIndicVariant = null,
+                downloadProgress = null,
+                downloadErrorModelSpec = null,
+                downloadErrorMessage = null,
+                sttModelDownloadState = if (it.isModelDownloaded) ModelDownloadState.Downloaded else ModelDownloadState.Idle
+            )
+        }
     }
 
     fun initiateDeleteAllJournals() {

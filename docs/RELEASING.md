@@ -102,4 +102,10 @@ keyPassword=your-key-password
 ```
 
 The workflow decodes the keystore only on the temporary runner, verifies the
-APK signature, and uploads a matching `.apk.sha256` checksum file.
+APK signature, embeds the SHA-256 checksums in the release notes, and uploads
+only the three signed release APKs (`universal`, `arm64-v8a`, `armeabi-v7a`).
+
+## Troubleshooting Installation & Downgrades
+
+- **Private GitHub Release downloads**: Because the repository is private, download APKs from an authenticated browser session or the GitHub mobile app rather than an unauthenticated direct link.
+- **Downgrading or reinstalling an older build**: Android blocks installing an APK with a lower `versionCode` over a newer build. Uninstall VoiceJournal completely without choosing "Keep app data", and check if a copy remains in a Work Profile or Cloned/Parallel Apps space before installing the target APK.

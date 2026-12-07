@@ -11,14 +11,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import dev.voicejournal.ui.designsystem.theme.AppTheme
+import dev.voicejournal.ui.designsystem.tokens.IconSize
+import dev.voicejournal.ui.designsystem.tokens.Radius
+import dev.voicejournal.ui.designsystem.tokens.Spacing
 import java.io.File
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -32,11 +39,18 @@ fun ImageMosaic(
 ) {
     if (images.isEmpty()) return
 
+    val windowInfo = AppTheme.windowInfo
+    val mosaicHeight = if (windowInfo.isCompactLandscape) {
+        (windowInfo.normalizedHeightDp * 0.42f).dp.coerceIn(140.dp, 200.dp)
+    } else {
+        (windowInfo.normalizedHeightDp * 0.28f).dp.coerceIn(170.dp, 260.dp)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(240.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .height(mosaicHeight)
+            .clip(RoundedCornerShape(Radius.RadiusLg))
     ) {
         when (images.size) {
             1 -> {
@@ -203,7 +217,15 @@ private fun MosaicImageItem(
     modifier: Modifier = Modifier
 ) {
     val colors = AppTheme.colors
-    val modelObj: Any = if (imagePath.startsWith("/")) File(imagePath) else imagePath
+    val context = LocalContext.current
+    val imageRequest = remember(imagePath, context) {
+        val modelObj: Any = if (imagePath.startsWith("/")) File(imagePath) else imagePath
+        ImageRequest.Builder(context)
+            .data(modelObj)
+            .size(800)
+            .crossfade(true)
+            .build()
+    }
     val shape = RoundedCornerShape(12.dp)
 
     Box(
@@ -229,7 +251,7 @@ private fun MosaicImageItem(
             )
     ) {
         AsyncImage(
-            model = modelObj,
+            model = imageRequest,
             contentDescription = "Note image ${index + 1}",
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()

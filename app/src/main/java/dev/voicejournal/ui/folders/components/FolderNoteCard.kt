@@ -80,7 +80,6 @@ fun FolderNoteCard(
                     text = formattedDateTimeText,
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.primary,
-                    fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold
                 )
 
@@ -111,9 +110,8 @@ fun FolderNoteCard(
             // Line 2: Note text preview with ellipsis
             Text(
                 text = snippetText,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                 color = colors.textSecondary,
-                fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

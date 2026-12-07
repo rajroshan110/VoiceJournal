@@ -1,16 +1,20 @@
 package dev.voicejournal
 
+import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.WindowManager
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.*
@@ -22,7 +26,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
@@ -36,10 +39,17 @@ import dev.voicejournal.data.local.datastore.SecurityRecoveryReason
 import androidx.compose.runtime.rememberCoroutineScope
 import dev.voicejournal.domain.model.AppLockMode
 import dev.voicejournal.domain.model.AppLockTimeout
+import dev.voicejournal.domain.model.LocalNavigationBarConfig
+import dev.voicejournal.domain.model.NavigationBarConfig
 import dev.voicejournal.ui.theme.AppThemeMode
 import dev.voicejournal.ui.navigation.AppNavHost
+import dev.voicejournal.ui.designsystem.components.buttons.AppPrimaryButton
+import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.theme.VoiceTheme
+import dev.voicejournal.ui.designsystem.theme.tabularNumbers
+import dev.voicejournal.ui.designsystem.tokens.IconSize
+import dev.voicejournal.ui.designsystem.tokens.Spacing
 import dev.voicejournal.audio.AudioPlayerManager
 import javax.inject.Inject
 
@@ -65,16 +75,18 @@ class MainActivity : FragmentActivity() {
         setContent {
             val appThemeMode by userPreferencesManager.appThemeMode.collectAsState(initial = AppThemeMode.SYSTEM)
             val isScreenPrivacyEnabled by userPreferencesManager.isScreenPrivacyEnabled.collectAsState(initial = false)
-            val appLockModeState = userPreferencesManager.appLockMode.collectAsState(initial = null)
-            val appLockTimeout by userPreferencesManager.appLockTimeout.collectAsState(initial = AppLockTimeout.IMMEDIATELY)
-            val customPin by userPreferencesManager.customPin.collectAsState(initial = null)
+            val appLockConfig by userPreferencesManager.appLockConfig.collectAsState(initial = null)
             val securityRecoveryReason by userPreferencesManager.securityRecoveryReason.collectAsState(initial = SecurityRecoveryReason.NONE)
+            val navBarConfig by userPreferencesManager.navigationBarConfig.collectAsState(initial = NavigationBarConfig())
             val scope = rememberCoroutineScope()
 
-            val appLockMode = appLockModeState.value
+            val currentConfig = appLockConfig
+            val appLockMode = currentConfig?.appLockMode
             var isAppUnlocked by rememberSaveable { mutableStateOf(false) }
             var isInitialCheckDone by rememberSaveable { mutableStateOf(false) }
+            var biometricErrorMessage by remember { mutableStateOf<String?>(null) }
             val lifecycleOwner = LocalLifecycleOwner.current
+            val latestConfig by rememberUpdatedState(currentConfig)
 
             LaunchedEffect(isScreenPrivacyEnabled) {
                 if (isScreenPrivacyEnabled) {
@@ -91,22 +103,26 @@ class MainActivity : FragmentActivity() {
                     isAppUnlocked = (currentMode == AppLockMode.NONE)
                 } else if (currentMode == AppLockMode.NONE) {
                     isAppUnlocked = true
+                    biometricErrorMessage = null
                 }
             }
 
-            DisposableEffect(lifecycleOwner, appLockMode, appLockTimeout) {
+            DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_PAUSE) {
+                    if (event == Lifecycle.Event.ON_STOP) {
                         if (!isChangingConfigurations) {
                             lastStopTimestamp = android.os.SystemClock.elapsedRealtime()
                         }
-                    } else if (event == Lifecycle.Event.ON_RESUME) {
-                        val currentMode = appLockMode ?: AppLockMode.NONE
+                    } else if (event == Lifecycle.Event.ON_START) {
+                        val config = latestConfig
+                        val currentMode = config?.appLockMode ?: AppLockMode.NONE
+                        val timeout = config?.appLockTimeout ?: AppLockTimeout.IMMEDIATELY
                         val wasPicker = dev.voicejournal.ui.util.AppLockStateManager.consumeTransientPicker()
                         if (currentMode != AppLockMode.NONE && lastStopTimestamp > 0L) {
                             val elapsed = android.os.SystemClock.elapsedRealtime() - lastStopTimestamp
-                            if (!wasPicker && elapsed >= appLockTimeout.timeoutMillis) {
+                            if (!wasPicker && elapsed >= timeout.timeoutMillis) {
                                 isAppUnlocked = false
+                                biometricErrorMessage = null
                             }
                             lastStopTimestamp = 0L
                         }
@@ -119,25 +135,34 @@ class MainActivity : FragmentActivity() {
             }
 
             VoiceTheme(themeMode = appThemeMode) {
+                CompositionLocalProvider(LocalNavigationBarConfig provides navBarConfig) {
                 if (securityRecoveryReason != SecurityRecoveryReason.NONE) {
-                    AlertDialog(
-                        onDismissRequest = { 
+                    AppAlertDialog(
+                        onDismissRequest = {
                             scope.launch { userPreferencesManager.clearSecurityRecoveryReason() }
                         },
-                        title = { Text("Security Reset") },
-                        text = { 
-                            val message = when(securityRecoveryReason) {
+                        title = {
+                            Text(
+                                text = "Security Reset",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        },
+                        text = {
+                            val message = when (securityRecoveryReason) {
                                 SecurityRecoveryReason.KEYSTORE_INVALIDATED -> "Your device's biometric or secure lock screen settings changed. For your protection, your app lock has been reset."
                                 SecurityRecoveryReason.RESTORE_INCONSISTENT_SECURITY_STATE -> "The restored backup contained an invalid security configuration. App Lock has been reset to protect your data."
                                 else -> "A security error occurred and your app lock has been reset."
                             }
-                            Text(message)
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
                         },
                         confirmButton = {
-                            TextButton(onClick = { 
+                            TextButton(onClick = {
                                 scope.launch { userPreferencesManager.clearSecurityRecoveryReason() }
                             }) {
-                                Text("Got it")
+                                Text("Got it", style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     )
@@ -145,44 +170,62 @@ class MainActivity : FragmentActivity() {
 
                 val colors = AppTheme.colors
 
-                if (appLockMode == null) {
+                if (currentConfig == null) {
                     // Awaiting security & lock preferences on initial cold frame:
                     // Render a clean background surface to prevent layout jumping or premature route mounting
                     Surface(
                         modifier = Modifier.fillMaxSize(),
                         color = colors.background
                     ) {}
-                } else if (appLockMode != AppLockMode.NONE && !isAppUnlocked) {
+                } else if (currentConfig.appLockMode != AppLockMode.NONE && !isAppUnlocked) {
                     // Lock Screen Overlay
                     Surface(
                         modifier = Modifier.fillMaxSize(),
                         color = colors.background
                     ) {
-                        if (appLockMode == AppLockMode.BIOMETRIC) {
+                        if (currentConfig.appLockMode == AppLockMode.BIOMETRIC) {
                             BiometricLockScreen(
-                                onAuthenticateClick = { triggerBiometricAuth { isAppUnlocked = true } },
-                                onAutoAuthNeeded = { triggerBiometricAuth { isAppUnlocked = true } }
-                            )
-                        } else if (appLockMode == AppLockMode.CUSTOM_PIN) {
-                            val pinFailedAttempts by userPreferencesManager.pinFailedAttempts.collectAsState(initial = 0)
-                            val pinLockoutEndTime by userPreferencesManager.pinLockoutEndTime.collectAsState(initial = 0L)
-                            
-                            CustomPinLockScreen(
-                                correctPin = customPin ?: "",
-                                failedAttempts = pinFailedAttempts,
-                                lockoutEndTime = pinLockoutEndTime,
-                                onUnlocked = { _ ->
-                                    lifecycleScope.launch {
-                                        userPreferencesManager.clearFailedPinAttempts()
-                                    }
-                                    isAppUnlocked = true 
+                                errorMessage = biometricErrorMessage,
+                                onAuthenticateClick = {
+                                    biometricErrorMessage = null
+                                    triggerBiometricAuth(
+                                        onUnlocked = {
+                                            biometricErrorMessage = null
+                                            isAppUnlocked = true
+                                        },
+                                        onError = { message -> biometricErrorMessage = message }
+                                    )
                                 },
-                                onFailedAttempt = {
-                                    lifecycleScope.launch {
-                                        userPreferencesManager.registerFailedPinAttempt()
-                                    }
+                                onAutoAuthNeeded = {
+                                    triggerBiometricAuth(
+                                        onUnlocked = {
+                                            biometricErrorMessage = null
+                                            isAppUnlocked = true
+                                        },
+                                        onError = { message -> biometricErrorMessage = message }
+                                    )
                                 }
                             )
+                        } else if (currentConfig.appLockMode == AppLockMode.CUSTOM_PIN) {
+                            val correctPin = currentConfig.customPin
+                            if (!correctPin.isNullOrBlank()) {
+                                CustomPinLockScreen(
+                                    correctPin = correctPin,
+                                    failedAttempts = currentConfig.pinFailedAttempts,
+                                    lockoutEndTime = currentConfig.pinLockoutEndTime,
+                                    onUnlocked = { _ ->
+                                        lifecycleScope.launch {
+                                            userPreferencesManager.clearFailedPinAttempts()
+                                        }
+                                        isAppUnlocked = true
+                                    },
+                                    onFailedAttempt = {
+                                        lifecycleScope.launch {
+                                            userPreferencesManager.registerFailedPinAttempt()
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 } else {
@@ -194,6 +237,7 @@ class MainActivity : FragmentActivity() {
                         onEntryNavigated = { openEntryIdState.longValue = -1L },
                         modifier = Modifier.fillMaxSize()
                     )
+                }
                 }
             }
         }
@@ -231,31 +275,60 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun triggerBiometricAuth(onUnlocked: () -> Unit) {
+    private fun triggerBiometricAuth(
+        onUnlocked: () -> Unit,
+        onError: (String?) -> Unit
+    ) {
         val executor = ContextCompat.getMainExecutor(this)
         val biometricPrompt = BiometricPrompt(this, executor, object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                 super.onAuthenticationSucceeded(result)
+                onError(null)
                 onUnlocked()
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                super.onAuthenticationError(errorCode, errString)
+                Log.w("BiometricAuth", "Biometric authentication error: code=$errorCode")
+                val isUserCancel = errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                    errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                    errorCode == BiometricPrompt.ERROR_CANCELED
+                if (!isUserCancel) {
+                    onError(errString.toString().ifBlank { "Biometric authentication unavailable. Please try again." })
+                }
+            }
+
+            override fun onAuthenticationFailed() {
+                super.onAuthenticationFailed()
+                Log.w("BiometricAuth", "Biometric authentication failed: credential not recognized")
+                onError("Authentication not recognized. Please try again.")
             }
         })
 
+        val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        } else {
+            BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        }
+
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Unlock Voice Journal")
-            .setSubtitle("Use your biometric credential to access your journal")
-            .setNegativeButtonText("Cancel")
+            .setSubtitle("Use your biometric or device credential to access your journal")
+            .setAllowedAuthenticators(authenticators)
             .build()
 
         try {
             biometricPrompt.authenticate(promptInfo)
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e("BiometricAuth", "Failed to launch biometric prompt", e)
+            onError("Unable to start biometric authentication.")
         }
     }
 }
 
 @Composable
 fun BiometricLockScreen(
+    errorMessage: String? = null,
     onAuthenticateClick: () -> Unit,
     onAutoAuthNeeded: () -> Unit
 ) {
@@ -268,7 +341,10 @@ fun BiometricLockScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.background)
-            .padding(24.dp),
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(Spacing.SpaceXl),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -276,36 +352,40 @@ fun BiometricLockScreen(
             imageVector = Icons.Default.Lock,
             contentDescription = "Locked",
             tint = colors.primary,
-            modifier = Modifier.size(64.dp)
+            modifier = Modifier.size(IconSize.IconHero)
         )
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(Spacing.SpaceXl))
 
         Text(
             text = "Voice Journal Locked",
+            style = MaterialTheme.typography.titleLarge,
             color = colors.textPrimary,
-            fontSize = 22.sp,
             fontWeight = FontWeight.Bold
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(Spacing.SpaceXs))
 
         Text(
-            text = "Authenticate to access your private journal notes.",
-            color = colors.textSecondary,
-            fontSize = 14.sp,
+            text = errorMessage ?: "Authenticate to access your private journal notes.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (errorMessage != null) colors.error else colors.textSecondary,
             textAlign = TextAlign.Center
         )
 
-        Spacer(modifier = Modifier.height(32.dp))
+        Spacer(modifier = Modifier.height(Spacing.Space2Xl))
 
-        Button(
+        AppPrimaryButton(
             onClick = onAuthenticateClick,
-            colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth(0.8f).height(48.dp)
+            modifier = Modifier
+                .fillMaxWidth(0.8f)
+                .widthIn(max = 320.dp)
         ) {
-            Text("Unlock with Biometrics", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = "Unlock with Biometrics",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }
@@ -319,6 +399,8 @@ fun CustomPinLockScreen(
     onFailedAttempt: () -> Unit
 ) {
     val colors = AppTheme.colors
+    val windowInfo = AppTheme.windowInfo
+    val keySize = if (windowInfo.isCompactHeight || windowInfo.isCompactLandscape) 54.dp else 64.dp
     var enteredPin by rememberSaveable { mutableStateOf("") }
     var isError by remember { mutableStateOf(false) }
     var remainingLockout by remember { mutableStateOf(0L) }
@@ -337,7 +419,10 @@ fun CustomPinLockScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.background)
-            .padding(24.dp),
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(Spacing.SpaceXl),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -345,43 +430,43 @@ fun CustomPinLockScreen(
             imageVector = Icons.Default.Lock,
             contentDescription = "Locked",
             tint = if (isError) colors.error else colors.primary,
-            modifier = Modifier.size(64.dp)
+            modifier = Modifier.size(IconSize.IconHero)
         )
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(Spacing.SpaceXl))
 
         Text(
             text = "Enter Custom PIN",
+            style = MaterialTheme.typography.titleLarge,
             color = colors.textPrimary,
-            fontSize = 22.sp,
             fontWeight = FontWeight.Bold
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(Spacing.SpaceXs))
 
         val attemptsLeft = 5 - failedAttempts
         Text(
-            text = if (isLockedOut) "Too many attempts. Try again in ${remainingLockout / 1000}s" 
-                   else if (isError) "Incorrect PIN. $attemptsLeft attempts left." 
+            text = if (isLockedOut) "Too many attempts. Try again in ${remainingLockout / 1000}s"
+                   else if (isError) "Incorrect PIN. $attemptsLeft attempts left."
                    else if (failedAttempts > 0) "$attemptsLeft attempts left."
                    else "Enter your 4-digit security PIN",
+            style = MaterialTheme.typography.bodyMedium,
             color = if (isError || isLockedOut) colors.error else colors.textSecondary,
-            fontSize = 14.sp,
             textAlign = TextAlign.Center
         )
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(Spacing.SpaceXl))
 
         // PIN Indicator Dots
         Row(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceLg),
             verticalAlignment = Alignment.CenterVertically
         ) {
             for (i in 0 until 4) {
                 val filled = i < enteredPin.length
                 Box(
                     modifier = Modifier
-                        .size(16.dp)
+                        .size(Spacing.SpaceLg)
                         .background(
                             color = if (filled) (if (isError) colors.error else colors.primary) else colors.surfaceVariant,
                             shape = CircleShape
@@ -390,7 +475,7 @@ fun CustomPinLockScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(32.dp))
+        Spacer(modifier = Modifier.height(Spacing.Space2Xl))
 
         // Custom Numeric Keypad
         val keys = listOf(
@@ -400,17 +485,17 @@ fun CustomPinLockScreen(
             listOf("", "0", "⌫")
         )
 
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.SpaceMd)) {
             keys.forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceLg)) {
                     row.forEach { key ->
                         if (key.isEmpty()) {
-                            Spacer(modifier = Modifier.size(64.dp))
+                            Spacer(modifier = Modifier.size(keySize))
                         } else {
                             Surface(
                                 onClick = {
                                     if (isLockedOut) return@Surface
-                                    
+
                                     if (key == "⌫") {
                                         if (enteredPin.isNotEmpty()) {
                                             enteredPin = enteredPin.dropLast(1)
@@ -432,12 +517,12 @@ fun CustomPinLockScreen(
                                 },
                                 shape = CircleShape,
                                 color = colors.surface,
-                                modifier = Modifier.size(64.dp)
+                                modifier = Modifier.size(keySize)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
                                         text = key,
-                                        fontSize = 22.sp,
+                                        style = MaterialTheme.typography.titleLarge.tabularNumbers(),
                                         fontWeight = FontWeight.SemiBold,
                                         color = colors.textPrimary
                                     )

@@ -1,6 +1,11 @@
 package dev.voicejournal.ui.notedetail
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.net.Uri
 import android.util.Log
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
@@ -28,22 +33,32 @@ import dev.voicejournal.domain.usecase.SaveEntryUseCase
 import dev.voicejournal.domain.usecase.GenerateTranscriptUseCase
 import dev.voicejournal.transcription.AudioFileResolver
 import dev.voicejournal.transcription.engine.SpeechToTextEngine
+import dev.voicejournal.transcription.engine.SttFailureGuidance
+import dev.voicejournal.transcription.model.IndicConformerVariant
+import dev.voicejournal.transcription.model.SttModelSpec
+import kotlinx.coroutines.CancellationException
 import dev.voicejournal.ui.notedetail.components.MicFabState
 import dev.voicejournal.ui.notedetail.editor.engine.RichTextState
 import dev.voicejournal.ui.notedetail.editor.model.RichTextDocument
 import dev.voicejournal.ui.notedetail.editor.serializer.RichTextHtmlSerializer
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.InputStream
 import javax.inject.Inject
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 data class TrackSelectionState(
     val isSelectionMode: Boolean = false,
@@ -60,6 +75,13 @@ data class NoteSnapshot(
     val attachedImages: List<String> = emptyList(),
     val tags: List<Tag> = emptyList(),
     val audioTrackPaths: List<String> = emptyList()
+)
+
+data class DownloadedModelOption(
+    val spec: SttModelSpec,
+    val indicVariant: IndicConformerVariant? = null,
+    val displayLabel: String,
+    val isActive: Boolean
 )
 
 data class NoteDetailUiState(
@@ -92,17 +114,55 @@ data class NoteDetailUiState(
     val audioTracks: List<AudioTrack> = emptyList(),
     val isTranscribing: Boolean = false,
     val transcribingTrackId: String? = null,
-    val showTranscriptConfirmTrack: AudioTrack? = null,
     val showModelDownloadPromptTrack: AudioTrack? = null,
+    val selectedModelSpec: SttModelSpec = SttModelSpec.PARAKEET_ULTRA,
+    val downloadedModels: Set<SttModelSpec> = emptySet(),
+    val targetDownloadModelSpec: SttModelSpec = SttModelSpec.PARAKEET_ULTRA,
+    val selectedIndicVariant: IndicConformerVariant = IndicConformerVariant.HI,
+    val downloadedIndicVariants: Set<IndicConformerVariant> = emptySet(),
+    val targetDownloadIndicVariant: IndicConformerVariant? = null,
     val isModelDownloaded: Boolean = false,
     val modelDownloadProgress: Float? = null,
+    val isDownloadingModel: Boolean = false,
     val hasUnsavedChanges: Boolean = false,
     val isDraft: Boolean = false,
+    val errorTitle: String? = null,
     val errorMessage: String? = null
-)
+) {
+    /**
+     * Lists all locally downloaded STT model options (and IndicConformer variants)
+     * for quick switching from the NoteDetail long-press model picker.
+     */
+    fun availableDownloadedModelOptions(): List<DownloadedModelOption> {
+        val options = mutableListOf<DownloadedModelOption>()
+        SttModelSpec.entries.forEach { spec ->
+            if (spec == SttModelSpec.INDIC_CONFORMER) {
+                downloadedIndicVariants
+                    .sortedBy { it.displayName }
+                    .forEach { variant ->
+                        options += DownloadedModelOption(
+                            spec = SttModelSpec.INDIC_CONFORMER,
+                            indicVariant = variant,
+                            displayLabel = "IndicConformer · ${variant.displayName} (${variant.code})",
+                            isActive = selectedModelSpec == SttModelSpec.INDIC_CONFORMER &&
+                                selectedIndicVariant == variant
+                        )
+                    }
+            } else if (spec in downloadedModels) {
+                options += DownloadedModelOption(
+                    spec = spec,
+                    indicVariant = null,
+                    displayLabel = spec.displayName,
+                    isActive = selectedModelSpec == spec
+                )
+            }
+        }
+        return options
+    }
+}
 
 @HiltViewModel
-class NoteDetailViewModel @Inject constructor(
+class NoteDetailViewModel internal constructor(
     @ApplicationContext private val context: Context,
     private val getEntryByIdUseCase: GetEntryByIdUseCase,
     private val saveEntryUseCase: SaveEntryUseCase,
@@ -112,8 +172,35 @@ class NoteDetailViewModel @Inject constructor(
     private val audioPlayerManager: AudioPlayerManager,
     private val userPreferencesManager: UserPreferencesManager,
     private val speechToTextEngine: SpeechToTextEngine,
-    private val generateTranscriptUseCase: GenerateTranscriptUseCase
+    private val generateTranscriptUseCase: GenerateTranscriptUseCase,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        getEntryByIdUseCase: GetEntryByIdUseCase,
+        saveEntryUseCase: SaveEntryUseCase,
+        deleteEntryUseCase: DeleteEntryUseCase,
+        getAllTagsUseCase: GetAllTagsUseCase,
+        audioRecorderManager: AudioRecorderManager,
+        audioPlayerManager: AudioPlayerManager,
+        userPreferencesManager: UserPreferencesManager,
+        speechToTextEngine: SpeechToTextEngine,
+        generateTranscriptUseCase: GenerateTranscriptUseCase
+    ) : this(
+        context = context,
+        getEntryByIdUseCase = getEntryByIdUseCase,
+        saveEntryUseCase = saveEntryUseCase,
+        deleteEntryUseCase = deleteEntryUseCase,
+        getAllTagsUseCase = getAllTagsUseCase,
+        audioRecorderManager = audioRecorderManager,
+        audioPlayerManager = audioPlayerManager,
+        userPreferencesManager = userPreferencesManager,
+        speechToTextEngine = speechToTextEngine,
+        generateTranscriptUseCase = generateTranscriptUseCase,
+        ioDispatcher = Dispatchers.IO
+    )
 
     private val _uiState = MutableStateFlow(
         NoteDetailUiState(
@@ -136,62 +223,92 @@ class NoteDetailViewModel @Inject constructor(
     private val pendingFileDeletions = mutableSetOf<String>()
     private val pendingFileAdditions = mutableSetOf<String>()
     @Volatile private var isSaving = false
+    @Volatile private var isModelDownloadCancelled = false
 
     private var isInitialized = false
     private var loadedEntryId: Long? = null
-    private var loadJob: kotlinx.coroutines.Job? = null
+    private var loadJob: Job? = null
+    private var playbackPrepJob: Job? = null
 
     init {
         viewModelScope.launch {
             userPreferencesManager.timeFormat.collect { format ->
-                _uiState.value = _uiState.value.copy(timeFormat = format)
+                _uiState.update { it.copy(timeFormat = format) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.isMarkdownEnabled.collect { enabled ->
-                _uiState.value = _uiState.value.copy(isMarkdownEnabled = enabled)
+                _uiState.update { it.copy(isMarkdownEnabled = enabled) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.isSpeechToTextEnabled.collect { enabled ->
-                _uiState.value = _uiState.value.copy(isSpeechToTextEnabled = enabled)
+                _uiState.update { it.copy(isSpeechToTextEnabled = enabled) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.isFolderEnabled.collect { enabled ->
-                _uiState.value = _uiState.value.copy(isFolderEnabled = enabled)
+                _uiState.update { it.copy(isFolderEnabled = enabled) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.isTopicsEnabled.collect { enabled ->
-                _uiState.value = _uiState.value.copy(isTopicsEnabled = enabled)
+                _uiState.update { it.copy(isTopicsEnabled = enabled) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.isPeopleEnabled.collect { enabled ->
-                _uiState.value = _uiState.value.copy(isPeopleEnabled = enabled)
+                _uiState.update { it.copy(isPeopleEnabled = enabled) }
             }
         }
         viewModelScope.launch {
             userPreferencesManager.isMoodEnabled.collect { enabled ->
-                _uiState.value = _uiState.value.copy(isMoodEnabled = enabled)
+                _uiState.update { it.copy(isMoodEnabled = enabled) }
             }
         }
-        // Observe SpeechToTextEngine model download state and progress
+        // Observe SpeechToTextEngine selected model, downloaded models, and progress
+        viewModelScope.launch {
+            speechToTextEngine.selectedModel.collect { spec ->
+                _uiState.update { state ->
+                    state.copy(selectedModelSpec = spec)
+                }
+            }
+        }
+        viewModelScope.launch {
+            speechToTextEngine.downloadedModels.collect { downloaded ->
+                _uiState.update { state ->
+                    state.copy(downloadedModels = downloaded)
+                }
+            }
+        }
+        viewModelScope.launch {
+            generateTranscriptUseCase.selectedIndicVariant.collect { variant ->
+                _uiState.update { state ->
+                    state.copy(selectedIndicVariant = variant)
+                }
+            }
+        }
+        viewModelScope.launch {
+            speechToTextEngine.downloadedIndicVariants.collect { variants ->
+                _uiState.update { state ->
+                    state.copy(downloadedIndicVariants = variants)
+                }
+            }
+        }
         viewModelScope.launch {
             speechToTextEngine.isModelDownloaded.collect { downloaded ->
-                _uiState.value = _uiState.value.copy(isModelDownloaded = downloaded)
+                _uiState.update { it.copy(isModelDownloaded = downloaded) }
             }
         }
         viewModelScope.launch {
             speechToTextEngine.downloadProgress.collect { progress ->
-                _uiState.value = _uiState.value.copy(modelDownloadProgress = progress)
+                _uiState.update { it.copy(modelDownloadProgress = progress) }
             }
         }
         // Observe all tags in database for suggestion bar
         viewModelScope.launch {
             getAllTagsUseCase().catch { }.collect { tags ->
-                _uiState.value = _uiState.value.copy(allAvailableTags = tags)
+                _uiState.update { it.copy(allAvailableTags = tags) }
             }
         }
 
@@ -200,21 +317,27 @@ class NoteDetailViewModel @Inject constructor(
             audioRecorderManager.state.collect { recState ->
                 when (recState) {
                     is RecordingState.Recording -> {
-                        if (_uiState.value.micFabState != MicFabState.IDLE) {
-                            _uiState.value = _uiState.value.copy(
-                                isRecording = true,
-                                recordingDurationMs = recState.durationMs
-                            )
+                        _uiState.update { state ->
+                            if (state.micFabState != MicFabState.IDLE) {
+                                state.copy(
+                                    isRecording = true,
+                                    recordingDurationMs = recState.durationMs
+                                )
+                            } else {
+                                state
+                            }
                         }
                     }
                     is RecordingState.Stopped -> {
-                        _uiState.value = _uiState.value.copy(isRecording = false)
+                        _uiState.update { it.copy(isRecording = false) }
                     }
                     is RecordingState.Error -> {
-                        _uiState.value = _uiState.value.copy(
-                            isRecording = false,
-                            micFabState = MicFabState.IDLE
-                        )
+                        _uiState.update {
+                            it.copy(
+                                isRecording = false,
+                                micFabState = MicFabState.IDLE
+                            )
+                        }
                     }
                     else -> {}
                 }
@@ -224,51 +347,65 @@ class NoteDetailViewModel @Inject constructor(
         // Observe player state for live playback position & duration updates
         viewModelScope.launch {
             audioPlayerManager.playbackState.collect { playState ->
-                val currentTracks = _uiState.value.audioTracks
                 when (playState) {
                     is PlayerState.Playing -> {
-                        val matchingTrack = findMatchingTrack(playState.audioPath, playState.entryId, currentTracks)
-                        val isMatchingEntry = playState.entryId == _uiState.value.entryId || matchingTrack != null
-                        if (isMatchingEntry && matchingTrack != null) {
-                            _uiState.value = _uiState.value.copy(
-                                isPlaying = true,
-                                playingTrackId = matchingTrack.id,
-                                currentPositionMs = playState.currentPosition
+                        _uiState.update { state ->
+                            val matchingTrack = findMatchingTrack(
+                                playState.audioPath,
+                                playState.entryId,
+                                state.audioTracks,
+                                state.playingTrackId
                             )
+                            val isMatchingEntry = playState.entryId == state.entryId || matchingTrack != null
+                            if (isMatchingEntry && matchingTrack != null) {
+                                state.copy(
+                                    isPlaying = true,
+                                    playingTrackId = matchingTrack.id,
+                                    currentPositionMs = playState.currentPosition
+                                )
+                            } else {
+                                state
+                            }
                         }
                     }
                     is PlayerState.Paused -> {
-                        val matchingTrack = findMatchingTrack(playState.audioPath, playState.entryId, currentTracks)
-                        val isMatchingEntry = playState.entryId == _uiState.value.entryId || matchingTrack != null
-                        if (isMatchingEntry && matchingTrack != null) {
-                            _uiState.value = _uiState.value.copy(
+                        _uiState.update { state ->
+                            val matchingTrack = findMatchingTrack(
+                                playState.audioPath,
+                                playState.entryId,
+                                state.audioTracks,
+                                state.playingTrackId
+                            )
+                            val isMatchingEntry = playState.entryId == state.entryId || matchingTrack != null
+                            if (isMatchingEntry && matchingTrack != null) {
+                                state.copy(
+                                    isPlaying = false,
+                                    playingTrackId = matchingTrack.id,
+                                    currentPositionMs = playState.currentPosition
+                                )
+                            } else {
+                                state
+                            }
+                        }
+                    }
+                    is PlayerState.Ended, is PlayerState.Idle -> {
+                        _uiState.update {
+                            it.copy(
                                 isPlaying = false,
-                                playingTrackId = matchingTrack.id,
-                                currentPositionMs = playState.currentPosition
+                                playingTrackId = null,
+                                currentPositionMs = 0L
                             )
                         }
                     }
-                    is PlayerState.Ended -> {
-                        _uiState.value = _uiState.value.copy(
-                            isPlaying = false,
-                            playingTrackId = null,
-                            currentPositionMs = 0L
-                        )
-                    }
-                    is PlayerState.Idle -> {
-                        _uiState.value = _uiState.value.copy(
-                            isPlaying = false,
-                            playingTrackId = null,
-                            currentPositionMs = 0L
-                        )
-                    }
                     is PlayerState.Error -> {
-                        _uiState.value = _uiState.value.copy(
-                            isPlaying = false,
-                            playingTrackId = null,
-                            currentPositionMs = 0L,
-                            errorMessage = playState.message
-                        )
+                        _uiState.update {
+                            it.copy(
+                                isPlaying = false,
+                                playingTrackId = null,
+                                currentPositionMs = 0L,
+                                errorMessage = playState.message
+                            )
+                        }
                     }
                 }
             }
@@ -386,10 +523,11 @@ class NoteDetailViewModel @Inject constructor(
         }
 
         // 1. Stage audio track deletions
+        val filesToDeleteNow = mutableListOf<String>()
         tracksToDelete.forEach { track ->
             if (track.path in pendingFileAdditions) {
                 pendingFileAdditions.remove(track.path)
-                deletePhysicalFile(track.path)
+                filesToDeleteNow.add(track.path)
             } else {
                 pendingFileDeletions.add(track.path)
             }
@@ -400,11 +538,12 @@ class NoteDetailViewModel @Inject constructor(
         imagesToDelete.forEach { imgPath ->
             if (imgPath in pendingFileAdditions) {
                 pendingFileAdditions.remove(imgPath)
-                deletePhysicalFile(imgPath)
+                filesToDeleteNow.add(imgPath)
             } else {
                 pendingFileDeletions.add(imgPath)
             }
         }
+        deletePhysicalFilesAsync(filesToDeleteNow)
 
         _uiState.value = _uiState.value.copy(
             audioTracks = remainingTracks,
@@ -446,25 +585,49 @@ class NoteDetailViewModel @Inject constructor(
             }
             initialTags.add(Tag(name = initialTag, type = type))
         }
-        _uiState.value = NoteDetailUiState(
-            entryId = -1L,
-            entry = null,
-            createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis(),
-            micFabState = MicFabState.IDLE,
-            isRecording = false,
-            isPlaying = false,
-            titleText = "",
-            userText = "",
-            attachedImages = emptyList(),
-            tags = initialTags,
-            audioTracks = emptyList(),
-            hasUnsavedChanges = false
-        )
+        _uiState.update { current ->
+            NoteDetailUiState(
+                entryId = -1L,
+                entry = null,
+                createdAt = System.currentTimeMillis(),
+                updatedAt = System.currentTimeMillis(),
+                micFabState = MicFabState.IDLE,
+                isRecording = false,
+                isPlaying = false,
+                titleText = "",
+                userText = "",
+                attachedImages = emptyList(),
+                tags = initialTags,
+                allAvailableTags = current.allAvailableTags,
+                timeFormat = current.timeFormat,
+                isMarkdownEnabled = current.isMarkdownEnabled,
+                isSpeechToTextEnabled = current.isSpeechToTextEnabled,
+                isFolderEnabled = current.isFolderEnabled,
+                isTopicsEnabled = current.isTopicsEnabled,
+                isPeopleEnabled = current.isPeopleEnabled,
+                isMoodEnabled = current.isMoodEnabled,
+                audioTracks = emptyList(),
+                selectedModelSpec = current.selectedModelSpec,
+                downloadedModels = current.downloadedModels,
+                targetDownloadModelSpec = current.targetDownloadModelSpec,
+                selectedIndicVariant = current.selectedIndicVariant,
+                downloadedIndicVariants = current.downloadedIndicVariants,
+                targetDownloadIndicVariant = current.targetDownloadIndicVariant,
+                isModelDownloaded = current.isModelDownloaded,
+                modelDownloadProgress = current.modelDownloadProgress,
+                isDownloadingModel = current.isDownloadingModel,
+                hasUnsavedChanges = false
+            )
+        }
         initialSnapshot = createCurrentSnapshot()
     }
 
-    private fun findMatchingTrack(path: String?, entryId: Long?, tracks: List<AudioTrack>): AudioTrack? {
+    private fun findMatchingTrack(
+        path: String?,
+        entryId: Long?,
+        tracks: List<AudioTrack>,
+        activeTrackId: String? = _uiState.value.playingTrackId
+    ): AudioTrack? {
         if (tracks.isEmpty()) return null
         if (!path.isNullOrEmpty()) {
             val fileName = File(path).name
@@ -473,9 +636,8 @@ class NoteDetailViewModel @Inject constructor(
             }
             if (foundByPath != null) return foundByPath
         }
-        val currentActiveId = _uiState.value.playingTrackId
-        if (currentActiveId != null) {
-            val foundActive = tracks.find { it.id == currentActiveId }
+        if (activeTrackId != null) {
+            val foundActive = tracks.find { it.id == activeTrackId }
             if (foundActive != null) return foundActive
         }
         return tracks.firstOrNull()
@@ -641,71 +803,76 @@ class NoteDetailViewModel @Inject constructor(
     }
 
     fun togglePlaybackForTrack(track: AudioTrack) {
-        val resolvedFile = MediaStorageManager.getAudioFile(context, track.path)
-        val fileToPlay = if (track.path.isNotEmpty() && File(track.path).exists() && File(track.path).length() > 0L) {
-            File(track.path)
-        } else if (resolvedFile.exists() && resolvedFile.length() > 0L) {
-            resolvedFile
-        } else {
-            null
-        }
-
-        if (fileToPlay == null || !fileToPlay.exists() || fileToPlay.length() == 0L) {
-            _uiState.value = _uiState.value.copy(
-                isPlaying = false,
-                playingTrackId = null,
-                currentPositionMs = 0L,
-                errorMessage = "Audio track file unavailable"
-            )
-            return
-        }
-
-        if (fileToPlay.extension.equals("wav", ignoreCase = true)) {
-            AudioFileRepair.repairWavFile(fileToPlay)
-        }
-
-        val path = fileToPlay.absolutePath
         val currentPlayState = audioPlayerManager.playbackState.value
         val isCurrentTrackActive = _uiState.value.playingTrackId == track.id
 
         if (isCurrentTrackActive) {
             when (currentPlayState) {
                 is PlayerState.Playing -> {
+                    playbackPrepJob?.cancel()
                     audioPlayerManager.pause()
+                    return
                 }
                 is PlayerState.Paused -> {
+                    playbackPrepJob?.cancel()
                     audioPlayerManager.resume()
+                    return
                 }
-                else -> {
-                    _uiState.value = _uiState.value.copy(
-                        playingTrackId = track.id,
-                        currentPositionMs = 0L,
-                        isPlaying = true
-                    )
-                    audioPlayerManager.play(path, "Voice Note", _uiState.value.entryId)
-                }
+                else -> {}
             }
-        } else {
-            // Switching tracks or starting a different track:
+        }
+
+        playbackPrepJob?.cancel()
+        playbackPrepJob = viewModelScope.launch {
+            val resolvedPath = withContext(ioDispatcher) {
+                val directFile = if (track.path.isNotEmpty()) File(track.path) else null
+                val fileToPlay = if (directFile != null && directFile.exists() && directFile.length() > 0L) {
+                    directFile
+                } else {
+                    val resolvedFile = MediaStorageManager.getAudioFile(context, track.path)
+                    if (resolvedFile.exists() && resolvedFile.length() > 0L) resolvedFile else null
+                }
+
+                if (fileToPlay != null && fileToPlay.extension.equals("wav", ignoreCase = true)) {
+                    AudioFileRepair.repairWavFile(fileToPlay)
+                }
+
+                fileToPlay?.takeIf { it.exists() && it.length() > 0L }?.absolutePath
+            }
+
+            if (resolvedPath == null) {
+                _uiState.update {
+                    it.copy(
+                        isPlaying = false,
+                        playingTrackId = null,
+                        currentPositionMs = 0L,
+                        errorMessage = "Audio track file unavailable"
+                    )
+                }
+                return@launch
+            }
+
             // Immediately reset currentPositionMs to 0L and update playingTrackId so UI has zero stale state
-            _uiState.value = _uiState.value.copy(
-                playingTrackId = track.id,
-                currentPositionMs = 0L,
-                isPlaying = true
-            )
-            audioPlayerManager.play(path, "Voice Note", _uiState.value.entryId)
+            _uiState.update {
+                it.copy(
+                    playingTrackId = track.id,
+                    currentPositionMs = 0L,
+                    isPlaying = true
+                )
+            }
+            audioPlayerManager.play(resolvedPath, "Voice Note", _uiState.value.entryId)
         }
     }
 
     fun onLeaveScreen() {
+        playbackPrepJob?.cancel()
         audioPlayerManager.stop()
         clearErrorMessage()
         // Discard any uncommitted temporary draft files created during unsaved session
-        pendingFileAdditions.forEach { path ->
-            deletePhysicalFile(path)
-        }
+        val filesToDelete = pendingFileAdditions.toList()
         pendingFileAdditions.clear()
         pendingFileDeletions.clear()
+        deletePhysicalFilesAsync(filesToDelete)
     }
 
     fun seekTrackToFraction(track: AudioTrack, fraction: Float) {
@@ -726,64 +893,187 @@ class NoteDetailViewModel @Inject constructor(
             if (!track.transcript.isNullOrEmpty()) {
                 _uiState.value = _uiState.value.copy(expandedTrackId = track.id)
             } else {
-                val isDownloaded = generateTranscriptUseCase.isModelDownloadedSync()
-                _uiState.value = _uiState.value.copy(isModelDownloaded = isDownloaded)
-                if (isDownloaded) {
-                    _uiState.value = _uiState.value.copy(showTranscriptConfirmTrack = track)
+                val targetSpec = _uiState.value.selectedModelSpec
+                val targetVariant = if (targetSpec == SttModelSpec.INDIC_CONFORMER) {
+                    _uiState.value.selectedIndicVariant
                 } else {
-                    _uiState.value = _uiState.value.copy(showModelDownloadPromptTrack = track)
+                    null
+                }
+                val isDownloaded = if (targetVariant != null) {
+                    generateTranscriptUseCase.isIndicVariantDownloadedSync(targetVariant)
+                } else {
+                    generateTranscriptUseCase.isModelDownloadedSync(targetSpec)
+                }
+                _uiState.update { it.copy(isModelDownloaded = isDownloaded) }
+                if (isDownloaded) {
+                    startTranscriptionForTrack(track)
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            showModelDownloadPromptTrack = track,
+                            targetDownloadModelSpec = targetSpec,
+                            targetDownloadIndicVariant = targetVariant
+                        )
+                    }
                 }
             }
         }
     }
 
-    fun confirmGenerateTranscript() {
-        val track = _uiState.value.showTranscriptConfirmTrack ?: return
-        _uiState.value = _uiState.value.copy(showTranscriptConfirmTrack = null)
-        startTranscriptionForTrack(track)
-    }
-
-    fun dismissTranscriptConfirmDialog() {
-        _uiState.value = _uiState.value.copy(showTranscriptConfirmTrack = null)
-    }
-
     fun confirmDownloadModel() {
-        val track = _uiState.value.showModelDownloadPromptTrack ?: return
+        val state = _uiState.value
+        val track = state.showModelDownloadPromptTrack ?: return
+        val targetSpec = state.targetDownloadModelSpec
+        val targetVariant = state.targetDownloadIndicVariant
+        isModelDownloadCancelled = false
+        _uiState.update { it.copy(isDownloadingModel = true) }
         viewModelScope.launch {
-            val success = generateTranscriptUseCase.ensureModelDownloaded()
-            _uiState.value = _uiState.value.copy(showModelDownloadPromptTrack = null, isModelDownloaded = success)
+            val success = if (targetSpec == SttModelSpec.INDIC_CONFORMER && targetVariant != null) {
+                generateTranscriptUseCase.ensureIndicVariantDownloaded(targetVariant)
+            } else {
+                generateTranscriptUseCase.ensureModelDownloaded(targetSpec)
+            }
+            val wasCancelled = isModelDownloadCancelled
+            _uiState.update {
+                it.copy(
+                    showModelDownloadPromptTrack = null,
+                    targetDownloadIndicVariant = null,
+                    isModelDownloaded = success,
+                    isDownloadingModel = false
+                )
+            }
             if (success) {
                 startTranscriptionForTrack(track)
-            } else {
-                _uiState.value = _uiState.value.copy(
-                    errorMessage = "Failed to download Whisper model. Please check network connection."
-                )
+            } else if (!wasCancelled) {
+                val modelLabel = if (targetSpec == SttModelSpec.INDIC_CONFORMER && targetVariant != null) {
+                    "IndicConformer — ${targetVariant.displayName}"
+                } else {
+                    targetSpec.displayName
+                }
+                _uiState.update {
+                    it.copy(
+                        errorMessage = "Failed to download $modelLabel. Please check network connection."
+                    )
+                }
             }
         }
     }
 
+    fun cancelModelDownload() {
+        isModelDownloadCancelled = true
+        speechToTextEngine.cancelDownload()
+        _uiState.update {
+            it.copy(
+                showModelDownloadPromptTrack = null,
+                modelDownloadProgress = null,
+                isDownloadingModel = false
+            )
+        }
+    }
+
     fun dismissModelDownloadPrompt() {
-        _uiState.value = _uiState.value.copy(showModelDownloadPromptTrack = null)
+        if (_uiState.value.isDownloadingModel) return
+        _uiState.update { it.copy(showModelDownloadPromptTrack = null) }
     }
 
     fun regenerateTranscriptForTrack(track: AudioTrack) {
         if (_uiState.value.isTranscribing) return
-        val isDownloaded = generateTranscriptUseCase.isModelDownloadedSync()
+        val targetSpec = _uiState.value.selectedModelSpec
+        val targetVariant = if (targetSpec == SttModelSpec.INDIC_CONFORMER) {
+            _uiState.value.selectedIndicVariant
+        } else {
+            null
+        }
+        val isDownloaded = if (targetVariant != null) {
+            generateTranscriptUseCase.isIndicVariantDownloadedSync(targetVariant)
+        } else {
+            generateTranscriptUseCase.isModelDownloadedSync(targetSpec)
+        }
         _uiState.value = _uiState.value.copy(isModelDownloaded = isDownloaded)
         if (isDownloaded) {
             startTranscriptionForTrack(track)
         } else {
-            _uiState.value = _uiState.value.copy(showModelDownloadPromptTrack = track)
+            _uiState.value = _uiState.value.copy(
+                showModelDownloadPromptTrack = track,
+                targetDownloadModelSpec = targetSpec,
+                targetDownloadIndicVariant = targetVariant
+            )
+        }
+    }
+
+    fun switchModelAndTranscribeTrack(
+        track: AudioTrack,
+        spec: SttModelSpec,
+        indicVariant: IndicConformerVariant? = null
+    ) {
+        if (_uiState.value.isTranscribing) return
+        viewModelScope.launch {
+            speechToTextEngine.selectModel(spec)
+            if (spec == SttModelSpec.INDIC_CONFORMER && indicVariant != null) {
+                speechToTextEngine.selectIndicVariant(indicVariant)
+            }
+            _uiState.update { state ->
+                state.copy(
+                    selectedModelSpec = spec,
+                    selectedIndicVariant = indicVariant ?: state.selectedIndicVariant
+                )
+            }
+            val isDownloaded = if (spec == SttModelSpec.INDIC_CONFORMER) {
+                val targetVariant = indicVariant ?: _uiState.value.selectedIndicVariant
+                generateTranscriptUseCase.isIndicVariantDownloadedSync(targetVariant)
+            } else {
+                generateTranscriptUseCase.isModelDownloadedSync(spec)
+            }
+            _uiState.update { it.copy(isModelDownloaded = isDownloaded) }
+            if (isDownloaded) {
+                startTranscriptionForTrack(track)
+            } else {
+                _uiState.update {
+                    it.copy(
+                        showModelDownloadPromptTrack = track,
+                        targetDownloadModelSpec = spec,
+                        targetDownloadIndicVariant = if (spec == SttModelSpec.INDIC_CONFORMER) {
+                            indicVariant ?: _uiState.value.selectedIndicVariant
+                        } else {
+                            null
+                        }
+                    )
+                }
+            }
         }
     }
 
     fun clearErrorMessage() {
-        _uiState.value = _uiState.value.copy(errorMessage = null)
+        _uiState.value = _uiState.value.copy(errorTitle = null, errorMessage = null)
+    }
+
+    private fun handleTrackTranscriptionFailure(trackId: String, throwable: Throwable) {
+        val state = _uiState.value
+        val updatedTracks = state.audioTracks.map { t ->
+            if (t.id == trackId) t.copy(isTranscriptionFailed = true) else t
+        }
+        val activeVariant = if (state.selectedModelSpec == SttModelSpec.INDIC_CONFORMER) {
+            state.selectedIndicVariant
+        } else {
+            null
+        }
+        val friendlyMessage = SttFailureGuidance.buildFailureMessage(
+            spec = state.selectedModelSpec,
+            indicVariant = activeVariant,
+            cause = throwable
+        )
+        _uiState.value = state.copy(
+            audioTracks = updatedTracks,
+            isTranscribing = false,
+            transcribingTrackId = null,
+            errorTitle = "Transcription Failed",
+            errorMessage = friendlyMessage
+        )
     }
 
     private fun startTranscriptionForTrack(track: AudioTrack) {
         val totalPipelineStart = System.currentTimeMillis()
-        Log.i("WhisperProfile", "=== [Pipeline Profiler] Starting Transcription User Request ===")
+        Log.i("SttProfile", "=== [Pipeline Profiler] Starting Transcription User Request ===")
 
         viewModelScope.launch {
             val initialTracks = _uiState.value.audioTracks.map { t ->
@@ -796,70 +1086,67 @@ class NoteDetailViewModel @Inject constructor(
                 audioTracks = initialTracks
             )
 
-            val rawPath = track.path
-            val resolvedFile = AudioFileResolver.resolveAudioFile(context, rawPath)
+            try {
+                val rawPath = track.path
+                val resolvedFile = AudioFileResolver.resolveAudioFile(context, rawPath)
 
-            if (resolvedFile == null || !resolvedFile.exists() || resolvedFile.length() == 0L) {
-                _uiState.value = _uiState.value.copy(
-                    isTranscribing = false,
-                    transcribingTrackId = null,
-                    errorMessage = "Audio file could not be accessed or contains no data."
+                if (resolvedFile == null || !resolvedFile.exists() || resolvedFile.length() == 0L) {
+                    _uiState.value = _uiState.value.copy(
+                        isTranscribing = false,
+                        transcribingTrackId = null,
+                        errorTitle = "Transcription Failed",
+                        errorMessage = "Audio file could not be accessed or contains no data."
+                    )
+                    return@launch
+                }
+
+                val result = generateTranscriptUseCase(
+                    audioFile = resolvedFile,
+                    language = "auto",
+                    onPartialResult = { liveText ->
+                        val updatedTracks = _uiState.value.audioTracks.map { t ->
+                            if (t.id == track.id) {
+                                t.copy(transcript = liveText, isTranscriptionFailed = false)
+                            } else t
+                        }
+                        _uiState.value = _uiState.value.copy(audioTracks = updatedTracks)
+                    }
                 )
-                return@launch
-            }
-
-            val result = generateTranscriptUseCase(
-                audioFile = resolvedFile,
-                language = null,
-                onPartialResult = { liveText ->
+                result.onSuccess { transcriptRes ->
                     val updatedTracks = _uiState.value.audioTracks.map { t ->
                         if (t.id == track.id) {
-                            t.copy(transcript = liveText, isTranscriptionFailed = false)
+                            t.copy(
+                                transcript = transcriptRes.text,
+                                transcriptCreatedAt = transcriptRes.createdAt,
+                                transcriptModel = transcriptRes.model,
+                                transcriptLanguage = transcriptRes.language,
+                                transcriptVersion = transcriptRes.version,
+                                isTranscriptionFailed = false
+                            )
                         } else t
                     }
-                    _uiState.value = _uiState.value.copy(audioTracks = updatedTracks)
-                }
-            )
-            result.onSuccess { transcriptRes ->
-                val updatedTracks = _uiState.value.audioTracks.map { t ->
-                    if (t.id == track.id) {
-                        t.copy(
-                            transcript = transcriptRes.text,
-                            transcriptCreatedAt = transcriptRes.createdAt,
-                            transcriptModel = transcriptRes.model,
-                            transcriptLanguage = transcriptRes.language,
-                            transcriptVersion = transcriptRes.version,
-                            isTranscriptionFailed = false
-                        )
-                    } else t
-                }
-                _uiState.value = _uiState.value.copy(
-                    audioTracks = updatedTracks,
-                    isTranscribing = false,
-                    transcribingTrackId = null,
-                    expandedTrackId = track.id
-                )
-                updateUnsavedChangesState()
+                    _uiState.value = _uiState.value.copy(
+                        audioTracks = updatedTracks,
+                        isTranscribing = false,
+                        transcribingTrackId = null,
+                        expandedTrackId = track.id
+                    )
+                    updateUnsavedChangesState()
 
-                val totalPipelineTime = System.currentTimeMillis() - totalPipelineStart
-                Log.i("WhisperProfile", "=== [Pipeline Profiler] TOTAL PIPELINE ELAPSED TIME: ${totalPipelineTime}ms ===")
+                    val totalPipelineTime = System.currentTimeMillis() - totalPipelineStart
+                    Log.i("SttProfile", "=== [Pipeline Profiler] TOTAL PIPELINE ELAPSED TIME: ${totalPipelineTime}ms ===")
 
-                // Automatically persist transcript to database if entry exists
-                if (_uiState.value.entryId > 0) {
-                    saveCurrentEntryStateSilently()
+                    // Automatically persist transcript to database if entry exists
+                    if (_uiState.value.entryId > 0) {
+                        saveCurrentEntryStateSilently()
+                    }
+                }.onFailure { err ->
+                    handleTrackTranscriptionFailure(track.id, err)
                 }
-            }.onFailure { err ->
-                val updatedTracks = _uiState.value.audioTracks.map { t ->
-                    if (t.id == track.id) {
-                        t.copy(isTranscriptionFailed = true)
-                    } else t
-                }
-                _uiState.value = _uiState.value.copy(
-                    audioTracks = updatedTracks,
-                    isTranscribing = false,
-                    transcribingTrackId = null,
-                    errorMessage = "Transcription failed: ${err.message}"
-                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                handleTrackTranscriptionFailure(track.id, t)
             }
         }
     }
@@ -970,43 +1257,202 @@ class NoteDetailViewModel @Inject constructor(
     }
 
     fun addImage(uriString: String) {
-        val current = _uiState.value.attachedImages
-        if (current.size < 4) {
-            val permanentPath = saveImageToInternalStorage(uriString)
+        if (_uiState.value.attachedImages.size >= 4) return
+        viewModelScope.launch {
+            val permanentPath = withContext(ioDispatcher) {
+                saveImageToInternalStorage(uriString)
+            }
             if (permanentPath != null) {
-                pendingFileAdditions.add(permanentPath)
-                _uiState.value = _uiState.value.copy(attachedImages = current + permanentPath)
-                updateUnsavedChangesState()
+                var added = false
+                _uiState.update { state ->
+                    if (state.attachedImages.size < 4 && permanentPath !in state.attachedImages) {
+                        added = true
+                        state.copy(attachedImages = state.attachedImages + permanentPath)
+                    } else {
+                        state
+                    }
+                }
+                if (added) {
+                    pendingFileAdditions.add(permanentPath)
+                    updateUnsavedChangesState()
+                } else {
+                    deletePhysicalFilesAsync(listOf(permanentPath))
+                }
+            } else {
+                _uiState.update {
+                    it.copy(errorMessage = "Failed to add image. The selected image could not be processed.")
+                }
             }
         }
+    }
+
+    fun discardTempImageFile(path: String) {
+        deletePhysicalFilesAsync(listOf(path))
     }
 
     private fun saveImageToInternalStorage(uriString: String): String? {
-        if (MediaStorageManager.isInternalMedia(context, uriString)) {
-            return uriString
+        val isInternal = MediaStorageManager.isInternalMedia(context, uriString)
+        if (isInternal) {
+            val existingFile = File(uriString)
+            if (!existingFile.exists() || existingFile.length() == 0L) {
+                if (existingFile.exists()) {
+                    try { existingFile.delete() } catch (_: Exception) {}
+                }
+                return null
+            }
         }
-        return try {
-            val uri = android.net.Uri.parse(uriString)
-            val destFile = MediaStorageManager.generateImageFile(context, "jpg")
 
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                destFile.outputStream().use { output ->
-                    input.copyTo(output)
+        val maxDim = 2048
+        var decodedBitmap: Bitmap? = null
+        var scaledBitmap: Bitmap? = null
+        var finalBitmap: Bitmap? = null
+        var destFile: File? = null
+
+        return try {
+            val orientation = readExifOrientation(uriString)
+
+            val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            openImageStream(uriString)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOptions)
+            } ?: return null
+
+            val outWidth = boundsOptions.outWidth
+            val outHeight = boundsOptions.outHeight
+            if (outWidth <= 0 || outHeight <= 0) {
+                if (isInternal) {
+                    try { File(uriString).delete() } catch (_: Exception) {}
+                }
+                return null
+            }
+
+            if (isInternal && max(outWidth, outHeight) <= maxDim && !needsExifTransform(orientation)) {
+                return uriString
+            }
+
+            var inSampleSize = 1
+            val halfHeight = outHeight / 2
+            val halfWidth = outWidth / 2
+            while ((halfHeight / inSampleSize) >= maxDim || (halfWidth / inSampleSize) >= maxDim) {
+                inSampleSize *= 2
+            }
+
+            val decodeOptions = BitmapFactory.Options().apply {
+                this.inSampleSize = inSampleSize
+            }
+            decodedBitmap = openImageStream(uriString)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOptions)
+            } ?: return null
+
+            val longestSide = max(decodedBitmap.width, decodedBitmap.height)
+            scaledBitmap = if (longestSide > maxDim) {
+                val scale = maxDim.toFloat() / longestSide.toFloat()
+                val targetW = (decodedBitmap.width * scale).roundToInt().coerceAtLeast(1)
+                val targetH = (decodedBitmap.height * scale).roundToInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(decodedBitmap, targetW, targetH, true)
+            } else {
+                decodedBitmap
+            }
+            if (scaledBitmap !== decodedBitmap) {
+                decodedBitmap.recycle()
+                decodedBitmap = null
+            }
+
+            finalBitmap = applyExifOrientation(scaledBitmap, orientation)
+            if (finalBitmap !== scaledBitmap) {
+                scaledBitmap = null
+            }
+
+            val outputFile = MediaStorageManager.generateImageFile(context, "jpg")
+            destFile = outputFile
+            outputFile.outputStream().use { out ->
+                if (!finalBitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)) {
+                    outputFile.delete()
+                    return null
                 }
             }
-            destFile.absolutePath
+
+            if (isInternal) {
+                try { File(uriString).delete() } catch (_: Exception) {}
+            }
+
+            outputFile.absolutePath
         } catch (e: Exception) {
-            if (uriString.startsWith("/")) uriString else uriString
+            runCatching { Log.e("NoteDetailViewModel", "Failed to process image: ${e.message}") }
+            try { destFile?.delete() } catch (_: Exception) {}
+            null
+        } finally {
+            try { finalBitmap?.recycle() } catch (_: Exception) {}
+            try { scaledBitmap?.recycle() } catch (_: Exception) {}
+            try { decodedBitmap?.recycle() } catch (_: Exception) {}
         }
     }
 
-    private fun deletePhysicalFile(path: String) {
+    private fun openImageStream(uriString: String): InputStream? {
+        return if (uriString.startsWith("/")) {
+            val file = File(uriString)
+            if (file.exists() && file.length() > 0L) file.inputStream() else null
+        } else {
+            context.contentResolver.openInputStream(Uri.parse(uriString))
+        }
+    }
+
+    private fun readExifOrientation(uriString: String): Int {
+        return try {
+            openImageStream(uriString)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        } catch (_: Exception) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+    }
+
+    private fun needsExifTransform(orientation: Int): Boolean {
+        return orientation != ExifInterface.ORIENTATION_NORMAL &&
+            orientation != ExifInterface.ORIENTATION_UNDEFINED
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (rotated !== bitmap) {
+            bitmap.recycle()
+        }
+        return rotated
+    }
+
+    private fun deletePhysicalFilesAsync(paths: List<String>) {
+        if (paths.isEmpty()) return
+        CoroutineScope(SupervisorJob() + ioDispatcher).launch {
+            paths.forEach { deletePhysicalFileSync(it) }
+        }
+    }
+
+    private fun deletePhysicalFileSync(path: String) {
         if (MediaStorageManager.isInternalMedia(context, path)) {
             val file = File(path)
             if (file.exists()) {
                 try {
                     file.delete()
-                } catch (ignored: Exception) {}
+                } catch (_: Exception) {}
             }
         }
     }
@@ -1014,13 +1460,13 @@ class NoteDetailViewModel @Inject constructor(
     fun removeImage(uriString: String) {
         if (uriString in pendingFileAdditions) {
             pendingFileAdditions.remove(uriString)
-            deletePhysicalFile(uriString)
+            deletePhysicalFilesAsync(listOf(uriString))
         } else {
             pendingFileDeletions.add(uriString)
         }
-        _uiState.value = _uiState.value.copy(
-            attachedImages = _uiState.value.attachedImages.filter { it != uriString }
-        )
+        _uiState.update { state ->
+            state.copy(attachedImages = state.attachedImages.filter { it != uriString })
+        }
         updateUnsavedChangesState()
     }
 
@@ -1103,10 +1549,11 @@ class NoteDetailViewModel @Inject constructor(
             val savedId = saveEntryUseCase(entryToSave)
             audioPlayerManager.stop()
 
-            pendingFileDeletions.forEach { path ->
-                deletePhysicalFile(path)
-            }
+            val filesToDelete = pendingFileDeletions.toList()
             pendingFileDeletions.clear()
+            withContext(ioDispatcher) {
+                filesToDelete.forEach { deletePhysicalFileSync(it) }
+            }
 
             val savedEntry = entryToSave.copy(id = savedId)
 
@@ -1200,10 +1647,11 @@ class NoteDetailViewModel @Inject constructor(
             val savedId = saveEntryUseCase(entryToSave)
             audioPlayerManager.stop()
 
-            pendingFileDeletions.forEach { path ->
-                deletePhysicalFile(path)
-            }
+            val filesToDelete = pendingFileDeletions.toList()
             pendingFileDeletions.clear()
+            withContext(ioDispatcher) {
+                filesToDelete.forEach { deletePhysicalFileSync(it) }
+            }
 
             _uiState.value = _uiState.value.copy(entryId = savedId, isDraft = true, hasUnsavedChanges = false)
             onSuccess()
@@ -1273,10 +1721,11 @@ class NoteDetailViewModel @Inject constructor(
                 )
                 saveEntryUseCase(entryToSave)
             }
-            pendingFileDeletions.forEach { path ->
-                deletePhysicalFile(path)
-            }
+            val filesToDelete = pendingFileDeletions.toList()
             pendingFileDeletions.clear()
+            withContext(ioDispatcher) {
+                filesToDelete.forEach { deletePhysicalFileSync(it) }
+            }
             onSuccess()
         }
     }

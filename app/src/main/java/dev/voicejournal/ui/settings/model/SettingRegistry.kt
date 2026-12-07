@@ -6,11 +6,14 @@ data class SearchResultItem(
     val subtitle: String,
     val parentCategory: String,
     val targetPreferenceKey: String,
-    val targetSubScreen: SettingsSubScreen
+    val targetSubScreen: SettingsSubScreen,
+    val keywords: List<String> = emptyList(),
+    val opensNavigationBarDetail: Boolean = false
 )
 
 enum class SettingsSubScreen {
     GENERAL,
+    TRANSCRIPTION_MODELS,
     PRIVACY_SECURITY,
     SYNC_BACKUP,
     TAG_ORGANISER
@@ -24,23 +27,46 @@ object SettingRegistry {
             subtitle = "Switch between Dark Theme and Premium Light Journal palette",
             parentCategory = "General Settings > Appearance",
             targetPreferenceKey = "app_theme",
-            targetSubScreen = SettingsSubScreen.GENERAL
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("theme", "dark", "light", "system", "appearance", "palette", "color")
         ),
         SearchResultItem(
             id = "audio_format",
             title = "Audio Recording Quality",
             subtitle = "WAV (16kHz uncompressed) vs M4A (AAC 128kbps compressed)",
-            parentCategory = "General Settings > Recording & AI Models",
+            parentCategory = "General Settings > Recording",
             targetPreferenceKey = "audio_format",
-            targetSubScreen = SettingsSubScreen.GENERAL
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("wav", "m4a", "aac", "audio", "recording", "quality", "format", "pcm")
         ),
         SearchResultItem(
-            id = "whisper_model",
-            title = "Local Speech-to-Text Model",
-            subtitle = "Whisper Base Q5 offline model binary download and status",
-            parentCategory = "General Settings > Recording & AI Models",
-            targetPreferenceKey = "whisper_model",
-            targetSubScreen = SettingsSubScreen.GENERAL
+            id = "speech_to_text_enabled",
+            title = "Offline Voice Transcription",
+            subtitle = "Enable or disable on-device speech-to-text transcription",
+            parentCategory = "Voice Transcription Models > Engine",
+            targetPreferenceKey = "stt_model",
+            targetSubScreen = SettingsSubScreen.TRANSCRIPTION_MODELS,
+            keywords = listOf("speech", "stt", "voice", "transcription", "offline", "enable", "disable")
+        ),
+        SearchResultItem(
+            id = "stt_model",
+            title = "Voice Transcription Models",
+            subtitle = "Parakeet Ultra, IndicConformer (22 Indian Langs), Oriserve Hinglish (Swift), and SenseVoiceSmall (INT8)",
+            parentCategory = "Voice Transcription Models > Models",
+            targetPreferenceKey = "stt_model",
+            targetSubScreen = SettingsSubScreen.TRANSCRIPTION_MODELS,
+            keywords = listOf(
+                "parakeet", "ultra", "indicconformer", "indic", "ai4bharat", "bhashini",
+                "hinglish", "oriserve", "swift", "romanized",
+                "sensevoice", "sense",
+                "hindi", "assamese", "bengali", "bodo", "dogri", "gujarati",
+                "kannada", "kashmiri", "konkani", "maithili", "malayalam", "manipuri",
+                "marathi", "nepali", "odia", "punjabi", "sanskrit", "santali",
+                "sindhi", "tamil", "telugu", "urdu",
+                "devanagari", "english", "chinese", "japanese", "korean", "cantonese",
+                "european", "vad", "offline", "voice", "transcription",
+                "model", "download", "delete"
+            )
         ),
         SearchResultItem(
             id = "is_markdown_enabled",
@@ -48,7 +74,8 @@ object SettingRegistry {
             subtitle = "Show rich text formatting toolbar when writing notes",
             parentCategory = "General Settings > Journaling & Editor",
             targetPreferenceKey = "is_markdown_enabled",
-            targetSubScreen = SettingsSubScreen.GENERAL
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("markdown", "rich", "text", "editor", "formatting", "toolbar")
         ),
         SearchResultItem(
             id = "insight_date_range",
@@ -56,7 +83,8 @@ object SettingRegistry {
             subtitle = "Calculate dashboard metrics by Last 7/30 days or Current Calendar Month",
             parentCategory = "General Settings > Journaling & Editor",
             targetPreferenceKey = "insight_date_range",
-            targetSubScreen = SettingsSubScreen.GENERAL
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("insight", "date", "range", "days", "month", "week", "calendar", "metrics")
         ),
         SearchResultItem(
             id = "time_format",
@@ -64,7 +92,8 @@ object SettingRegistry {
             subtitle = "Choose System Default, 12-Hour (4:32 PM), or 24-Hour (16:32)",
             parentCategory = "General Settings > Journaling & Editor",
             targetPreferenceKey = "time_format",
-            targetSubScreen = SettingsSubScreen.GENERAL
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("time", "clock", "12", "24", "hour", "am", "pm")
         ),
         SearchResultItem(
             id = "start_of_week",
@@ -72,7 +101,8 @@ object SettingRegistry {
             subtitle = "Set week starting day to System Default, Monday, or Sunday",
             parentCategory = "General Settings > Journaling & Editor",
             targetPreferenceKey = "start_of_week",
-            targetSubScreen = SettingsSubScreen.GENERAL
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("week", "monday", "sunday", "calendar", "start")
         ),
         SearchResultItem(
             id = "delete_all_journals",
@@ -80,7 +110,8 @@ object SettingRegistry {
             subtitle = "Permanently wipe database tables and local media files",
             parentCategory = "Privacy & Security > Data Management",
             targetPreferenceKey = "delete_all_journals",
-            targetSubScreen = SettingsSubScreen.PRIVACY_SECURITY
+            targetSubScreen = SettingsSubScreen.PRIVACY_SECURITY,
+            keywords = listOf("delete", "wipe", "clear", "erase", "reset", "journals", "data")
         ),
         SearchResultItem(
             id = "app_lock_mode",
@@ -88,7 +119,8 @@ object SettingRegistry {
             subtitle = "Protect app with Biometrics or Custom PIN authentication",
             parentCategory = "Privacy & Security > App Lock",
             targetPreferenceKey = "app_lock_mode",
-            targetSubScreen = SettingsSubScreen.PRIVACY_SECURITY
+            targetSubScreen = SettingsSubScreen.PRIVACY_SECURITY,
+            keywords = listOf("pin", "biometric", "fingerprint", "lock", "security", "password", "auth")
         ),
         SearchResultItem(
             id = "is_screen_privacy_enabled",
@@ -96,7 +128,8 @@ object SettingRegistry {
             subtitle = "Block screenshots and task switcher previews for enhanced privacy",
             parentCategory = "Privacy & Security > Screen Privacy",
             targetPreferenceKey = "is_screen_privacy_enabled",
-            targetSubScreen = SettingsSubScreen.PRIVACY_SECURITY
+            targetSubScreen = SettingsSubScreen.PRIVACY_SECURITY,
+            keywords = listOf("privacy", "screenshot", "flag_secure", "screen", "preview", "hide")
         ),
         SearchResultItem(
             id = "export_backup",
@@ -104,7 +137,8 @@ object SettingRegistry {
             subtitle = "Create a complete ZIP archive of journal entries, tags, and recordings",
             parentCategory = "Sync & Backup > Local Backup",
             targetPreferenceKey = "export_backup",
-            targetSubScreen = SettingsSubScreen.SYNC_BACKUP
+            targetSubScreen = SettingsSubScreen.SYNC_BACKUP,
+            keywords = listOf("zip", "export", "backup", "archive", "save", "share")
         ),
         SearchResultItem(
             id = "import_backup",
@@ -112,7 +146,8 @@ object SettingRegistry {
             subtitle = "Restore entries and media from a previously exported ZIP backup",
             parentCategory = "Sync & Backup > Local Backup",
             targetPreferenceKey = "import_backup",
-            targetSubScreen = SettingsSubScreen.SYNC_BACKUP
+            targetSubScreen = SettingsSubScreen.SYNC_BACKUP,
+            keywords = listOf("zip", "import", "restore", "backup", "archive", "load")
         ),
         SearchResultItem(
             id = "is_folder_enabled",
@@ -120,7 +155,8 @@ object SettingRegistry {
             subtitle = "Control folder visibility across the sidebar, tags, and notes",
             parentCategory = "Tag Organiser > Organisation",
             targetPreferenceKey = "is_folder_enabled",
-            targetSubScreen = SettingsSubScreen.TAG_ORGANISER
+            targetSubScreen = SettingsSubScreen.TAG_ORGANISER,
+            keywords = listOf("folder", "directory", "sidebar", "organise", "organize")
         ),
         SearchResultItem(
             id = "is_notes_organisation_enabled",
@@ -128,7 +164,8 @@ object SettingRegistry {
             subtitle = "Show organise action button when selecting notes in the journal screen",
             parentCategory = "Tag Organiser > Organisation",
             targetPreferenceKey = "is_notes_organisation_enabled",
-            targetSubScreen = SettingsSubScreen.TAG_ORGANISER
+            targetSubScreen = SettingsSubScreen.TAG_ORGANISER,
+            keywords = listOf("notes", "organise", "organize", "selection", "bulk")
         ),
         SearchResultItem(
             id = "is_topics_enabled",
@@ -136,7 +173,8 @@ object SettingRegistry {
             subtitle = "Organise notes with topic hashtags (#work, #ideas)",
             parentCategory = "Tag Organiser > Choose Tags",
             targetPreferenceKey = "is_topics_enabled",
-            targetSubScreen = SettingsSubScreen.TAG_ORGANISER
+            targetSubScreen = SettingsSubScreen.TAG_ORGANISER,
+            keywords = listOf("topic", "hashtag", "tag", "#")
         ),
         SearchResultItem(
             id = "is_people_enabled",
@@ -144,7 +182,8 @@ object SettingRegistry {
             subtitle = "Mention and link people in notes (@john, @sarah)",
             parentCategory = "Tag Organiser > Choose Tags",
             targetPreferenceKey = "is_people_enabled",
-            targetSubScreen = SettingsSubScreen.TAG_ORGANISER
+            targetSubScreen = SettingsSubScreen.TAG_ORGANISER,
+            keywords = listOf("people", "person", "mention", "tag", "@")
         ),
         SearchResultItem(
             id = "is_mood_enabled",
@@ -152,18 +191,117 @@ object SettingRegistry {
             subtitle = "Track emotional context and mood trends with emojis",
             parentCategory = "Tag Organiser > Choose Tags",
             targetPreferenceKey = "is_mood_enabled",
-            targetSubScreen = SettingsSubScreen.TAG_ORGANISER
+            targetSubScreen = SettingsSubScreen.TAG_ORGANISER,
+            keywords = listOf("mood", "emoji", "emotion", "feeling", "tag")
+        ),
+        SearchResultItem(
+            id = "navigation_bar",
+            title = "Navigation bar",
+            subtitle = "Customize floating glass capsule, opacity, size, and auto-hide behavior",
+            parentCategory = "General Settings > Navigation Bar",
+            targetPreferenceKey = "navigation_bar",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("navigation", "bar", "navbar", "bottom", "glass", "capsule", "floating", "dock"),
+            opensNavigationBarDetail = true
+        ),
+        SearchResultItem(
+            id = "nav_bar_glass_enabled",
+            title = "Enable glass navigation bar",
+            subtitle = "Shows the navigation bar as a floating, rounded, translucent capsule",
+            parentCategory = "General Settings > Navigation Bar",
+            targetPreferenceKey = "nav_bar_glass_enabled",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("glass", "navigation", "bar", "floating", "capsule", "translucent", "docked"),
+            opensNavigationBarDetail = true
+        ),
+        SearchResultItem(
+            id = "nav_bar_glass_opacity",
+            title = "Glass opacity",
+            subtitle = "Adjust the transparency level of the glass navigation bar",
+            parentCategory = "General Settings > Navigation Bar",
+            targetPreferenceKey = "nav_bar_glass_opacity",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("glass", "opacity", "transparency", "alpha", "blur", "frosted"),
+            opensNavigationBarDetail = true
+        ),
+        SearchResultItem(
+            id = "nav_bar_round_glass",
+            title = "Round glass navigation bar",
+            subtitle = "Gives the glass navigation bar round ends, instead of rounded corners",
+            parentCategory = "General Settings > Navigation Bar",
+            targetPreferenceKey = "nav_bar_round_glass",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("round", "pill", "capsule", "corners", "glass", "navigation", "bar"),
+            opensNavigationBarDetail = true
+        ),
+        SearchResultItem(
+            id = "nav_bar_glass_edge",
+            title = "Glass navigation bar edge",
+            subtitle = "Draws the light edge around the glass navigation bar",
+            parentCategory = "General Settings > Navigation Bar",
+            targetPreferenceKey = "nav_bar_glass_edge",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("edge", "border", "outline", "stroke", "glass", "navigation", "bar"),
+            opensNavigationBarDetail = true
+        ),
+        SearchResultItem(
+            id = "nav_bar_bottom_margin",
+            title = "Glass navigation bar bottom margin",
+            subtitle = "Adjust the space between the glass navigation bar and the bottom of the screen",
+            parentCategory = "General Settings > Navigation Bar",
+            targetPreferenceKey = "nav_bar_bottom_margin",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("margin", "bottom", "padding", "offset", "space", "glass", "navigation", "bar"),
+            opensNavigationBarDetail = true
+        ),
+        SearchResultItem(
+            id = "nav_bar_size",
+            title = "Glass navigation bar size",
+            subtitle = "Adjust the height, width and button spacing of the glass navigation bar",
+            parentCategory = "General Settings > Navigation Bar",
+            targetPreferenceKey = "nav_bar_size",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("size", "height", "width", "spacing", "button", "preview", "glass", "navigation", "bar"),
+            opensNavigationBarDetail = true
+        ),
+        SearchResultItem(
+            id = "nav_bar_disable_auto_hide",
+            title = "Disable auto-hiding navigation bar",
+            subtitle = "Keeps the navigation bar visible while scrolling",
+            parentCategory = "General Settings > Navigation Bar",
+            targetPreferenceKey = "nav_bar_disable_auto_hide",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("auto", "hide", "autohide", "scroll", "visible", "sticky", "navigation", "bar"),
+            opensNavigationBarDetail = true
+        ),
+        SearchResultItem(
+            id = "nav_bar_tab_swipe_enabled",
+            title = "Swipe to switch tabs",
+            subtitle = "Swipe horizontally across tabs or glide along the navigation bar",
+            parentCategory = "General Settings > Navigation Bar",
+            targetPreferenceKey = "nav_bar_tab_swipe_enabled",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("swipe", "glide", "gesture", "tab", "switch", "slide", "navigation", "bar"),
+            opensNavigationBarDetail = true
         )
     )
 
     fun search(query: String): List<SearchResultItem> {
         if (query.isBlank()) return emptyList()
-        val q = query.trim().lowercase()
+        val tokens = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return emptyList()
+
         return allSettingItems.filter { item ->
-            item.title.lowercase().contains(q) ||
-            item.subtitle.lowercase().contains(q) ||
-            item.parentCategory.lowercase().contains(q) ||
-            item.targetPreferenceKey.lowercase().contains(q)
+            val searchableFields = buildList {
+                add(item.title)
+                add(item.subtitle)
+                add(item.parentCategory)
+                add(item.targetPreferenceKey)
+                addAll(item.keywords)
+            }
+            tokens.all { token ->
+                searchableFields.any { field -> field.contains(token, ignoreCase = true) }
+            }
         }
     }
 }

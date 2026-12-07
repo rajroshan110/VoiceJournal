@@ -1,6 +1,7 @@
 package dev.voicejournal.ui.tags
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -17,22 +18,31 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import dev.voicejournal.domain.model.LocalNavigationBarConfig
 import dev.voicejournal.domain.model.TagType
+import dev.voicejournal.ui.designsystem.motion.NavigationMotion
 import dev.voicejournal.ui.components.getGridViewIcon
 import dev.voicejournal.ui.components.getListViewIcon
 import dev.voicejournal.ui.designsystem.components.SearchBar
+import dev.voicejournal.ui.designsystem.components.buttons.AppFab
+import dev.voicejournal.ui.designsystem.components.buttons.AppPrimaryButton
+import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
+import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
 import dev.voicejournal.ui.folders.components.FolderNoteCard
 import dev.voicejournal.ui.journal.components.LightboxDialog
-import dev.voicejournal.ui.navigation.BottomNavBar
+import dev.voicejournal.ui.navigation.BottomNavHostOverlay
 import dev.voicejournal.ui.navigation.Screen
+import dev.voicejournal.ui.navigation.rememberBottomNavScrollState
 import dev.voicejournal.ui.tags.components.CategoryFolderCard
 import dev.voicejournal.ui.tags.components.TagCardGrid
 import dev.voicejournal.ui.tags.components.TagCardList
@@ -46,6 +56,7 @@ fun TagsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = AppTheme.colors
+    val isWideLayout = AppTheme.windowInfo.isWideLayout
 
     var selectedLightboxImage by rememberSaveable { mutableStateOf<String?>(null) }
     var isSearchVisible by rememberSaveable { mutableStateOf(false) }
@@ -64,12 +75,48 @@ fun TagsScreen(
 
     val selectedCategory = uiState.selectedCategory
     val selectedTag = uiState.selectedTag
+    val context = LocalContext.current
+    val navConfig = LocalNavigationBarConfig.current
+    val isReducedMotion = remember(context) { NavigationMotion.isReducedMotion(context) }
+    val bottomNavScrollState = rememberBottomNavScrollState(
+        disableAutoHide = navConfig.disableAutoHide || isSearchVisible,
+        isReducedMotion = isReducedMotion
+    )
 
-    Scaffold(
-        containerColor = colors.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = { BottomNavBar(navController = navController) },
-        topBar = {
+    BottomNavHostOverlay(
+        navController = navController,
+        scrollState = bottomNavScrollState,
+        floatingActionButton = {
+            if (selectedCategory != null) {
+                AppFab(
+                    onClick = {
+                        if (selectedTag != null) {
+                            navController.navigate(
+                                Screen.NoteDetail.createRoute(
+                                    entryId = -1L,
+                                    initialTag = selectedTag.name,
+                                    initialTagType = selectedTag.type.name
+                                )
+                            )
+                        } else {
+                            viewModel.setCreateTagDialogOpen(true)
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = if (selectedTag == null) "New Tag" else "New Note"
+                    )
+                }
+            }
+        }
+    ) { bottomContentClearance ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.background)
+                .nestedScroll(bottomNavScrollState.nestedScrollConnection)
+        ) {
             Surface(
                 color = colors.background,
                 modifier = Modifier
@@ -96,16 +143,22 @@ fun TagsScreen(
                             modifier = Modifier.weight(1f)
                         )
                     } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = {
-                                if (selectedTag != null) {
-                                    viewModel.selectTag(null)
-                                } else if (selectedCategory != null) {
-                                    viewModel.selectCategory(null)
-                                } else {
-                                    navController.popBackStack()
-                                }
-                            }) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    if (selectedTag != null) {
+                                        viewModel.selectTag(null)
+                                    } else if (selectedCategory != null) {
+                                        viewModel.selectCategory(null)
+                                    } else {
+                                        navController.popBackStack()
+                                    }
+                                },
+                                modifier = Modifier.physicalMinTouchTarget()
+                            ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                     contentDescription = "Back",
@@ -126,13 +179,19 @@ fun TagsScreen(
                                 text = headerTitle,
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = colors.textPrimary
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (selectedCategory != null && selectedTag == null) {
-                                IconButton(onClick = { isSearchVisible = true }) {
+                                IconButton(
+                                    onClick = { isSearchVisible = true },
+                                    modifier = Modifier.physicalMinTouchTarget()
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.Search,
                                         contentDescription = "Search Tags",
@@ -140,7 +199,10 @@ fun TagsScreen(
                                     )
                                 }
 
-                                IconButton(onClick = { viewModel.toggleViewMode() }) {
+                                IconButton(
+                                    onClick = { viewModel.toggleViewMode() },
+                                    modifier = Modifier.physicalMinTouchTarget()
+                                ) {
                                     Icon(
                                         imageVector = if (uiState.isGridView) getListViewIcon(colors.textSecondary) else getGridViewIcon(colors.textSecondary),
                                         contentDescription = "Toggle view mode",
@@ -152,40 +214,11 @@ fun TagsScreen(
                     }
                 }
             }
-        },
-        floatingActionButton = {
-            if (selectedCategory != null) {
-                FloatingActionButton(
-                    onClick = {
-                        if (selectedTag != null) {
-                            navController.navigate(
-                                Screen.NoteDetail.createRoute(
-                                    entryId = -1L,
-                                    initialTag = selectedTag.name,
-                                    initialTagType = selectedTag.type.name
-                                )
-                            )
-                        } else {
-                            viewModel.setCreateTagDialogOpen(true)
-                        }
-                    },
-                    containerColor = colors.primary,
-                    contentColor = Color.White,
-                    modifier = Modifier.padding(bottom = 8.dp, end = 8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = if (selectedTag == null) "New Tag" else "New Note"
-                    )
-                }
-            }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
             when {
                 // LEVEL 3: Notes in Selected Tag View
                 selectedTag != null -> {
@@ -194,12 +227,12 @@ fun TagsScreen(
                     if (notes.isEmpty()) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.fillMaxSize().padding(32.dp)
+                            modifier = Modifier.fillMaxSize().padding(32.dp).padding(bottom = bottomContentClearance)
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
                                     text = if (selectedTag.type == TagType.PERSON) "👤" else "🏷️",
-                                    fontSize = 48.sp
+                                    style = MaterialTheme.typography.displayMedium.copy(fontSize = 48.sp, lineHeight = 56.sp)
                                 )
                                 Spacer(modifier = Modifier.height(16.dp))
                                 Text(
@@ -219,7 +252,7 @@ fun TagsScreen(
                         }
                     } else {
                         LazyColumn(
-                            contentPadding = PaddingValues(16.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentClearance),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -235,7 +268,7 @@ fun TagsScreen(
                                     ) {
                                         Text(
                                             text = if (selectedTag.type == TagType.PERSON) "👤" else "🏷️",
-                                            fontSize = 18.sp
+                                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp)
                                         )
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Text(
@@ -278,12 +311,12 @@ fun TagsScreen(
                         val categoryName = if (selectedCategory == TagType.TOPIC) "topics" else "people"
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.fillMaxSize().padding(32.dp)
+                            modifier = Modifier.fillMaxSize().padding(32.dp).padding(bottom = bottomContentClearance)
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
                                     text = if (selectedCategory == TagType.PERSON) "👤" else "🏷️",
-                                    fontSize = 48.sp
+                                    style = MaterialTheme.typography.displayMedium.copy(fontSize = 48.sp, lineHeight = 56.sp)
                                 )
                                 Spacer(modifier = Modifier.height(16.dp))
                                 Text(
@@ -303,9 +336,8 @@ fun TagsScreen(
                                 )
                                 if (uiState.searchQuery.isBlank()) {
                                     Spacer(modifier = Modifier.height(20.dp))
-                                    Button(
-                                        onClick = { viewModel.setCreateTagDialogOpen(true) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
+                                    AppPrimaryButton(
+                                        onClick = { viewModel.setCreateTagDialogOpen(true) }
                                     ) {
                                         Icon(imageVector = Icons.Default.Add, contentDescription = null)
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -316,8 +348,8 @@ fun TagsScreen(
                         }
                     } else if (uiState.isGridView) {
                         LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
-                            contentPadding = PaddingValues(16.dp),
+                            columns = GridCells.Fixed(if (isWideLayout) 3 else 2),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentClearance),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.fillMaxSize()
@@ -333,7 +365,7 @@ fun TagsScreen(
                         }
                     } else {
                         LazyColumn(
-                            contentPadding = PaddingValues(16.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentClearance),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -360,14 +392,14 @@ fun TagsScreen(
                         ) {
                             Text(
                                 text = "No tag categories are currently enabled.\nEnable them in Settings → Tag Organiser → Choose Tags.",
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = colors.textSecondary,
-                                textAlign = TextAlign.Center,
-                                fontSize = 14.sp
+                                textAlign = TextAlign.Center
                             )
                         }
                     } else {
                         LazyColumn(
-                            contentPadding = PaddingValues(16.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentClearance),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -399,6 +431,7 @@ fun TagsScreen(
                 }
             }
         }
+        }
     }
 
     // Create Tag Dialog
@@ -406,7 +439,7 @@ fun TagsScreen(
         var tagNameInput by rememberSaveable { mutableStateOf("") }
         val categoryLabel = if (selectedCategory == TagType.TOPIC) "Topic" else "Person"
 
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { viewModel.setCreateTagDialogOpen(false) },
             title = {
                 Text(
@@ -433,10 +466,9 @@ fun TagsScreen(
                 )
             },
             confirmButton = {
-                Button(
+                AppPrimaryButton(
                     onClick = { viewModel.createTag(tagNameInput, selectedCategory) },
-                    enabled = tagNameInput.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
+                    enabled = tagNameInput.isNotBlank()
                 ) {
                     Text("Create")
                 }
@@ -445,9 +477,7 @@ fun TagsScreen(
                 TextButton(onClick = { viewModel.setCreateTagDialogOpen(false) }) {
                     Text("Cancel", color = colors.textSecondary)
                 }
-            },
-            containerColor = colors.surface,
-            shape = RoundedCornerShape(20.dp)
+            }
         )
     }
 

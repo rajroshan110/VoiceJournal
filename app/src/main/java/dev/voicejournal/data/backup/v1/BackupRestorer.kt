@@ -30,6 +30,8 @@ import dev.voicejournal.domain.model.AudioTrack
 import dev.voicejournal.domain.model.InsightDateRangeMode
 import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
+import dev.voicejournal.transcription.model.IndicConformerVariant
+import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.ui.journal.components.SortOption
 import dev.voicejournal.ui.theme.AppThemeMode
 import org.json.JSONArray
@@ -60,7 +62,7 @@ class BackupRestorer(
                     Log.i("Backup", "Rollback action ${index + 1} succeeded")
                 } catch (e: Exception) {
                     rollbackSuccess = false
-                    Log.e("Backup", "CRITICAL: Rollback action ${index + 1} failed!", e)
+                    Log.e("Backup", "CRITICAL: Rollback action ${index + 1} failed: ${e.javaClass.simpleName}")
                 }
             }
             if (!rollbackSuccess) {
@@ -84,11 +86,6 @@ class BackupRestorer(
         val stagingImagesDir = File(context.filesDir, "images_staging_${System.currentTimeMillis()}")
         val rollbackManager = RestoreRollbackManager()
 
-        // Debug Failure Simulation Flags
-        val simulateFailureAfterDb = false
-        val simulateFailureAfterMedia = false
-        val simulateFailureAfterPrefs = false
-
         try {
             // PHASE 1: Prepare In-Memory Snapshots
             Log.i("Backup", "Phase 1: Preparing snapshots")
@@ -107,23 +104,41 @@ class BackupRestorer(
 
             val attachmentsByEntryUuid = attachments.groupBy { it.entryUuid }
             val mediaPathMap = mutableMapOf<String, String>()
+            val canonicalStagingPrefix = canonicalDirPrefix(stagingDir)
+            val canonicalRecordingsStagingPrefix = canonicalDirPrefix(stagingRecordingsDir)
+            val canonicalImagesStagingPrefix = canonicalDirPrefix(stagingImagesDir)
 
             attachments.forEach { att ->
+                if (!BackupValidator.isValidUuid(att.uuid)) {
+                    throw SecurityException("Invalid attachment UUID")
+                }
+                if (!BackupValidator.isValidArchivePath(att.archivePath)) {
+                    throw SecurityException("Invalid attachment archive path")
+                }
                 val sourceFile = File(stagingDir, att.archivePath)
+                if (!sourceFile.canonicalPath.startsWith(canonicalStagingPrefix)) {
+                    throw SecurityException("Attachment source escapes staging directory")
+                }
                 if (sourceFile.exists()) {
                     val isImage = att.type == "image"
-                    val ext = sourceFile.extension.ifBlank { if (isImage) "jpg" else "wav" }
+                    val defaultExt = if (isImage) "jpg" else "wav"
+                    val rawExt = sourceFile.extension
+                    val ext = if (SAFE_EXT_REGEX.matches(rawExt)) rawExt else defaultExt
                     val targetStagingDir = if (isImage) stagingImagesDir else stagingRecordingsDir
+                    val canonicalTargetPrefix = if (isImage) canonicalImagesStagingPrefix else canonicalRecordingsStagingPrefix
                     val stagingFile = File(targetStagingDir, "${att.uuid}.$ext")
+                    if (!stagingFile.canonicalPath.startsWith(canonicalTargetPrefix)) {
+                        throw SecurityException("Attachment target escapes staging directory")
+                    }
                     sourceFile.copyTo(stagingFile, overwrite = true)
-                    
+
                     val finalActiveDir = if (isImage) MediaStorageManager.getImagesDir(context) else MediaStorageManager.getRecordingsDir(context)
                     val finalActiveFile = File(finalActiveDir, "${att.uuid}.$ext")
                     mediaPathMap[att.uuid] = finalActiveFile.absolutePath
                     copiedMediaFiles.add(stagingFile)
                 }
             }
-            Log.d("Backup", "Media staged: ${copiedMediaFiles.size}")
+            if (BuildConfig.DEBUG) Log.d("Backup", "Media staged: ${copiedMediaFiles.size}")
 
             var entriesCount = 0
             var tagsCount = 0
@@ -154,6 +169,7 @@ class BackupRestorer(
                     val imageAtts = entryAtts.filter { it.type == "image" }
 
                     var legacyAudioPath = ""
+                    var firstAudioMime: String? = null
                     var duration = 0L
                     var transcriptText: String? = null
                     var transcriptLang: String? = null
@@ -189,6 +205,7 @@ class BackupRestorer(
 
                         if (legacyAudioPath.isEmpty()) {
                             legacyAudioPath = relPath
+                            firstAudioMime = att.mimeType
                             duration = durationMs
                             transcriptText = tText
                             transcriptLang = tLang
@@ -206,13 +223,22 @@ class BackupRestorer(
                     val isArchived = bEntry.status == "archived"
                     val isDraft = bEntry.status == "draft"
 
+                    val inferredAudioFormat = if (
+                        firstAudioMime.equals("audio/mp4", ignoreCase = true) ||
+                        legacyAudioPath.endsWith(".m4a", ignoreCase = true)
+                    ) {
+                        AudioFormat.M4A_AAC_128KBPS.name
+                    } else {
+                        AudioFormat.WAV_16KHZ.name
+                    }
+
                     val entryEntity = JournalEntryEntity(
                         id = 0L,
                         createdAt = bEntry.createdAt,
                         updatedAt = bEntry.updatedAt,
                         title = bEntry.title,
                         audioPath = legacyAudioPath,
-                        audioFormat = "WAV_16KHZ",
+                        audioFormat = inferredAudioFormat,
                         duration = duration,
                         transcript = transcriptText,
                         transcriptCreatedAt = transcriptCreated,
@@ -273,9 +299,7 @@ class BackupRestorer(
                     if (dbCrossRefsSnapshot.isNotEmpty()) database.journalEntryDao().insertEntryTagCrossRefs(dbCrossRefsSnapshot)
                 }
             }
-            Log.d("Backup", "Database replaced successfully")
-
-            if (simulateFailureAfterDb) throw IOException("Simulated failure after database restore")
+            if (BuildConfig.DEBUG) Log.d("Backup", "Database replaced successfully")
 
             // PHASE 3: Swap Staging Directories to Active atomically
             Log.i("Backup", "Phase 3: Media Swap")
@@ -316,18 +340,14 @@ class BackupRestorer(
                 rollbackManager.register { moveDirSafe(finalImagesDir, stagingImagesDir) }
             }
 
-            if (simulateFailureAfterMedia) throw IOException("Simulated failure after media swap")
-
             // PHASE 4: Restore DataStore Preferences
             Log.i("Backup", "Phase 4: Preferences Replace")
             if (preferences != null) {
                 onProgress?.invoke("Restoring preferences…")
                 restorePreferences(preferences)
                 rollbackManager.register { prefsManager.restoreRawPreferences(prefsSnapshot) }
-                Log.d("Backup", "Preferences replaced successfully")
+                if (BuildConfig.DEBUG) Log.d("Backup", "Preferences replaced successfully")
             }
-
-            if (simulateFailureAfterPrefs) throw IOException("Simulated failure after preferences restore")
 
             // PHASE 5: Cleanup Backups safely
             Log.i("Backup", "Phase 5: Cleanup")
@@ -345,7 +365,7 @@ class BackupRestorer(
                 mediaFilesRestored = copiedMediaFiles.size
             )
         } catch (e: Exception) {
-            Log.e("Backup", "Restore workflow failed, executing rollback saga…", e)
+            Log.e("Backup", "Restore workflow failed (${e.javaClass.simpleName}), executing rollback saga…")
             rollbackManager.executeRollback()
             
             // Cleanup staging directories after successful rollback
@@ -363,9 +383,12 @@ class BackupRestorer(
         } catch (e: Exception) { AudioFormat.M4A_AAC_128KBPS }
         prefsManager.setAudioFormat(audioFormat)
 
-        // Whisper model & speech to text
-        if (p.transcription.whisperModel.isNotBlank()) {
-            prefsManager.setWhisperModel(p.transcription.whisperModel)
+        // STT model, indic variant & speech to text
+        SttModelSpec.fromId(p.transcription.sttModel)?.id?.let { resolvedModel ->
+            prefsManager.setSttModel(resolvedModel)
+        }
+        IndicConformerVariant.findByCode(p.transcription.indicVariantCode)?.code?.let { resolvedVariant ->
+            prefsManager.setIndicVariantCode(resolvedVariant)
         }
         prefsManager.setSpeechToTextEnabled(p.transcription.speechToTextEnabled)
 
@@ -415,6 +438,25 @@ class BackupRestorer(
         prefsManager.setTopicsEnabled(p.tagOrganiser.isTopicsEnabled)
         prefsManager.setPeopleEnabled(p.tagOrganiser.isPeopleEnabled)
         prefsManager.setMoodEnabled(p.tagOrganiser.isMoodEnabled)
+
+        // Navigation Bar (present in backups exported on versions supporting nav bar customization)
+        p.navigationBar?.let { nav ->
+            prefsManager.setNavBarGlassEnabled(nav.glassEnabled)
+            prefsManager.setNavBarGlassOpacity(nav.glassOpacityPercent)
+            prefsManager.setNavBarRoundGlass(nav.roundGlass)
+            prefsManager.setNavBarGlassEdgeEnabled(nav.glassEdgeEnabled)
+            prefsManager.setNavBarBottomMarginDp(nav.bottomMarginDp)
+            prefsManager.setNavBarHeightPercent(nav.heightPercent)
+            prefsManager.setNavBarMaxWidthPercent(nav.maxWidthPercent)
+            prefsManager.setNavBarButtonSpacingDp(nav.buttonSpacingDp)
+            prefsManager.setNavBarDisableAutoHide(nav.disableAutoHide)
+            prefsManager.setNavBarTabSwipeEnabled(nav.tabSwipeEnabled)
+        }
+    }
+
+    private fun canonicalDirPrefix(dir: File): String {
+        val path = dir.canonicalPath
+        return if (path.endsWith(File.separator)) path else path + File.separator
     }
 
     private fun moveDirSafe(src: File, dest: File): Boolean {
@@ -430,5 +472,9 @@ class BackupRestorer(
                 src.renameTo(dest)
             }
         }
+    }
+
+    companion object {
+        private val SAFE_EXT_REGEX = Regex("^[a-zA-Z0-9]{1,8}$")
     }
 }

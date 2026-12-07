@@ -96,7 +96,6 @@ fun TrashNoteCard(
                     text = formattedDateTimeText,
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.textSecondary,
-                    fontSize = 11.sp,
                     fontWeight = FontWeight.Normal
                 )
 
@@ -110,7 +109,6 @@ fun TrashNoteCard(
                             text = badgeText,
                             style = MaterialTheme.typography.labelSmall,
                             color = badgeColor,
-                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
@@ -145,9 +143,8 @@ fun TrashNoteCard(
             // Text preview
             Text(
                 text = snippetText,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                 color = colors.textSecondary,
-                fontSize = 13.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
