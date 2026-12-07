@@ -5,7 +5,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
 import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.transcription.model.TranscriptResult
-import dev.voicejournal.transcription.model.WhisperLanguage
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +25,7 @@ import javax.inject.Singleton
 class HybridSpeechToTextEngine private constructor(
     private val context: Context,
     private val parakeetEngine: SherpaParakeetEngine,
+    private val indicConformerEngine: SherpaIndicConformerEngine,
     private val whisperEngine: WhisperEngine,
     private val userPreferencesManager: UserPreferencesManager,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO
@@ -35,20 +35,21 @@ class HybridSpeechToTextEngine private constructor(
     constructor(
         @ApplicationContext context: Context,
         parakeetEngine: SherpaParakeetEngine,
+        indicConformerEngine: SherpaIndicConformerEngine,
         whisperEngine: WhisperEngine,
         userPreferencesManager: UserPreferencesManager
-    ) : this(context, parakeetEngine, whisperEngine, userPreferencesManager, Dispatchers.IO)
+    ) : this(context, parakeetEngine, indicConformerEngine, whisperEngine, userPreferencesManager, Dispatchers.IO)
 
     private val engineScope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
     private fun computeDefaultModel(): SttModelSpec {
         val hasParakeet = parakeetEngine.isModelDownloadedSync(SttModelSpec.PARAKEET_ULTRA)
+        if (hasParakeet) return SttModelSpec.PARAKEET_ULTRA
+        val hasIndic = indicConformerEngine.isModelDownloadedSync(SttModelSpec.INDIC_CONFORMER_HI)
+        if (hasIndic) return SttModelSpec.INDIC_CONFORMER_HI
         val hasWhisper = whisperEngine.isModelDownloadedSync(SttModelSpec.WHISPER_SMALL)
-        return if (!hasParakeet && hasWhisper) {
-            SttModelSpec.WHISPER_SMALL
-        } else {
-            SttModelSpec.PARAKEET_ULTRA
-        }
+        if (hasWhisper) return SttModelSpec.WHISPER_SMALL
+        return SttModelSpec.PARAKEET_ULTRA
     }
 
     private val _selectedModel = MutableStateFlow(computeDefaultModel())
@@ -56,35 +57,44 @@ class HybridSpeechToTextEngine private constructor(
 
     override val downloadedModels: StateFlow<Set<SttModelSpec>> = combine(
         parakeetEngine.downloadedModels,
+        indicConformerEngine.downloadedModels,
         whisperEngine.downloadedModels
-    ) { parakeetDownloaded, whisperDownloaded ->
-        parakeetDownloaded + whisperDownloaded
+    ) { parakeetDownloaded, indicDownloaded, whisperDownloaded ->
+        parakeetDownloaded + indicDownloaded + whisperDownloaded
     }.stateIn(
         scope = engineScope,
         started = SharingStarted.Eagerly,
-        initialValue = parakeetEngine.downloadedModels.value + whisperEngine.downloadedModels.value
+        initialValue = parakeetEngine.downloadedModels.value +
+            indicConformerEngine.downloadedModels.value +
+            whisperEngine.downloadedModels.value
     )
 
     override val downloadingModel: StateFlow<SttModelSpec?> = combine(
         parakeetEngine.downloadingModel,
+        indicConformerEngine.downloadingModel,
         whisperEngine.downloadingModel
-    ) { parakeetDownloading, whisperDownloading ->
-        parakeetDownloading ?: whisperDownloading
+    ) { parakeetDownloading, indicDownloading, whisperDownloading ->
+        parakeetDownloading ?: indicDownloading ?: whisperDownloading
     }.stateIn(
         scope = engineScope,
         started = SharingStarted.Eagerly,
-        initialValue = parakeetEngine.downloadingModel.value ?: whisperEngine.downloadingModel.value
+        initialValue = parakeetEngine.downloadingModel.value
+            ?: indicConformerEngine.downloadingModel.value
+            ?: whisperEngine.downloadingModel.value
     )
 
     override val downloadProgress: StateFlow<Float?> = combine(
         parakeetEngine.downloadProgress,
+        indicConformerEngine.downloadProgress,
         whisperEngine.downloadProgress
-    ) { parakeetProgress, whisperProgress ->
-        parakeetProgress ?: whisperProgress
+    ) { parakeetProgress, indicProgress, whisperProgress ->
+        parakeetProgress ?: indicProgress ?: whisperProgress
     }.stateIn(
         scope = engineScope,
         started = SharingStarted.Eagerly,
-        initialValue = parakeetEngine.downloadProgress.value ?: whisperEngine.downloadProgress.value
+        initialValue = parakeetEngine.downloadProgress.value
+            ?: indicConformerEngine.downloadProgress.value
+            ?: whisperEngine.downloadProgress.value
     )
 
     override val isModelDownloaded: StateFlow<Boolean> = combine(
@@ -96,7 +106,9 @@ class HybridSpeechToTextEngine private constructor(
         scope = engineScope,
         started = SharingStarted.Eagerly,
         initialValue = _selectedModel.value in (
-            parakeetEngine.downloadedModels.value + whisperEngine.downloadedModels.value
+            parakeetEngine.downloadedModels.value +
+                indicConformerEngine.downloadedModels.value +
+                whisperEngine.downloadedModels.value
         )
     )
 
@@ -112,6 +124,7 @@ class HybridSpeechToTextEngine private constructor(
 
     private fun engineFor(spec: SttModelSpec): SpeechToTextEngine = when (spec) {
         SttModelSpec.PARAKEET_ULTRA -> parakeetEngine
+        SttModelSpec.INDIC_CONFORMER_HI -> indicConformerEngine
         SttModelSpec.WHISPER_SMALL -> whisperEngine
     }
 
@@ -120,13 +133,8 @@ class HybridSpeechToTextEngine private constructor(
         userPreferencesManager.setWhisperModel(spec.id)
     }
 
-    override fun resolveEffectiveModelForLanguage(languageCode: String?): SttModelSpec {
-        return if (!WhisperLanguage.isParakeetSupported(languageCode)) {
-            SttModelSpec.WHISPER_SMALL
-        } else {
-            _selectedModel.value
-        }
-    }
+    override fun resolveEffectiveModelForLanguage(languageCode: String?): SttModelSpec =
+        _selectedModel.value
 
     override fun isModelDownloadedSync(spec: SttModelSpec?): Boolean {
         val targetSpec = spec ?: _selectedModel.value
@@ -140,6 +148,7 @@ class HybridSpeechToTextEngine private constructor(
 
     override fun cancelDownload() {
         parakeetEngine.cancelDownload()
+        indicConformerEngine.cancelDownload()
         whisperEngine.cancelDownload()
     }
 
@@ -150,6 +159,7 @@ class HybridSpeechToTextEngine private constructor(
 
     override fun releaseContext() {
         parakeetEngine.releaseContext()
+        indicConformerEngine.releaseContext()
         whisperEngine.releaseContext()
     }
 
@@ -161,18 +171,6 @@ class HybridSpeechToTextEngine private constructor(
         val effectiveLang = language?.takeIf { it.isNotBlank() }
             ?: userPreferencesManager.transcriptionLanguage.first().takeIf { it.isNotBlank() }
             ?: "auto"
-
-        if (!WhisperLanguage.isParakeetSupported(effectiveLang)) {
-            if (!whisperEngine.isModelDownloadedSync(SttModelSpec.WHISPER_SMALL)) {
-                val langName = WhisperLanguage.fromCode(effectiveLang).displayName
-                return Result.failure(
-                    Exception(
-                        "Whisper Small (Hindi & Global) model is required for $langName. Please download it in Settings."
-                    )
-                )
-            }
-            return whisperEngine.transcribe(audioFile, effectiveLang, onPartialResult)
-        }
 
         return engineFor(_selectedModel.value).transcribe(audioFile, effectiveLang, onPartialResult)
     }

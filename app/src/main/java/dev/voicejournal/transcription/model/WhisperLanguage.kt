@@ -127,11 +127,23 @@ data class WhisperLanguage(
             "nl", "pl", "cs", "sk", "hu", "ro", "bg", "el", "mt"
         )
 
+        private val INDIC_CONFORMER_SUPPORTED_CODES: Set<String> = setOf(
+            "auto",
+            "hi"
+        )
+
         fun isParakeetSupported(code: String?): Boolean {
             if (code.isNullOrBlank()) return true
             val normalized = code.trim().lowercase()
             val baseCode = normalized.substringBefore('-').substringBefore('_')
             return normalized in PARAKEET_SUPPORTED_CODES || baseCode in PARAKEET_SUPPORTED_CODES
+        }
+
+        fun isIndicConformerSupported(code: String?): Boolean {
+            if (code.isNullOrBlank()) return true
+            val normalized = code.trim().lowercase()
+            val baseCode = normalized.substringBefore('-').substringBefore('_')
+            return normalized in INDIC_CONFORMER_SUPPORTED_CODES || baseCode in INDIC_CONFORMER_SUPPORTED_CODES
         }
 
         fun findByCode(code: String?): WhisperLanguage? {

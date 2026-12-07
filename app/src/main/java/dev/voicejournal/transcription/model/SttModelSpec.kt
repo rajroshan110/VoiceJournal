@@ -10,9 +10,10 @@ data class ModelFileSpec(
 )
 
 /**
- * Clean 2-model on-device Speech-to-Text catalog:
+ * On-device Speech-to-Text model catalog:
  * - [PARAKEET_ULTRA]: Ultra-fast English & 24 European languages via sherpa-onnx TDT v3.
- * - [WHISPER_SMALL]: Hindi, Hinglish & 99 global languages via accelerated whisper.cpp + Silero VAD.
+ * - [INDIC_CONFORMER_HI]: Fast Devanagari Hindi & Hinglish via AI4Bharat IndicConformer (sherpa-onnx NeMo CTC).
+ * - [WHISPER_SMALL]: 99 global languages via accelerated whisper.cpp + Silero VAD.
  */
 enum class SttModelSpec(
     val id: String,
@@ -57,10 +58,32 @@ enum class SttModelSpec(
             )
         )
     ),
+    INDIC_CONFORMER_HI(
+        id = "indicconformer-hi-int8",
+        displayName = "IndicConformer Hindi (AI4Bharat)",
+        subtitle = "Fast Devanagari Hindi & Hinglish (~13% WER, offline)",
+        sizeBytes = 197_745_441L,
+        version = "1.0-indicconformer-hi-int8",
+        relativeDir = "indicconformer-hi-int8",
+        files = listOf(
+            ModelFileSpec(
+                fileName = "model.int8-matmul.onnx",
+                expectedSizeBytes = 197_677_836L,
+                sha256 = "0782be8f731c97cb212d5416390e5c8129afec56ae0b2a785cb641cb13d12575",
+                downloadUrl = "https://huggingface.co/ngiftsun/indicconformer-hi-int8-sherpa/resolve/main/model.int8-matmul.onnx"
+            ),
+            ModelFileSpec(
+                fileName = "tokens.txt",
+                expectedSizeBytes = 67_605L,
+                sha256 = "ee60967630213f31951817ac8b402b92ec18cce80718a24a49b388e56672dfb2",
+                downloadUrl = "https://huggingface.co/ngiftsun/indicconformer-hi-int8-sherpa/resolve/main/tokens.txt"
+            )
+        )
+    ),
     WHISPER_SMALL(
         id = "whisper-small-q8_0",
         displayName = "Whisper Small (Hindi & Global)",
-        subtitle = "Hindi, Hinglish & 99 global languages (accelerated CPU + VAD)",
+        subtitle = "99 global languages (optional fallback, slower)",
         sizeBytes = 264_464_607L,
         version = "1.0-small-q8_0",
         relativeDir = null,
