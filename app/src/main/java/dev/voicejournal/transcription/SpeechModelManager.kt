@@ -8,7 +8,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class WhisperManager @Inject constructor(
+class SpeechModelManager @Inject constructor(
     private val speechToTextEngine: SpeechToTextEngine
 ) {
     val selectedModel: StateFlow<SttModelSpec> = speechToTextEngine.selectedModel

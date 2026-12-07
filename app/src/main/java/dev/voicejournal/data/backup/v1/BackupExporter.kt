@@ -7,6 +7,7 @@ import dev.voicejournal.BuildConfig
 import dev.voicejournal.data.backup.v1.dto.NavigationBarPreferences
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
 import dev.voicejournal.data.local.db.AppDatabase
+import dev.voicejournal.transcription.model.SttModelSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -65,8 +66,7 @@ class BackupExporter @Inject constructor(
 
             // 3. Collect DataStore preferences
             val audioFormat = prefsManager.audioFormat.first().name
-            val whisperModel = prefsManager.whisperModel.first()
-            val transcriptionLanguage = prefsManager.transcriptionLanguage.first()
+            val sttModel = SttModelSpec.fromId(prefsManager.sttModel.first())?.id ?: SttModelSpec.PARAKEET_ULTRA.id
             val indicVariantCode = prefsManager.indicVariantCode.first()
             val themeMode = prefsManager.appThemeMode.first().name
             val timeFormat = prefsManager.timeFormat.first().name
@@ -97,7 +97,7 @@ class BackupExporter @Inject constructor(
             val attachmentsJsonStr = serializer.serializeAttachments(collectedMedia.map { it.attachment })
             val preferencesJsonStr = serializer.serializePreferences(
                 audioFormat = audioFormat,
-                whisperModel = whisperModel,
+                sttModel = sttModel,
                 themeMode = themeMode,
                 colorTheme = colorTheme,
                 timeFormat = timeFormat,
@@ -118,7 +118,6 @@ class BackupExporter @Inject constructor(
                 isTopicsEnabled = isTopicsEnabled,
                 isPeopleEnabled = isPeopleEnabled,
                 isMoodEnabled = isMoodEnabled,
-                transcriptionLanguage = transcriptionLanguage,
                 indicVariantCode = indicVariantCode,
                 navigationBar = NavigationBarPreferences(
                     glassEnabled = navBarConfig.isGlassEnabled,

@@ -145,9 +145,11 @@ fun TranscriptSection(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isTranscriptionFailed) {
+                    if (isTranscribing) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    } else if (isTranscriptionFailed) {
                         Text(
-                            text = "Failed in between",
+                            text = if (transcript.isNullOrEmpty()) "Unable to transcribe with active model" else "Failed in between",
                             color = colors.error,
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                             fontWeight = FontWeight.SemiBold

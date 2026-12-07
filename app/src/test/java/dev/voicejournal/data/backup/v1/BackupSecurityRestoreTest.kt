@@ -157,8 +157,9 @@ class BackupSecurityRestoreTest {
         val backup = BackupPreferences(
             recording = RecordingPreferences(audioFormat = "wav_16khz"),
             transcription = TranscriptionPreferences(
-                whisperModel = "ggml-tiny-q5_1",
-                speechToTextEnabled = false
+                sttModel = "parakeet-ultra-v3",
+                speechToTextEnabled = false,
+                indicVariantCode = "hi"
             ),
             appearance = AppearancePreferences(themeMode = "dark"),
             display = DisplayPreferences(
@@ -180,7 +181,7 @@ class BackupSecurityRestoreTest {
         restorer.restorePreferences(backup)
 
         coVerify(exactly = 1) { mockPrefsManager.setAudioFormat(AudioFormat.WAV_16KHZ) }
-        coVerify(exactly = 1) { mockPrefsManager.setWhisperModel("ggml-tiny-q5_1") }
+        coVerify(exactly = 1) { mockPrefsManager.setSttModel("parakeet-ultra-v3") }
         coVerify(exactly = 1) { mockPrefsManager.setSpeechToTextEnabled(false) }
         coVerify(exactly = 1) { mockPrefsManager.setAppThemeMode(AppThemeMode.DARK) }
         coVerify(exactly = 1) { mockPrefsManager.setTimeFormat(TimeFormat.TWENTY_FOUR_HOUR) }
@@ -194,6 +195,22 @@ class BackupSecurityRestoreTest {
 
         // AppLockMode was in backup but must NOT be touched
         coVerify(exactly = 0) { mockPrefsManager.setAppLockMode(any()) }
+    }
+
+    @Test
+    fun `restorePreferences ignores unknown or removed sttModel ids`() = runBlocking {
+        val backup = BackupPreferences(
+            transcription = TranscriptionPreferences(
+                sttModel = "legacy-removed-model",
+                speechToTextEnabled = true,
+                indicVariantCode = "hi"
+            )
+        )
+
+        restorer.restorePreferences(backup)
+
+        coVerify(exactly = 0) { mockPrefsManager.setSttModel(any()) }
+        coVerify(exactly = 1) { mockPrefsManager.setSpeechToTextEnabled(true) }
     }
 
     @Test
@@ -357,5 +374,62 @@ class BackupSecurityRestoreTest {
         coVerify(exactly = 0) { mockPrefsManager.setNavBarGlassEnabled(any()) }
         coVerify(exactly = 0) { mockPrefsManager.setNavBarGlassOpacity(any()) }
         coVerify(exactly = 0) { mockPrefsManager.setNavBarTabSwipeEnabled(any()) }
+    }
+
+    @Test
+    fun `serializePreferences and parsePreferences roundtrip transcription and navigationBar preferences`() = runBlocking {
+        val serializer = BackupSerializer()
+        val deserializer = BackupDeserializer()
+        val customNavPrefs = NavigationBarPreferences(
+            glassEnabled = false,
+            glassOpacityPercent = 55,
+            roundGlass = false,
+            glassEdgeEnabled = false,
+            bottomMarginDp = 18,
+            heightPercent = 115,
+            maxWidthPercent = 88,
+            buttonSpacingDp = 28,
+            disableAutoHide = true,
+            tabSwipeEnabled = false
+        )
+
+        val serializedJson = serializer.serializePreferences(
+            audioFormat = "M4A_AAC_128KBPS",
+            sttModel = "indicconformer",
+            themeMode = "DARK",
+            colorTheme = "Default",
+            timeFormat = "TWENTY_FOUR_HOUR",
+            startOfWeek = "MONDAY",
+            appLockMode = "NONE",
+            appLockTimeout = "FIVE_MINUTES",
+            insightDateRangeMode = "CURRENT_CALENDAR",
+            autoTranscribe = true,
+            trashRetentionDays = 7,
+            speechToTextEnabled = false,
+            indicVariantCode = "mr",
+            navigationBar = customNavPrefs
+        )
+
+        assertTrue(serializedJson.contains("\"stt_model\""))
+        assertTrue(serializedJson.contains("\"indic_variant_code\""))
+        assertFalse(serializedJson.contains("\"whisper_model\""))
+        assertFalse(serializedJson.contains("\"transcription_language\""))
+
+        val parsed = deserializer.parsePreferences(serializedJson)
+        restorer.restorePreferences(parsed)
+
+        coVerify(exactly = 1) { mockPrefsManager.setSttModel("indicconformer") }
+        coVerify(exactly = 1) { mockPrefsManager.setIndicVariantCode("mr") }
+        coVerify(exactly = 1) { mockPrefsManager.setSpeechToTextEnabled(false) }
+        coVerify(exactly = 1) { mockPrefsManager.setNavBarGlassEnabled(false) }
+        coVerify(exactly = 1) { mockPrefsManager.setNavBarGlassOpacity(55) }
+        coVerify(exactly = 1) { mockPrefsManager.setNavBarRoundGlass(false) }
+        coVerify(exactly = 1) { mockPrefsManager.setNavBarGlassEdgeEnabled(false) }
+        coVerify(exactly = 1) { mockPrefsManager.setNavBarBottomMarginDp(18) }
+        coVerify(exactly = 1) { mockPrefsManager.setNavBarHeightPercent(115) }
+        coVerify(exactly = 1) { mockPrefsManager.setNavBarMaxWidthPercent(88) }
+        coVerify(exactly = 1) { mockPrefsManager.setNavBarButtonSpacingDp(28) }
+        coVerify(exactly = 1) { mockPrefsManager.setNavBarDisableAutoHide(true) }
+        coVerify(exactly = 1) { mockPrefsManager.setNavBarTabSwipeEnabled(false) }
     }
 }

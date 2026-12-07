@@ -347,7 +347,7 @@ fun SettingsHomeScreen(
 
                             CategoryNavCard(
                                 title = "Voice Transcription Models",
-                                subtitle = "Parakeet Ultra, Indic (22), Omnilingual (1,600+)",
+                                subtitle = "Parakeet Ultra, Indic (22), Hinglish, SenseVoice",
                                 icon = MicIcon,
                                 isSelected = uiState.activeSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS,
                                 onClick = {
@@ -479,7 +479,7 @@ fun SettingsHomeScreen(
 
                             CategoryNavCard(
                                 title = "Voice Transcription Models",
-                                subtitle = "Parakeet Ultra, Indic (22), Omnilingual (1,600+)",
+                                subtitle = "Parakeet Ultra, Indic (22), Hinglish, SenseVoice",
                                 icon = MicIcon,
                                 onClick = {
                                     selectedCompactSubScreen = SettingsSubScreen.TRANSCRIPTION_MODELS

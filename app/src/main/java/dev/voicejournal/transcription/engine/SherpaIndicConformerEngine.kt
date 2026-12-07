@@ -688,9 +688,9 @@ class SherpaIndicConformerEngine private constructor(
     ): Result<TranscriptResult> = withContext(Dispatchers.Default) {
         mutex.withLock {
             val totalStart = System.currentTimeMillis()
+            val variant = IndicConformerVariant.findByCode(language) ?: _selectedIndicVariant.value
             try {
                 val spec = SttModelSpec.INDIC_CONFORMER
-                val variant = IndicConformerVariant.findByCode(language) ?: _selectedIndicVariant.value
 
                 if (!isVariantFilesValid(variant)) {
                     logDebug("IndicConformer (${variant.code}) model missing/incomplete, downloading...")
@@ -734,11 +734,12 @@ class SherpaIndicConformerEngine private constructor(
                         floatArray.copyOfRange(range.first, range.last + 1)
                     }
 
+                    val safeChunk = SttFailureGuidance.normalizeChunkForRecognizer(chunk)
                     val stream = recognizer.createStream()
                     val chunkText = try {
-                        stream.acceptWaveform(chunk, SAMPLE_RATE)
+                        stream.acceptWaveform(safeChunk, SAMPLE_RATE)
                         recognizer.decode(stream)
-                        recognizer.getResult(stream).text.trim()
+                        SttFailureGuidance.sanitizeRecognizedText(recognizer.getResult(stream).text)
                     } finally {
                         stream.release()
                     }
@@ -758,9 +759,15 @@ class SherpaIndicConformerEngine private constructor(
                 val totalDuration = System.currentTimeMillis() - totalStart
                 logPerf("[Pipeline Profiler] === TOTAL INDICCONFORMER TRANSCRIPTION TIME: ${totalDuration}ms ===")
 
-                val cleanText = joinUtterances(formattedSegments, variant.code).trim()
-                if (cleanText.isBlank()) {
-                    return@withContext Result.failure(Exception("No clear speech detected in audio."))
+                val cleanText = SttFailureGuidance.sanitizeRecognizedText(
+                    joinUtterances(formattedSegments, variant.code)
+                )
+                if (!SttFailureGuidance.isMeaningfulSpeechOutput(cleanText)) {
+                    return@withContext Result.failure(
+                        SttFailureGuidance.TranscriptionModelException(
+                            SttFailureGuidance.buildFailureMessage(spec, variant)
+                        )
+                    )
                 }
 
                 Result.success(
@@ -774,13 +781,15 @@ class SherpaIndicConformerEngine private constructor(
                 )
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: OutOfMemoryError) {
-                logError("OutOfMemoryError during IndicConformer transcription")
-                releaseContextLocked()
-                Result.failure(Exception("Insufficient memory to run transcription."))
-            } catch (e: Exception) {
-                logError("Exception during IndicConformer transcription: ${e.javaClass.simpleName}", e)
-                Result.failure(e)
+            } catch (t: Throwable) {
+                logError("${t.javaClass.simpleName} during IndicConformer transcription", t)
+                SttFailureGuidance.handleTranscribeThrowable(
+                    spec = SttModelSpec.INDIC_CONFORMER,
+                    throwable = t,
+                    indicVariant = variant
+                ) {
+                    releaseContextLocked()
+                }
             } finally {
                 val transcribeCacheDir = MediaStorageManager.getTranscribeCacheDir(context)
                 val isTempCopy = try {

@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -29,7 +28,6 @@ class HybridSpeechToTextEngine private constructor(
     private val indicConformerEngine: SherpaIndicConformerEngine,
     private val hinglishEngine: SherpaHinglishEngine,
     private val senseVoiceEngine: SherpaSenseVoiceEngine,
-    private val omnilingualEngine: SherpaOmnilingualEngine,
     private val userPreferencesManager: UserPreferencesManager,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : SpeechToTextEngine {
@@ -41,7 +39,6 @@ class HybridSpeechToTextEngine private constructor(
         indicConformerEngine: SherpaIndicConformerEngine,
         hinglishEngine: SherpaHinglishEngine,
         senseVoiceEngine: SherpaSenseVoiceEngine,
-        omnilingualEngine: SherpaOmnilingualEngine,
         userPreferencesManager: UserPreferencesManager
     ) : this(
         context = context,
@@ -49,7 +46,6 @@ class HybridSpeechToTextEngine private constructor(
         indicConformerEngine = indicConformerEngine,
         hinglishEngine = hinglishEngine,
         senseVoiceEngine = senseVoiceEngine,
-        omnilingualEngine = omnilingualEngine,
         userPreferencesManager = userPreferencesManager,
         ioDispatcher = Dispatchers.IO
     )
@@ -61,7 +57,6 @@ class HybridSpeechToTextEngine private constructor(
         if (indicConformerEngine.isModelDownloadedSync(SttModelSpec.INDIC_CONFORMER)) return SttModelSpec.INDIC_CONFORMER
         if (hinglishEngine.isModelDownloadedSync(SttModelSpec.HINGLISH_SWIFT)) return SttModelSpec.HINGLISH_SWIFT
         if (senseVoiceEngine.isModelDownloadedSync(SttModelSpec.SENSE_VOICE)) return SttModelSpec.SENSE_VOICE
-        if (omnilingualEngine.isModelDownloadedSync(SttModelSpec.OMNILINGUAL_ASR)) return SttModelSpec.OMNILINGUAL_ASR
         return SttModelSpec.PARAKEET_ULTRA
     }
 
@@ -81,28 +76,25 @@ class HybridSpeechToTextEngine private constructor(
         parakeetEngine.downloadedModels,
         indicConformerEngine.downloadedModels,
         hinglishEngine.downloadedModels,
-        senseVoiceEngine.downloadedModels,
-        omnilingualEngine.downloadedModels
-    ) { parakeetDownloaded, indicDownloaded, hinglishDownloaded, senseVoiceDownloaded, omnilingualDownloaded ->
-        parakeetDownloaded + indicDownloaded + hinglishDownloaded + senseVoiceDownloaded + omnilingualDownloaded
+        senseVoiceEngine.downloadedModels
+    ) { parakeetDownloaded, indicDownloaded, hinglishDownloaded, senseVoiceDownloaded ->
+        parakeetDownloaded + indicDownloaded + hinglishDownloaded + senseVoiceDownloaded
     }.stateIn(
         scope = engineScope,
         started = SharingStarted.Eagerly,
         initialValue = parakeetEngine.downloadedModels.value +
             indicConformerEngine.downloadedModels.value +
             hinglishEngine.downloadedModels.value +
-            senseVoiceEngine.downloadedModels.value +
-            omnilingualEngine.downloadedModels.value
+            senseVoiceEngine.downloadedModels.value
     )
 
     override val downloadingModel: StateFlow<SttModelSpec?> = combine(
         parakeetEngine.downloadingModel,
         indicConformerEngine.downloadingModel,
         hinglishEngine.downloadingModel,
-        senseVoiceEngine.downloadingModel,
-        omnilingualEngine.downloadingModel
-    ) { parakeetDownloading, indicDownloading, hinglishDownloading, senseVoiceDownloading, omnilingualDownloading ->
-        parakeetDownloading ?: indicDownloading ?: hinglishDownloading ?: senseVoiceDownloading ?: omnilingualDownloading
+        senseVoiceEngine.downloadingModel
+    ) { parakeetDownloading, indicDownloading, hinglishDownloading, senseVoiceDownloading ->
+        parakeetDownloading ?: indicDownloading ?: hinglishDownloading ?: senseVoiceDownloading
     }.stateIn(
         scope = engineScope,
         started = SharingStarted.Eagerly,
@@ -110,17 +102,15 @@ class HybridSpeechToTextEngine private constructor(
             ?: indicConformerEngine.downloadingModel.value
             ?: hinglishEngine.downloadingModel.value
             ?: senseVoiceEngine.downloadingModel.value
-            ?: omnilingualEngine.downloadingModel.value
     )
 
     override val downloadProgress: StateFlow<Float?> = combine(
         parakeetEngine.downloadProgress,
         indicConformerEngine.downloadProgress,
         hinglishEngine.downloadProgress,
-        senseVoiceEngine.downloadProgress,
-        omnilingualEngine.downloadProgress
-    ) { parakeetProgress, indicProgress, hinglishProgress, senseVoiceProgress, omnilingualProgress ->
-        parakeetProgress ?: indicProgress ?: hinglishProgress ?: senseVoiceProgress ?: omnilingualProgress
+        senseVoiceEngine.downloadProgress
+    ) { parakeetProgress, indicProgress, hinglishProgress, senseVoiceProgress ->
+        parakeetProgress ?: indicProgress ?: hinglishProgress ?: senseVoiceProgress
     }.stateIn(
         scope = engineScope,
         started = SharingStarted.Eagerly,
@@ -128,7 +118,6 @@ class HybridSpeechToTextEngine private constructor(
             ?: indicConformerEngine.downloadProgress.value
             ?: hinglishEngine.downloadProgress.value
             ?: senseVoiceEngine.downloadProgress.value
-            ?: omnilingualEngine.downloadProgress.value
     )
 
     override val isModelDownloaded: StateFlow<Boolean> = combine(
@@ -157,16 +146,14 @@ class HybridSpeechToTextEngine private constructor(
                 parakeetEngine.downloadedModels.value +
                     indicConformerEngine.downloadedModels.value +
                     hinglishEngine.downloadedModels.value +
-                    senseVoiceEngine.downloadedModels.value +
-                    omnilingualEngine.downloadedModels.value
+                    senseVoiceEngine.downloadedModels.value
                 )
         }
     }
 
     init {
-        SttModelSpec.cleanupLegacyModels(File(context.filesDir, "models"))
         engineScope.launch {
-            userPreferencesManager.whisperModel.collect { prefId ->
+            userPreferencesManager.sttModel.collect { prefId ->
                 val resolved = SttModelSpec.fromId(prefId) ?: computeDefaultModel()
                 _selectedModel.value = resolved
             }
@@ -183,12 +170,11 @@ class HybridSpeechToTextEngine private constructor(
         SttModelSpec.INDIC_CONFORMER -> indicConformerEngine
         SttModelSpec.HINGLISH_SWIFT -> hinglishEngine
         SttModelSpec.SENSE_VOICE -> senseVoiceEngine
-        SttModelSpec.OMNILINGUAL_ASR -> omnilingualEngine
     }
 
     override suspend fun selectModel(spec: SttModelSpec) {
         _selectedModel.value = spec
-        userPreferencesManager.setWhisperModel(spec.id)
+        userPreferencesManager.setSttModel(spec.id)
     }
 
     override suspend fun selectIndicVariant(variant: IndicConformerVariant) {
@@ -220,7 +206,6 @@ class HybridSpeechToTextEngine private constructor(
         indicConformerEngine.cancelDownload()
         hinglishEngine.cancelDownload()
         senseVoiceEngine.cancelDownload()
-        omnilingualEngine.cancelDownload()
     }
 
     override fun deleteModel(spec: SttModelSpec?): Boolean {
@@ -236,7 +221,6 @@ class HybridSpeechToTextEngine private constructor(
         indicConformerEngine.releaseContext()
         hinglishEngine.releaseContext()
         senseVoiceEngine.releaseContext()
-        omnilingualEngine.releaseContext()
     }
 
     override suspend fun transcribe(
@@ -244,10 +228,7 @@ class HybridSpeechToTextEngine private constructor(
         language: String?,
         onPartialResult: ((String) -> Unit)?
     ): Result<TranscriptResult> {
-        val effectiveLang = language?.takeIf { it.isNotBlank() }
-            ?: userPreferencesManager.transcriptionLanguage.first().takeIf { it.isNotBlank() }
-            ?: "auto"
-
+        val effectiveLang = language?.takeIf { it.isNotBlank() } ?: "auto"
         return engineFor(_selectedModel.value).transcribe(audioFile, effectiveLang, onPartialResult)
     }
 }

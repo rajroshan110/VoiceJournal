@@ -30,6 +30,8 @@ import dev.voicejournal.domain.model.AudioTrack
 import dev.voicejournal.domain.model.InsightDateRangeMode
 import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
+import dev.voicejournal.transcription.model.IndicConformerVariant
+import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.ui.journal.components.SortOption
 import dev.voicejournal.ui.theme.AppThemeMode
 import org.json.JSONArray
@@ -167,6 +169,7 @@ class BackupRestorer(
                     val imageAtts = entryAtts.filter { it.type == "image" }
 
                     var legacyAudioPath = ""
+                    var firstAudioMime: String? = null
                     var duration = 0L
                     var transcriptText: String? = null
                     var transcriptLang: String? = null
@@ -202,6 +205,7 @@ class BackupRestorer(
 
                         if (legacyAudioPath.isEmpty()) {
                             legacyAudioPath = relPath
+                            firstAudioMime = att.mimeType
                             duration = durationMs
                             transcriptText = tText
                             transcriptLang = tLang
@@ -219,13 +223,22 @@ class BackupRestorer(
                     val isArchived = bEntry.status == "archived"
                     val isDraft = bEntry.status == "draft"
 
+                    val inferredAudioFormat = if (
+                        firstAudioMime.equals("audio/mp4", ignoreCase = true) ||
+                        legacyAudioPath.endsWith(".m4a", ignoreCase = true)
+                    ) {
+                        AudioFormat.M4A_AAC_128KBPS.name
+                    } else {
+                        AudioFormat.WAV_16KHZ.name
+                    }
+
                     val entryEntity = JournalEntryEntity(
                         id = 0L,
                         createdAt = bEntry.createdAt,
                         updatedAt = bEntry.updatedAt,
                         title = bEntry.title,
                         audioPath = legacyAudioPath,
-                        audioFormat = "WAV_16KHZ",
+                        audioFormat = inferredAudioFormat,
                         duration = duration,
                         transcript = transcriptText,
                         transcriptCreatedAt = transcriptCreated,
@@ -370,21 +383,12 @@ class BackupRestorer(
         } catch (e: Exception) { AudioFormat.M4A_AAC_128KBPS }
         prefsManager.setAudioFormat(audioFormat)
 
-        // Whisper model, language & speech to text
-        if (p.transcription.whisperModel.isNotBlank()) {
-            val restoredModel = when (p.transcription.whisperModel) {
-                "ggml-base-q5_1", "base.en", "small-q5_1", "large-v3-turbo-q5_0",
-                "whisper-small-q8_0", "small", "whisper-small-q5_1", "whisper-base-q5_1", "whisper-large-v3-turbo-q5_0" -> "omnilingual-asr-300m-ctc"
-                "indicconformer-hi-int8" -> "indicconformer"
-                else -> p.transcription.whisperModel
-            }
-            prefsManager.setWhisperModel(restoredModel)
+        // STT model, indic variant & speech to text
+        SttModelSpec.fromId(p.transcription.sttModel)?.id?.let { resolvedModel ->
+            prefsManager.setSttModel(resolvedModel)
         }
-        if (p.transcription.transcriptionLanguage.isNotBlank()) {
-            prefsManager.setTranscriptionLanguage(p.transcription.transcriptionLanguage)
-        }
-        if (p.transcription.indicVariantCode.isNotBlank()) {
-            prefsManager.setIndicVariantCode(p.transcription.indicVariantCode)
+        IndicConformerVariant.findByCode(p.transcription.indicVariantCode)?.code?.let { resolvedVariant ->
+            prefsManager.setIndicVariantCode(resolvedVariant)
         }
         prefsManager.setSpeechToTextEnabled(p.transcription.speechToTextEnabled)
 

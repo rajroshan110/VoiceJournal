@@ -968,7 +968,7 @@ fun NoteDetailScreen(
     // Error Message Dialog
     val currentErrorMessage = uiState.errorMessage
     if (!currentErrorMessage.isNullOrBlank()) {
-        val errorTitle = if (
+        val errorTitle = uiState.errorTitle ?: if (
             currentErrorMessage.contains("audio", ignoreCase = true) ||
             currentErrorMessage.contains("playback", ignoreCase = true)
         ) {

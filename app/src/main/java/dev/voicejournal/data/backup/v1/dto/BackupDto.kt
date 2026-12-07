@@ -227,15 +227,13 @@ data class RecordingPreferences(
 }
 
 data class TranscriptionPreferences(
-    val whisperModel: String = "parakeet-ultra-v3",
+    val sttModel: String = "parakeet-ultra-v3",
     val speechToTextEnabled: Boolean = true,
-    val transcriptionLanguage: String = "auto",
     val indicVariantCode: String = "hi"
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
-        put("whisper_model", whisperModel)
+        put("stt_model", sttModel)
         put("speech_to_text_enabled", speechToTextEnabled)
-        put("transcription_language", transcriptionLanguage)
         put("indic_variant_code", indicVariantCode)
     }
 }

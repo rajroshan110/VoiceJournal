@@ -66,7 +66,7 @@ fun TranscriptionModelsScreen(
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .settingHighlight(uiState.highlightedSettingKey == "whisper_model")
+                .settingHighlight(uiState.highlightedSettingKey == "stt_model")
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(
@@ -163,14 +163,14 @@ fun TranscriptionModelsScreen(
                                 onOpenIndicVariantPicker = { showIndicVariantSheet = true },
                                 onSelectIndicVariant = { variant ->
                                     viewModel.selectIndicVariant(variant)
-                                    viewModel.selectWhisperModel(SttModelSpec.INDIC_CONFORMER)
+                                    viewModel.selectSttModel(SttModelSpec.INDIC_CONFORMER)
                                 },
-                                onSelect = { viewModel.selectWhisperModel(spec) },
+                                onSelect = { viewModel.selectSttModel(spec) },
                                 onDownload = {
                                     if (isIndic) {
                                         viewModel.downloadIndicVariant(activeIndicVariant)
                                     } else {
-                                        viewModel.downloadWhisperModel(spec)
+                                        viewModel.downloadSttModel(spec)
                                     }
                                 },
                                 onCancelDownload = { viewModel.cancelModelDownload() },
@@ -188,7 +188,7 @@ fun TranscriptionModelsScreen(
                     Spacer(modifier = Modifier.height(Spacing.SpaceMd))
 
                     Text(
-                        text = "Parakeet Ultra (English & 24 EU), IndicConformer (22 Indian langs), Oriserve Hinglish (Romanized), SenseVoiceSmall (zh/en/ja/ko/yue), and Meta Omnilingual ASR (1,600+ languages) auto-detect or transcribe directly with no language setup needed.",
+                        text = "Parakeet Ultra (English & 24 EU), IndicConformer (22 Indian languages), Oriserve Hinglish (Romanized), and SenseVoiceSmall (zh/en/ja/ko/yue) auto-detect or transcribe directly with no language setup needed.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary
                     )
@@ -219,7 +219,7 @@ fun TranscriptionModelsScreen(
                 AppPrimaryButton(
                     onClick = {
                         modelPendingDeleteId = null
-                        viewModel.deleteWhisperModel(specToDelete)
+                        viewModel.deleteSttModel(specToDelete)
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.error,
@@ -289,7 +289,7 @@ fun TranscriptionModelsScreen(
             isAnyDownloading = uiState.downloadingModelSpec != null || uiState.downloadingIndicVariant != null,
             onSelectVariant = { variant ->
                 viewModel.selectIndicVariant(variant)
-                viewModel.selectWhisperModel(SttModelSpec.INDIC_CONFORMER)
+                viewModel.selectSttModel(SttModelSpec.INDIC_CONFORMER)
                 showIndicVariantSheet = false
             },
             onDownloadVariant = { variant ->
@@ -340,7 +340,6 @@ private fun SttModelOptionCard(
         SttModelSpec.INDIC_CONFORMER -> "Fast • 22 Indian Langs"
         SttModelSpec.HINGLISH_SWIFT -> "Fast • Romanized Hinglish"
         SttModelSpec.SENSE_VOICE -> "Ultra-Fast • Asian & English"
-        SttModelSpec.OMNILINGUAL_ASR -> "Global • 1,600+ Languages"
     }
     val description = spec.subtitle
 

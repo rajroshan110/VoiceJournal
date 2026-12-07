@@ -572,11 +572,12 @@ class SherpaHinglishEngine private constructor(
                         floatArray.copyOfRange(range.first, range.last + 1)
                     }
 
+                    val safeChunk = SttFailureGuidance.normalizeChunkForRecognizer(chunk)
                     val stream = recognizer.createStream()
                     val chunkText = try {
-                        stream.acceptWaveform(chunk, SAMPLE_RATE)
+                        stream.acceptWaveform(safeChunk, SAMPLE_RATE)
                         recognizer.decode(stream)
-                        recognizer.getResult(stream).text.trim()
+                        SttFailureGuidance.sanitizeRecognizedText(recognizer.getResult(stream).text)
                     } finally {
                         stream.release()
                     }
@@ -596,9 +597,13 @@ class SherpaHinglishEngine private constructor(
                 val totalDuration = System.currentTimeMillis() - totalStart
                 logPerf("[Pipeline Profiler] === TOTAL HINGLISH TRANSCRIPTION TIME: ${totalDuration}ms ===")
 
-                val cleanText = textBuilder.toString().trim()
-                if (cleanText.isBlank()) {
-                    return@withContext Result.failure(Exception("No clear speech detected in audio."))
+                val cleanText = SttFailureGuidance.sanitizeRecognizedText(textBuilder.toString())
+                if (!SttFailureGuidance.isMeaningfulSpeechOutput(cleanText)) {
+                    return@withContext Result.failure(
+                        SttFailureGuidance.TranscriptionModelException(
+                            SttFailureGuidance.buildFailureMessage(spec)
+                        )
+                    )
                 }
 
                 Result.success(
@@ -612,13 +617,11 @@ class SherpaHinglishEngine private constructor(
                 )
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: OutOfMemoryError) {
-                logError("OutOfMemoryError during Hinglish transcription")
-                releaseContextLocked()
-                Result.failure(Exception("Insufficient memory to run transcription."))
-            } catch (e: Exception) {
-                logError("Exception during Hinglish transcription: ${e.javaClass.simpleName}", e)
-                Result.failure(e)
+            } catch (t: Throwable) {
+                logError("${t.javaClass.simpleName} during Hinglish transcription", t)
+                SttFailureGuidance.handleTranscribeThrowable(SttModelSpec.HINGLISH_SWIFT, t) {
+                    releaseContextLocked()
+                }
             } finally {
                 val transcribeCacheDir = MediaStorageManager.getTranscribeCacheDir(context)
                 val isTempCopy = try {

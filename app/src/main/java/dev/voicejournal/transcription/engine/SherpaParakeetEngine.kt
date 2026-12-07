@@ -522,11 +522,12 @@ class SherpaParakeetEngine private constructor(
                         floatArray.copyOfRange(offset, end)
                     }
 
+                    val safeChunk = SttFailureGuidance.normalizeChunkForRecognizer(chunk)
                     val stream = recognizer.createStream()
                     val chunkText = try {
-                        stream.acceptWaveform(chunk, SAMPLE_RATE)
+                        stream.acceptWaveform(safeChunk, SAMPLE_RATE)
                         recognizer.decode(stream)
-                        recognizer.getResult(stream).text.trim()
+                        SttFailureGuidance.sanitizeRecognizedText(recognizer.getResult(stream).text)
                     } finally {
                         stream.release()
                     }
@@ -547,9 +548,13 @@ class SherpaParakeetEngine private constructor(
                 val totalDuration = System.currentTimeMillis() - totalStart
                 logPerf("[Pipeline Profiler] === TOTAL PARAKEET TRANSCRIPTION TIME: ${totalDuration}ms ===")
 
-                val cleanText = textBuilder.toString().trim()
-                if (cleanText.isBlank()) {
-                    return@withContext Result.failure(Exception("No clear speech detected in audio."))
+                val cleanText = SttFailureGuidance.sanitizeRecognizedText(textBuilder.toString())
+                if (!SttFailureGuidance.isMeaningfulSpeechOutput(cleanText)) {
+                    return@withContext Result.failure(
+                        SttFailureGuidance.TranscriptionModelException(
+                            SttFailureGuidance.buildFailureMessage(spec)
+                        )
+                    )
                 }
 
                 val resolvedLang = language?.takeIf { it.isNotBlank() } ?: "auto"
@@ -564,13 +569,11 @@ class SherpaParakeetEngine private constructor(
                 )
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: OutOfMemoryError) {
-                logError("OutOfMemoryError during Parakeet transcription")
-                releaseContextLocked()
-                Result.failure(Exception("Insufficient memory to run transcription."))
-            } catch (e: Exception) {
-                logError("Exception during Parakeet transcription: ${e.javaClass.simpleName}", e)
-                Result.failure(e)
+            } catch (t: Throwable) {
+                logError("${t.javaClass.simpleName} during Parakeet transcription", t)
+                SttFailureGuidance.handleTranscribeThrowable(SttModelSpec.PARAKEET_ULTRA, t) {
+                    releaseContextLocked()
+                }
             } finally {
                 val transcribeCacheDir = MediaStorageManager.getTranscribeCacheDir(context)
                 val isTempCopy = try {

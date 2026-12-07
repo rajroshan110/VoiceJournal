@@ -2,9 +2,9 @@ package dev.voicejournal.transcription
 
 import dev.voicejournal.transcription.engine.SherpaHinglishEngine
 import dev.voicejournal.transcription.engine.SherpaIndicConformerEngine
-import dev.voicejournal.transcription.engine.SherpaOmnilingualEngine
 import dev.voicejournal.transcription.engine.SherpaParakeetEngine
 import dev.voicejournal.transcription.engine.SherpaSenseVoiceEngine
+import dev.voicejournal.transcription.engine.SttFailureGuidance
 import dev.voicejournal.transcription.model.IndicConformerVariant
 import dev.voicejournal.transcription.model.SttModelSpec
 import org.junit.Assert.assertEquals
@@ -19,7 +19,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.security.MessageDigest
 
-class WhisperModelIntegrityTest {
+class SttModelIntegrityTest {
 
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -40,7 +40,7 @@ class WhisperModelIntegrityTest {
     @Test
     fun testModelSpecConstantsAndLookup() {
         val sha256Regex = Regex("^[0-9a-f]{64}$")
-        assertEquals(5, SttModelSpec.entries.size)
+        assertEquals(4, SttModelSpec.entries.size)
 
         val parakeet = SttModelSpec.PARAKEET_ULTRA
         assertEquals("parakeet-ultra-v3", parakeet.id)
@@ -85,32 +85,19 @@ class WhisperModelIntegrityTest {
             assertTrue("Expected 64-char hex SHA-256 for ${fileSpec.fileName}", sha256Regex.matches(sha!!))
         }
 
-        val omnilingual = SttModelSpec.OMNILINGUAL_ASR
-        assertEquals("omnilingual-asr-300m-ctc", omnilingual.id)
-        assertEquals("Meta Omnilingual ASR (1,600+ Langs)", omnilingual.displayName)
-        assertEquals("Fast global speech recognition across 1,600+ languages", omnilingual.subtitle)
-        assertEquals(365_438_543L, omnilingual.sizeBytes)
-        assertEquals("1.0-omnilingual-300m-ctc-int8", omnilingual.version)
-        assertEquals("omnilingual-asr-300m-ctc", omnilingual.relativeDir)
-        assertEquals(2, omnilingual.files.size)
-        omnilingual.files.forEach { fileSpec ->
-            val sha = fileSpec.sha256
-            assertNotNull("Expected SHA-256 for ${fileSpec.fileName}", sha)
-            assertTrue("Expected 64-char hex SHA-256 for ${fileSpec.fileName}", sha256Regex.matches(sha!!))
-        }
-
         assertEquals(parakeet, SttModelSpec.fromId("parakeet-ultra-v3"))
         assertEquals(parakeet, SttModelSpec.fromId("  PARAKEET-ULTRA-V3 "))
         assertEquals(indicConformer, SttModelSpec.fromId("indicconformer"))
-        assertEquals(indicConformer, SttModelSpec.fromId("indicconformer-hi-int8"))
-        assertEquals(indicConformer, SttModelSpec.fromId("  INDICCONFORMER-HI-INT8 "))
         assertEquals(hinglishSwift, SttModelSpec.fromId("hinglish-swift"))
         assertEquals(senseVoice, SttModelSpec.fromId("sensevoice-small-int8"))
-        assertEquals(omnilingual, SttModelSpec.fromId("omnilingual-asr-300m-ctc"))
-        assertEquals(omnilingual, SttModelSpec.fromId("  OMNILINGUAL-ASR-300M-CTC "))
-        // Legacy Whisper Small ID migrates to Meta Omnilingual ASR
-        assertEquals(omnilingual, SttModelSpec.fromId("whisper-small-q8_0"))
-        assertEquals(omnilingual, SttModelSpec.fromId("WHISPER-SMALL-Q8_0"))
+
+        // Legacy / removed model IDs return null cleanly
+        assertNull(SttModelSpec.fromId("whisper-small-q8_0"))
+        assertNull(SttModelSpec.fromId("WHISPER-SMALL-Q8_0"))
+        assertNull(SttModelSpec.fromId("omnilingual-asr-300m-ctc"))
+        assertNull(SttModelSpec.fromId("  OMNILINGUAL-ASR-300M-CTC "))
+        assertNull(SttModelSpec.fromId("indicconformer-hi-int8"))
+        assertNull(SttModelSpec.fromId("  INDICCONFORMER-HI-INT8 "))
         assertNull(SttModelSpec.fromId(null))
         assertNull(SttModelSpec.fromId(""))
         assertNull(SttModelSpec.fromId("   "))
@@ -172,7 +159,7 @@ class WhisperModelIntegrityTest {
     @Test
     fun testValidModelSha256Verification() {
         val sampleFile = tempFolder.newFile("sample_model.bin")
-        val sampleData = "Whisper GGML Q5_1 Model Binary Verification Content".toByteArray()
+        val sampleData = "STT Model Binary Verification Content".toByteArray()
         sampleFile.writeBytes(sampleData)
 
         val computedSha = calculateSha256(sampleFile)
@@ -186,7 +173,7 @@ class WhisperModelIntegrityTest {
     @Test
     fun testCorruptedModelFailsVerificationAndIsRejected() {
         val modelsDir = tempFolder.newFolder("models")
-        val spec = SttModelSpec.OMNILINGUAL_ASR
+        val spec = SttModelSpec.SENSE_VOICE
         val fileSpec = spec.files.first()
         val prodModel = File(modelsDir, fileSpec.fileName)
         val initialProdBytes = "Valid Previous Production Model".toByteArray()
@@ -212,7 +199,7 @@ class WhisperModelIntegrityTest {
     @Test
     fun testAtomicPromotionOnVerifiedModel() {
         val modelsDir = tempFolder.newFolder("models_promote")
-        val spec = SttModelSpec.OMNILINGUAL_ASR
+        val spec = SttModelSpec.SENSE_VOICE
         val fileSpec = spec.files.first()
         val prodModel = File(modelsDir, fileSpec.fileName)
         val tempDownload = File(modelsDir, "${fileSpec.fileName}.tmp")
@@ -233,43 +220,6 @@ class WhisperModelIntegrityTest {
         assertTrue(prodModel.exists())
         assertFalse(tempDownload.exists())
         assertEquals(validBytes.size.toLong(), prodModel.length())
-    }
-
-    @Test
-    fun testSherpaOmnilingualFormattingAndSegmentation() {
-        val formatted = SherpaOmnilingualEngine.formatOmnilingualChunks(
-            listOf("hello world", "  how are you  ", "")
-        )
-        assertEquals("Hello world. How are you.", formatted)
-        assertEquals("", SherpaOmnilingualEngine.formatOmnilingualChunks(listOf("", "   ")))
-
-        val emptySegments = SherpaOmnilingualEngine.segmentAudioByPauses(FloatArray(0))
-        assertTrue(emptySegments.isEmpty())
-
-        val fiveSecondsSpeech = FloatArray(16_000 * 5) { 0.05f }
-        val segments = SherpaOmnilingualEngine.segmentAudioByPauses(fiveSecondsSpeech)
-        assertTrue("Expected at least one audio segment for 5s speech", segments.isNotEmpty())
-        assertEquals(0, segments.first().first)
-        assertEquals(fiveSecondsSpeech.size - 1, segments.last().last)
-    }
-
-    @Test
-    fun testSherpaOmnilingualRedirectUrlResolutionAndHttpsVerification() {
-        val omnilingualUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12/resolve/main/model.int8.onnx"
-        assertEquals(
-            "https://huggingface.co/cdn-lfs/model.int8.onnx",
-            SherpaOmnilingualEngine.resolveRedirectUrl(omnilingualUrl, "/cdn-lfs/model.int8.onnx")
-        )
-        assertTrue(
-            SherpaOmnilingualEngine.resolveRedirectUrl(omnilingualUrl, "HTTPS://cdn.huggingface.co/model.int8.onnx")
-                .lowercase().startsWith("https://")
-        )
-        assertThrows(SecurityException::class.java) {
-            SherpaOmnilingualEngine.resolveRedirectUrl(omnilingualUrl, "http://insecure.example.com/model.int8.onnx")
-        }
-        assertThrows(SecurityException::class.java) {
-            SherpaOmnilingualEngine.resolveRedirectUrl(omnilingualUrl, "file:///etc/passwd")
-        }
     }
 
     @Test
@@ -323,5 +273,52 @@ class WhisperModelIntegrityTest {
         assertThrows(SecurityException::class.java) {
             SherpaHinglishEngine.resolveRedirectUrl(hinglishUrl, "file:///etc/passwd")
         }
+    }
+
+    @Test
+    fun testSttFailureGuidanceAcrossAllModelsAndCrashPrevention() {
+        val shortChunk = FloatArray(120) { 0.2f }
+        val normalized = SttFailureGuidance.normalizeChunkForRecognizer(shortChunk)
+        assertEquals(8000, normalized.size)
+        assertEquals(0.2f, normalized[0], 0.0001f)
+        assertEquals(0f, normalized[7999], 0.0001f)
+
+        val validChunk = FloatArray(8000) { 0.1f }
+        assertTrue(SttFailureGuidance.normalizeChunkForRecognizer(validChunk) === validChunk)
+
+        assertEquals("hello", SttFailureGuidance.sanitizeRecognizedText("  \uFFFDhello\u0000  "))
+        assertFalse(SttFailureGuidance.isMeaningfulSpeechOutput("... \uFFFD --- "))
+        assertTrue(SttFailureGuidance.isMeaningfulSpeechOutput("नमस्ते"))
+        assertTrue(SttFailureGuidance.isMeaningfulSpeechOutput("Hello world"))
+
+        val parakeetMsg = SttFailureGuidance.buildFailureMessage(SttModelSpec.PARAKEET_ULTRA)
+        assertTrue(parakeetMsg.contains("Parakeet Ultra"))
+        assertTrue(parakeetMsg.contains("IndicConformer"))
+
+        val indicMsg = SttFailureGuidance.buildFailureMessage(
+            SttModelSpec.INDIC_CONFORMER,
+            IndicConformerVariant.HI
+        )
+        assertTrue(indicMsg.contains("Hindi"))
+        assertTrue(indicMsg.contains("Parakeet Ultra"))
+
+        val hinglishMsg = SttFailureGuidance.buildFailureMessage(SttModelSpec.HINGLISH_SWIFT)
+        assertTrue(hinglishMsg.contains("Oriserve Hinglish"))
+        assertTrue(hinglishMsg.contains("IndicConformer"))
+
+        val senseVoiceMsg = SttFailureGuidance.buildFailureMessage(SttModelSpec.SENSE_VOICE)
+        assertTrue(senseVoiceMsg.contains("SenseVoiceSmall"))
+        assertTrue(senseVoiceMsg.contains("Parakeet Ultra"))
+
+        var contextReleased = false
+        val linkErrorResult = SttFailureGuidance.handleTranscribeThrowable(
+            spec = SttModelSpec.PARAKEET_ULTRA,
+            throwable = UnsatisfiedLinkError("native decode abort")
+        ) {
+            contextReleased = true
+        }
+        assertTrue(contextReleased)
+        assertTrue(linkErrorResult.isFailure)
+        assertTrue(linkErrorResult.exceptionOrNull()?.message?.contains("Parakeet Ultra") == true)
     }
 }

@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.voicejournal.audio.AudioPlayerManager
-import dev.voicejournal.transcription.engine.SherpaOmnilingualEngine
 import dev.voicejournal.transcription.engine.SherpaParakeetEngine
 import dev.voicejournal.transcription.model.SttModelSpec
 import kotlinx.coroutines.Dispatchers
@@ -25,13 +24,11 @@ class SherpaSttDeviceTest {
 
     private lateinit var context: Context
     private lateinit var parakeetEngine: SherpaParakeetEngine
-    private lateinit var omnilingualEngine: SherpaOmnilingualEngine
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         parakeetEngine = SherpaParakeetEngine(context)
-        omnilingualEngine = SherpaOmnilingualEngine(context)
     }
 
     private fun writeSyntheticSineWav(file: File, durationSeconds: Int = 1, sampleRate: Int = 16000) {
@@ -73,31 +70,6 @@ class SherpaSttDeviceTest {
                 language = "auto"
             )
             assertTrue("Parakeet transcription must return a Result without crashing", result.isSuccess || result.isFailure)
-        } finally {
-            tempWav.delete()
-        }
-    }
-
-    @Test
-    fun testOmnilingualModelFilesAndSyntheticTranscribeWhenDownloaded() = runBlocking {
-        val spec = SttModelSpec.OMNILINGUAL_ASR
-        assumeTrue(
-            "Skipping Omnilingual ASR device test: Meta Omnilingual ASR model is not downloaded on device",
-            omnilingualEngine.isModelDownloadedSync(spec)
-        )
-        val modelDir = File(context.filesDir, "models/${spec.relativeDir}")
-        assertTrue("Omnilingual model directory must exist on device", modelDir.exists())
-        assertTrue("model.int8.onnx must exist on device", File(modelDir, "model.int8.onnx").exists())
-        assertTrue("tokens.txt must exist on device", File(modelDir, "tokens.txt").exists())
-
-        val tempWav = File(context.cacheDir, "test_omnilingual_sine.wav")
-        try {
-            writeSyntheticSineWav(tempWav)
-            val result = omnilingualEngine.transcribe(
-                audioFile = tempWav,
-                language = "auto"
-            )
-            assertTrue("Omnilingual transcription must return a Result without crashing", result.isSuccess || result.isFailure)
         } finally {
             tempWav.delete()
         }

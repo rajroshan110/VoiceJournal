@@ -12,7 +12,7 @@ import kotlin.math.min
 import kotlin.math.sin
 
 object AudioResampler {
-    private const val TAG = "WhisperProfile"
+    private const val TAG = "SttProfile"
     private const val TARGET_SAMPLE_RATE = 16000
     private const val KERNEL_HALF_WIDTH = 5 // 10-tap Hann-windowed sinc (scaled by 1/cutoff when downsampling)
     private const val TABLE_RESOLUTION = 512
@@ -44,7 +44,7 @@ object AudioResampler {
 
     /**
      * Anti-aliased Hann-windowed sinc resampler from [srcSampleRate] to 16000 Hz.
-     * Whisper.cpp requires exactly 16000 Hz mono PCM float input.
+     * On-device STT engines require 16000 Hz mono PCM float input.
      */
     fun resampleTo16kHz(samples: FloatArray, srcSampleRate: Int): FloatArray {
         val start = System.currentTimeMillis()

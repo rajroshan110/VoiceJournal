@@ -33,8 +33,10 @@ import dev.voicejournal.domain.usecase.SaveEntryUseCase
 import dev.voicejournal.domain.usecase.GenerateTranscriptUseCase
 import dev.voicejournal.transcription.AudioFileResolver
 import dev.voicejournal.transcription.engine.SpeechToTextEngine
+import dev.voicejournal.transcription.engine.SttFailureGuidance
 import dev.voicejournal.transcription.model.IndicConformerVariant
 import dev.voicejournal.transcription.model.SttModelSpec
+import kotlinx.coroutines.CancellationException
 import dev.voicejournal.ui.notedetail.components.MicFabState
 import dev.voicejournal.ui.notedetail.editor.engine.RichTextState
 import dev.voicejournal.ui.notedetail.editor.model.RichTextDocument
@@ -124,6 +126,7 @@ data class NoteDetailUiState(
     val isDownloadingModel: Boolean = false,
     val hasUnsavedChanges: Boolean = false,
     val isDraft: Boolean = false,
+    val errorTitle: String? = null,
     val errorMessage: String? = null
 ) {
     /**
@@ -1041,12 +1044,36 @@ class NoteDetailViewModel internal constructor(
     }
 
     fun clearErrorMessage() {
-        _uiState.value = _uiState.value.copy(errorMessage = null)
+        _uiState.value = _uiState.value.copy(errorTitle = null, errorMessage = null)
+    }
+
+    private fun handleTrackTranscriptionFailure(trackId: String, throwable: Throwable) {
+        val state = _uiState.value
+        val updatedTracks = state.audioTracks.map { t ->
+            if (t.id == trackId) t.copy(isTranscriptionFailed = true) else t
+        }
+        val activeVariant = if (state.selectedModelSpec == SttModelSpec.INDIC_CONFORMER) {
+            state.selectedIndicVariant
+        } else {
+            null
+        }
+        val friendlyMessage = SttFailureGuidance.buildFailureMessage(
+            spec = state.selectedModelSpec,
+            indicVariant = activeVariant,
+            cause = throwable
+        )
+        _uiState.value = state.copy(
+            audioTracks = updatedTracks,
+            isTranscribing = false,
+            transcribingTrackId = null,
+            errorTitle = "Transcription Failed",
+            errorMessage = friendlyMessage
+        )
     }
 
     private fun startTranscriptionForTrack(track: AudioTrack) {
         val totalPipelineStart = System.currentTimeMillis()
-        Log.i("WhisperProfile", "=== [Pipeline Profiler] Starting Transcription User Request ===")
+        Log.i("SttProfile", "=== [Pipeline Profiler] Starting Transcription User Request ===")
 
         viewModelScope.launch {
             val initialTracks = _uiState.value.audioTracks.map { t ->
@@ -1059,70 +1086,67 @@ class NoteDetailViewModel internal constructor(
                 audioTracks = initialTracks
             )
 
-            val rawPath = track.path
-            val resolvedFile = AudioFileResolver.resolveAudioFile(context, rawPath)
+            try {
+                val rawPath = track.path
+                val resolvedFile = AudioFileResolver.resolveAudioFile(context, rawPath)
 
-            if (resolvedFile == null || !resolvedFile.exists() || resolvedFile.length() == 0L) {
-                _uiState.value = _uiState.value.copy(
-                    isTranscribing = false,
-                    transcribingTrackId = null,
-                    errorMessage = "Audio file could not be accessed or contains no data."
+                if (resolvedFile == null || !resolvedFile.exists() || resolvedFile.length() == 0L) {
+                    _uiState.value = _uiState.value.copy(
+                        isTranscribing = false,
+                        transcribingTrackId = null,
+                        errorTitle = "Transcription Failed",
+                        errorMessage = "Audio file could not be accessed or contains no data."
+                    )
+                    return@launch
+                }
+
+                val result = generateTranscriptUseCase(
+                    audioFile = resolvedFile,
+                    language = "auto",
+                    onPartialResult = { liveText ->
+                        val updatedTracks = _uiState.value.audioTracks.map { t ->
+                            if (t.id == track.id) {
+                                t.copy(transcript = liveText, isTranscriptionFailed = false)
+                            } else t
+                        }
+                        _uiState.value = _uiState.value.copy(audioTracks = updatedTracks)
+                    }
                 )
-                return@launch
-            }
-
-            val result = generateTranscriptUseCase(
-                audioFile = resolvedFile,
-                language = "auto",
-                onPartialResult = { liveText ->
+                result.onSuccess { transcriptRes ->
                     val updatedTracks = _uiState.value.audioTracks.map { t ->
                         if (t.id == track.id) {
-                            t.copy(transcript = liveText, isTranscriptionFailed = false)
+                            t.copy(
+                                transcript = transcriptRes.text,
+                                transcriptCreatedAt = transcriptRes.createdAt,
+                                transcriptModel = transcriptRes.model,
+                                transcriptLanguage = transcriptRes.language,
+                                transcriptVersion = transcriptRes.version,
+                                isTranscriptionFailed = false
+                            )
                         } else t
                     }
-                    _uiState.value = _uiState.value.copy(audioTracks = updatedTracks)
-                }
-            )
-            result.onSuccess { transcriptRes ->
-                val updatedTracks = _uiState.value.audioTracks.map { t ->
-                    if (t.id == track.id) {
-                        t.copy(
-                            transcript = transcriptRes.text,
-                            transcriptCreatedAt = transcriptRes.createdAt,
-                            transcriptModel = transcriptRes.model,
-                            transcriptLanguage = transcriptRes.language,
-                            transcriptVersion = transcriptRes.version,
-                            isTranscriptionFailed = false
-                        )
-                    } else t
-                }
-                _uiState.value = _uiState.value.copy(
-                    audioTracks = updatedTracks,
-                    isTranscribing = false,
-                    transcribingTrackId = null,
-                    expandedTrackId = track.id
-                )
-                updateUnsavedChangesState()
+                    _uiState.value = _uiState.value.copy(
+                        audioTracks = updatedTracks,
+                        isTranscribing = false,
+                        transcribingTrackId = null,
+                        expandedTrackId = track.id
+                    )
+                    updateUnsavedChangesState()
 
-                val totalPipelineTime = System.currentTimeMillis() - totalPipelineStart
-                Log.i("WhisperProfile", "=== [Pipeline Profiler] TOTAL PIPELINE ELAPSED TIME: ${totalPipelineTime}ms ===")
+                    val totalPipelineTime = System.currentTimeMillis() - totalPipelineStart
+                    Log.i("SttProfile", "=== [Pipeline Profiler] TOTAL PIPELINE ELAPSED TIME: ${totalPipelineTime}ms ===")
 
-                // Automatically persist transcript to database if entry exists
-                if (_uiState.value.entryId > 0) {
-                    saveCurrentEntryStateSilently()
+                    // Automatically persist transcript to database if entry exists
+                    if (_uiState.value.entryId > 0) {
+                        saveCurrentEntryStateSilently()
+                    }
+                }.onFailure { err ->
+                    handleTrackTranscriptionFailure(track.id, err)
                 }
-            }.onFailure { err ->
-                val updatedTracks = _uiState.value.audioTracks.map { t ->
-                    if (t.id == track.id) {
-                        t.copy(isTranscriptionFailed = true)
-                    } else t
-                }
-                _uiState.value = _uiState.value.copy(
-                    audioTracks = updatedTracks,
-                    isTranscribing = false,
-                    transcribingTrackId = null,
-                    errorMessage = "Transcription failed: ${err.message}"
-                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                handleTrackTranscriptionFailure(track.id, t)
             }
         }
     }

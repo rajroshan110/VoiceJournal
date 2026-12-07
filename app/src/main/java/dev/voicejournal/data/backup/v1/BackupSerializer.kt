@@ -92,7 +92,7 @@ class BackupSerializer {
 
     fun serializePreferences(
         audioFormat: String,
-        whisperModel: String,
+        sttModel: String = "parakeet-ultra-v3",
         themeMode: String,
         colorTheme: String,
         timeFormat: String,
@@ -113,7 +113,6 @@ class BackupSerializer {
         isTopicsEnabled: Boolean = true,
         isPeopleEnabled: Boolean = true,
         isMoodEnabled: Boolean = true,
-        transcriptionLanguage: String = "auto",
         indicVariantCode: String = "hi",
         navigationBar: NavigationBarPreferences? = NavigationBarPreferences()
     ): String {
@@ -124,9 +123,8 @@ class BackupSerializer {
                 autoTranscribe = autoTranscribe
             ),
             transcription = TranscriptionPreferences(
-                whisperModel = whisperModel,
+                sttModel = sttModel,
                 speechToTextEnabled = speechToTextEnabled,
-                transcriptionLanguage = transcriptionLanguage,
                 indicVariantCode = indicVariantCode
             ),
             appearance = AppearancePreferences(

@@ -338,19 +338,14 @@ class JournalRepositoryImpl @Inject constructor(
     }
 
     override val audioFormat: Flow<AudioFormat> = prefs.audioFormat
-    override val whisperModel: Flow<String> = prefs.whisperModel
-    override val transcriptionLanguage: Flow<String> = prefs.transcriptionLanguage
+    override val sttModel: Flow<String> = prefs.sttModel
 
     override suspend fun setAudioFormat(format: AudioFormat) {
         prefs.setAudioFormat(format)
     }
 
-    override suspend fun setWhisperModel(model: String) {
-        prefs.setWhisperModel(model)
-    }
-
-    override suspend fun setTranscriptionLanguage(language: String) {
-        prefs.setTranscriptionLanguage(language)
+    override suspend fun setSttModel(model: String) {
+        prefs.setSttModel(model)
     }
 
     private fun extractAudioDuration(file: File): Long {

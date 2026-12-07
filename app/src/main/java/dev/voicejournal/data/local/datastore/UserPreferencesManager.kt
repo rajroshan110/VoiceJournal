@@ -52,9 +52,8 @@ class UserPreferencesManager @Inject constructor(
 ) {
     companion object {
         val AUDIO_FORMAT = stringPreferencesKey("audio_format")
-        val WHISPER_MODEL = stringPreferencesKey("whisper_model")
+        val STT_MODEL = stringPreferencesKey("stt_model")
         val INDIC_VARIANT_CODE = stringPreferencesKey("indic_variant_code")
-        val TRANSCRIPTION_LANGUAGE = stringPreferencesKey("transcription_language")
         val APP_THEME_MODE = stringPreferencesKey("app_theme_mode")
         val SORT_OPTION = stringPreferencesKey("sort_option")
         val FOLDER_IS_GRID_VIEW = booleanPreferencesKey("folder_is_grid_view")
@@ -122,25 +121,8 @@ class UserPreferencesManager @Inject constructor(
         }
     }
 
-    val whisperModel: Flow<String> = dataStore.data.map { prefs ->
-        val raw = prefs[WHISPER_MODEL]
-        when {
-            raw.isNullOrBlank() ||
-                raw == "base.en" ||
-                raw == "ggml-base-q5_1" ||
-                raw == "small-q5_1" ||
-                raw == "large-v3-turbo-q5_0" -> "NONE"
-            raw.equals("whisper-small-q8_0", ignoreCase = true) ||
-                raw.equals("small", ignoreCase = true) ||
-                raw.equals("whisper-small-q5_1", ignoreCase = true) ||
-                raw.equals("whisper-base-q5_1", ignoreCase = true) ||
-                raw.equals("whisper-large-v3-turbo-q5_0", ignoreCase = true) -> "omnilingual-asr-300m-ctc"
-            else -> raw
-        }
-    }
-
-    val transcriptionLanguage: Flow<String> = dataStore.data.map { prefs ->
-        prefs[TRANSCRIPTION_LANGUAGE]?.takeIf { it.isNotBlank() } ?: "auto"
+    val sttModel: Flow<String> = dataStore.data.map { prefs ->
+        prefs[STT_MODEL]?.takeIf { it.isNotBlank() } ?: "NONE"
     }
 
     val indicVariantCode: Flow<String> = dataStore.data.map { prefs ->
@@ -366,16 +348,9 @@ class UserPreferencesManager @Inject constructor(
         }
     }
 
-    suspend fun setWhisperModel(model: String) {
+    suspend fun setSttModel(model: String) {
         dataStore.edit { prefs ->
-            prefs[WHISPER_MODEL] = model
-        }
-    }
-
-    suspend fun setTranscriptionLanguage(code: String) {
-        val normalized = code.trim().lowercase().ifBlank { "auto" }
-        dataStore.edit { prefs ->
-            prefs[TRANSCRIPTION_LANGUAGE] = normalized
+            prefs[STT_MODEL] = model
         }
     }
 

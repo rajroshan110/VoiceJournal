@@ -37,49 +37,42 @@ class SettingsViewModelTest {
     @Test
     fun settingRegistry_transcriptionModelsSearch_returnsTranscriptionModelsItems() {
         val parakeetResults = SettingRegistry.search("parakeet")
-        val parakeetModelItem = parakeetResults.firstOrNull { it.id == "whisper_model" }
-        assertTrue("Expected whisper_model in parakeet search results", parakeetModelItem != null)
+        val parakeetModelItem = parakeetResults.firstOrNull { it.id == "stt_model" }
+        assertTrue("Expected stt_model in parakeet search results", parakeetModelItem != null)
         assertEquals(SettingsSubScreen.TRANSCRIPTION_MODELS, parakeetModelItem?.targetSubScreen)
 
         val hindiResults = SettingRegistry.search("hindi")
         assertTrue(
-            "Expected whisper_model in hindi search results",
-            hindiResults.any { it.id == "whisper_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
+            "Expected stt_model in hindi search results",
+            hindiResults.any { it.id == "stt_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
         )
 
         val vadResults = SettingRegistry.search("vad")
         assertTrue(
-            "Expected whisper_model in vad search results",
-            vadResults.any { it.id == "whisper_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
+            "Expected stt_model in vad search results",
+            vadResults.any { it.id == "stt_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
         )
 
         val voiceTranscriptionResults = SettingRegistry.search("voice transcription")
         assertTrue(
-            "Expected whisper_model in voice transcription search results",
-            voiceTranscriptionResults.any { it.id == "whisper_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
+            "Expected stt_model in voice transcription search results",
+            voiceTranscriptionResults.any { it.id == "stt_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
         )
         assertTrue(
             "Expected speech_to_text_enabled in voice transcription search results",
             voiceTranscriptionResults.any { it.id == "speech_to_text_enabled" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
         )
 
-        val omnilingualResults = SettingRegistry.search("Omnilingual")
-        assertTrue(
-            "Expected whisper_model in Omnilingual search results",
-            omnilingualResults.any { it.id == "whisper_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
-        )
-
         listOf(
             "indic", "ai4bharat", "bhashini", "hindi",
             "sensevoice", "hinglish", "oriserve", "romanized",
-            "omnilingual", "meta", "1600", "global", "arabic",
             "tamil", "marathi", "bengali", "telugu",
             "chinese", "japanese", "korean"
         ).forEach { query ->
             val results = SettingRegistry.search(query)
             assertTrue(
-                "Expected whisper_model in '$query' search results",
-                results.any { it.id == "whisper_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
+                "Expected stt_model in '$query' search results",
+                results.any { it.id == "stt_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
             )
         }
 
@@ -104,15 +97,15 @@ class SettingsViewModelTest {
         assertTrue(emptyState.availableDownloadedModelOptions().isEmpty())
 
         val state = NoteDetailUiState(
-            selectedModelSpec = SttModelSpec.OMNILINGUAL_ASR,
-            downloadedModels = setOf(SttModelSpec.PARAKEET_ULTRA, SttModelSpec.OMNILINGUAL_ASR),
+            selectedModelSpec = SttModelSpec.SENSE_VOICE,
+            downloadedModels = setOf(SttModelSpec.PARAKEET_ULTRA, SttModelSpec.SENSE_VOICE),
             selectedIndicVariant = IndicConformerVariant.HI,
             downloadedIndicVariants = setOf(IndicConformerVariant.HI, IndicConformerVariant.TA)
         )
         val options = state.availableDownloadedModelOptions()
         assertEquals(4, options.size)
         assertTrue(options.any { it.spec == SttModelSpec.PARAKEET_ULTRA && !it.isActive })
-        assertTrue(options.any { it.spec == SttModelSpec.OMNILINGUAL_ASR && it.isActive })
+        assertTrue(options.any { it.spec == SttModelSpec.SENSE_VOICE && it.isActive })
         assertTrue(
             options.any {
                 it.spec == SttModelSpec.INDIC_CONFORMER &&

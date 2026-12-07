@@ -18,7 +18,7 @@ import dev.voicejournal.domain.model.NavigationBarConfig
 import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.domain.repository.JournalRepository
-import dev.voicejournal.transcription.WhisperManager
+import dev.voicejournal.transcription.SpeechModelManager
 import dev.voicejournal.transcription.model.IndicConformerVariant
 import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.ui.settings.model.SearchResultItem
@@ -90,7 +90,7 @@ class SettingsViewModel @Inject constructor(
     private val journalRepository: JournalRepository,
     private val exportManager: ExportManager,
     private val importManager: ImportManager,
-    private val whisperManager: WhisperManager
+    private val speechModelManager: SpeechModelManager
 ) : ViewModel() {
 
     @Volatile
@@ -186,7 +186,7 @@ class SettingsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            whisperManager.selectedModel.collect { spec ->
+            speechModelManager.selectedModel.collect { spec ->
                 _uiState.update { state ->
                     val isSelectedDownloaded = spec in state.downloadedModels
                     state.copy(
@@ -205,7 +205,7 @@ class SettingsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            whisperManager.downloadedModels.collect { downloaded ->
+            speechModelManager.downloadedModels.collect { downloaded ->
                 _uiState.update { state ->
                     val isSelectedDownloaded = state.selectedModelSpec in downloaded
                     state.copy(
@@ -223,35 +223,35 @@ class SettingsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            whisperManager.downloadingModel.collect { downloading ->
+            speechModelManager.downloadingModel.collect { downloading ->
                 _uiState.update { state ->
                     state.copy(downloadingModelSpec = downloading)
                 }
             }
         }
         viewModelScope.launch {
-            whisperManager.selectedIndicVariant.collect { variant ->
+            speechModelManager.selectedIndicVariant.collect { variant ->
                 _uiState.update { state ->
                     state.copy(selectedIndicVariant = variant)
                 }
             }
         }
         viewModelScope.launch {
-            whisperManager.downloadedIndicVariants.collect { variants ->
+            speechModelManager.downloadedIndicVariants.collect { variants ->
                 _uiState.update { state ->
                     state.copy(downloadedIndicVariants = variants)
                 }
             }
         }
         viewModelScope.launch {
-            whisperManager.downloadingIndicVariant.collect { variant ->
+            speechModelManager.downloadingIndicVariant.collect { variant ->
                 _uiState.update { state ->
                     state.copy(downloadingIndicVariant = variant)
                 }
             }
         }
         viewModelScope.launch {
-            whisperManager.isModelDownloaded.collect { downloaded ->
+            speechModelManager.isModelDownloaded.collect { downloaded ->
                 _uiState.update { state ->
                     val updatedState = if (state.downloadingModelSpec != null) {
                         state.sttModelDownloadState
@@ -270,7 +270,7 @@ class SettingsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            whisperManager.downloadProgress.collect { progress ->
+            speechModelManager.downloadProgress.collect { progress ->
                 _uiState.update { state ->
                     if (progress != null && progress < 1.0f) {
                         state.copy(
@@ -513,15 +513,15 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun selectWhisperModel(spec: SttModelSpec) {
+    fun selectSttModel(spec: SttModelSpec) {
         viewModelScope.launch {
-            whisperManager.selectModel(spec)
+            speechModelManager.selectModel(spec)
         }
     }
 
     fun selectIndicVariant(variant: IndicConformerVariant) {
         viewModelScope.launch {
-            whisperManager.selectIndicVariant(variant)
+            speechModelManager.selectIndicVariant(variant)
         }
     }
 
@@ -538,10 +538,10 @@ class SettingsViewModel @Inject constructor(
                     sttModelDownloadState = ModelDownloadState.Downloading(0f)
                 )
             }
-            val success = whisperManager.ensureIndicVariantDownloaded(variant)
+            val success = speechModelManager.ensureIndicVariantDownloaded(variant)
             if (success) {
-                whisperManager.selectIndicVariant(variant)
-                whisperManager.selectModel(SttModelSpec.INDIC_CONFORMER)
+                speechModelManager.selectIndicVariant(variant)
+                speechModelManager.selectModel(SttModelSpec.INDIC_CONFORMER)
                 _uiState.update {
                     it.copy(
                         downloadingModelSpec = null,
@@ -571,29 +571,29 @@ class SettingsViewModel @Inject constructor(
 
     fun deleteIndicVariant(variant: IndicConformerVariant) {
         viewModelScope.launch {
-            whisperManager.deleteIndicVariant(variant)
+            speechModelManager.deleteIndicVariant(variant)
             val remainingVariants = IndicConformerVariant.entries.filter {
-                it != variant && whisperManager.isIndicVariantDownloadedSync(it)
+                it != variant && speechModelManager.isIndicVariantDownloadedSync(it)
             }
             if (variant == _uiState.value.selectedIndicVariant) {
                 val fallbackVariant = remainingVariants.firstOrNull()
                 if (fallbackVariant != null) {
-                    whisperManager.selectIndicVariant(fallbackVariant)
+                    speechModelManager.selectIndicVariant(fallbackVariant)
                 } else if (_uiState.value.selectedModelSpec == SttModelSpec.INDIC_CONFORMER) {
                     val remainingModels = SttModelSpec.entries.filter {
-                        it != SttModelSpec.INDIC_CONFORMER && whisperManager.isModelDownloadedSync(it)
+                        it != SttModelSpec.INDIC_CONFORMER && speechModelManager.isModelDownloadedSync(it)
                     }
                     val fallbackModel = remainingModels.firstOrNull()
                     if (fallbackModel != null) {
-                        whisperManager.selectModel(fallbackModel)
+                        speechModelManager.selectModel(fallbackModel)
                     } else {
-                        userPreferencesManager.setWhisperModel("NONE")
+                        userPreferencesManager.setSttModel("NONE")
                     }
                 }
             }
             _uiState.update { state ->
                 val isSelectedDownloaded = if (state.selectedModelSpec == SttModelSpec.INDIC_CONFORMER) {
-                    whisperManager.isIndicVariantDownloadedSync(state.selectedIndicVariant)
+                    speechModelManager.isIndicVariantDownloadedSync(state.selectedIndicVariant)
                 } else {
                     state.selectedModelSpec in state.downloadedModels
                 }
@@ -607,7 +607,7 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun downloadWhisperModel(spec: SttModelSpec = _uiState.value.selectedModelSpec) {
+    fun downloadSttModel(spec: SttModelSpec = _uiState.value.selectedModelSpec) {
         if (spec == SttModelSpec.INDIC_CONFORMER) {
             downloadIndicVariant(_uiState.value.selectedIndicVariant)
             return
@@ -623,9 +623,9 @@ class SettingsViewModel @Inject constructor(
                     sttModelDownloadState = ModelDownloadState.Downloading(0f)
                 )
             }
-            val success = whisperManager.ensureModelDownloaded(spec)
+            val success = speechModelManager.ensureModelDownloaded(spec)
             if (success) {
-                whisperManager.selectModel(spec)
+                speechModelManager.selectModel(spec)
                 _uiState.update {
                     it.copy(
                         downloadingModelSpec = null,
@@ -651,22 +651,22 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun deleteWhisperModel(spec: SttModelSpec = _uiState.value.selectedModelSpec) {
+    fun deleteSttModel(spec: SttModelSpec = _uiState.value.selectedModelSpec) {
         if (spec == SttModelSpec.INDIC_CONFORMER) {
             deleteIndicVariant(_uiState.value.selectedIndicVariant)
             return
         }
         viewModelScope.launch {
-            whisperManager.deleteModel(spec)
+            speechModelManager.deleteModel(spec)
             val remaining = SttModelSpec.entries.filter {
-                it != spec && whisperManager.isModelDownloadedSync(it)
+                it != spec && speechModelManager.isModelDownloadedSync(it)
             }
             if (spec == _uiState.value.selectedModelSpec) {
                 val fallback = remaining.firstOrNull()
                 if (fallback != null) {
-                    whisperManager.selectModel(fallback)
+                    speechModelManager.selectModel(fallback)
                 } else {
-                    userPreferencesManager.setWhisperModel("NONE")
+                    userPreferencesManager.setSttModel("NONE")
                 }
             }
             _uiState.update { state ->
@@ -683,7 +683,7 @@ class SettingsViewModel @Inject constructor(
 
     fun cancelModelDownload() {
         downloadCancelledByUser = true
-        whisperManager.cancelDownload()
+        speechModelManager.cancelDownload()
         _uiState.update {
             it.copy(
                 downloadingModelSpec = null,
