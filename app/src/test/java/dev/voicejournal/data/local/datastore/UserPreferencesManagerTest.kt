@@ -280,4 +280,17 @@ class UserPreferencesManagerTest {
         manager.setWhisperModel("whisper-small-q8_0")
         assertEquals("whisper-small-q8_0", manager.whisperModel.first())
     }
+
+    @Test
+    fun indicVariantCode_defaultsToHindiAndPersistsSelection() = runBlocking {
+        val manager = createPrefsManager()
+
+        assertEquals("hi", manager.indicVariantCode.first())
+
+        manager.setIndicVariantCode("ta")
+        assertEquals("ta", manager.indicVariantCode.first())
+
+        manager.setIndicVariantCode("mr")
+        assertEquals("mr", manager.indicVariantCode.first())
+    }
 }

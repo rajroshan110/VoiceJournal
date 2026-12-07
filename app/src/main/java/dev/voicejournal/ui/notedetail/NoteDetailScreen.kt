@@ -53,6 +53,8 @@ import androidx.navigation.NavController
 import dev.voicejournal.ui.notedetail.components.AddItemSheet
 import dev.voicejournal.data.storage.MediaStorageManager
 import dev.voicejournal.domain.model.TagType
+import dev.voicejournal.transcription.model.IndicConformerVariant
+import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.ui.util.findActivity
 import dev.voicejournal.ui.designsystem.components.audio.UnifiedAudioPlayerBar
 import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
@@ -903,7 +905,18 @@ fun NoteDetailScreen(
     // STT Model Download Prompt Dialog
     if (uiState.showModelDownloadPromptTrack != null) {
         val targetSpec = uiState.targetDownloadModelSpec
-        val sizeMb = (targetSpec.sizeBytes + 500_000L) / 1_000_000L
+        val targetVariant = uiState.targetDownloadIndicVariant
+        val modelLabel = if (targetSpec == SttModelSpec.INDIC_CONFORMER && targetVariant != null) {
+            "IndicConformer — ${targetVariant.displayName}"
+        } else {
+            targetSpec.displayName
+        }
+        val sizeBytes = if (targetSpec == SttModelSpec.INDIC_CONFORMER && targetVariant != null) {
+            targetVariant.modelFileSpec.expectedSizeBytes + IndicConformerVariant.TOKENS_FILE_SPEC.expectedSizeBytes
+        } else {
+            targetSpec.sizeBytes
+        }
+        val sizeMb = (sizeBytes + 500_000L) / 1_000_000L
         val isDownloading = uiState.isDownloadingModel || uiState.modelDownloadProgress != null
 
         AppAlertDialog(
@@ -921,7 +934,7 @@ fun NoteDetailScreen(
             text = {
                 Column {
                     Text(
-                        text = "${targetSpec.displayName} (~${sizeMb} MB) is required for offline audio transcription. Would you like to download it now?",
+                        text = "$modelLabel (~${sizeMb} MB) is required for offline audio transcription. Would you like to download it now?",
                         color = colors.textSecondary,
                         style = MaterialTheme.typography.bodyMedium
                     )

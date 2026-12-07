@@ -51,14 +51,20 @@ object SettingRegistry {
         SearchResultItem(
             id = "whisper_model",
             title = "Voice Transcription Models",
-            subtitle = "Parakeet Ultra (English & EU), IndicConformer Hindi (AI4Bharat), and Whisper Small (Global)",
+            subtitle = "Parakeet Ultra, IndicConformer (22 Indian Langs), Oriserve Hinglish, SenseVoiceSmall, and Whisper Small",
             parentCategory = "Voice Transcription Models > Models",
             targetPreferenceKey = "whisper_model",
             targetSubScreen = SettingsSubScreen.TRANSCRIPTION_MODELS,
             keywords = listOf(
                 "parakeet", "ultra", "indicconformer", "indic", "ai4bharat", "bhashini",
-                "whisper", "small", "q8", "hindi", "devanagari", "english",
-                "hinglish", "european", "vad", "offline", "voice", "transcription",
+                "hinglish", "oriserve", "swift", "romanized",
+                "sensevoice", "sense", "whisper", "small", "q8",
+                "hindi", "assamese", "bengali", "bodo", "dogri", "gujarati",
+                "kannada", "kashmiri", "konkani", "maithili", "malayalam", "manipuri",
+                "marathi", "nepali", "odia", "punjabi", "sanskrit", "santali",
+                "sindhi", "tamil", "telugu", "urdu",
+                "devanagari", "english", "chinese", "japanese", "korean", "cantonese",
+                "european", "vad", "offline", "voice", "transcription",
                 "model", "download", "delete"
             )
         ),

@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -29,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.voicejournal.transcription.model.IndicConformerVariant
 import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.transcription.model.WhisperLanguage
 import dev.voicejournal.ui.designsystem.components.buttons.AppPrimaryButton
@@ -52,6 +54,8 @@ fun TranscriptionModelsScreen(
 ) {
     val colors = AppTheme.colors
     var modelPendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var variantPendingDeleteCode by rememberSaveable { mutableStateOf<String?>(null) }
+    var showIndicVariantSheet by rememberSaveable { mutableStateOf(false) }
     var showLanguagePickerDialog by rememberSaveable { mutableStateOf(false) }
 
     val selectedLanguage = remember(uiState.transcriptionLanguageCode) {
@@ -106,6 +110,8 @@ fun TranscriptionModelsScreen(
                                 !uiState.isSpeechToTextEnabled -> "Offline transcription disabled"
                                 uiState.selectedModelSpec == SttModelSpec.WHISPER_SMALL ->
                                     "${uiState.selectedModelSpec.displayName} · ${selectedLanguage.displayName}"
+                                uiState.selectedModelSpec == SttModelSpec.INDIC_CONFORMER ->
+                                    "${uiState.selectedModelSpec.displayName} · ${uiState.selectedIndicVariant.displayName}"
                                 else -> uiState.selectedModelSpec.displayName
                             },
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
@@ -133,9 +139,20 @@ fun TranscriptionModelsScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(Spacing.SpaceMd)) {
                         SttModelSpec.entries.forEach { spec ->
                             val isSelected = spec == uiState.selectedModelSpec
-                            val isDownloaded = spec in uiState.downloadedModels
-                            val isDownloading = uiState.downloadingModelSpec == spec
-                            val isAnotherDownloading = uiState.downloadingModelSpec != null && !isDownloading
+                            val isIndic = spec == SttModelSpec.INDIC_CONFORMER
+                            val activeIndicVariant = uiState.selectedIndicVariant
+                            val isDownloaded = if (isIndic) {
+                                activeIndicVariant in uiState.downloadedIndicVariants
+                            } else {
+                                spec in uiState.downloadedModels
+                            }
+                            val isDownloading = if (isIndic) {
+                                uiState.downloadingModelSpec == SttModelSpec.INDIC_CONFORMER &&
+                                    (uiState.downloadingIndicVariant == null || uiState.downloadingIndicVariant == activeIndicVariant)
+                            } else {
+                                uiState.downloadingModelSpec == spec
+                            }
+                            val isAnotherDownloading = (uiState.downloadingModelSpec != null || uiState.downloadingIndicVariant != null) && !isDownloading
                             val isError = uiState.downloadErrorModelSpec == spec
 
                             SttModelOptionCard(
@@ -146,10 +163,30 @@ fun TranscriptionModelsScreen(
                                 isAnotherDownloading = isAnotherDownloading,
                                 downloadProgress = if (isDownloading) uiState.downloadProgress ?: 0f else 0f,
                                 isError = isError,
+                                selectedIndicVariant = if (isIndic) activeIndicVariant else null,
+                                downloadedIndicVariants = if (isIndic) uiState.downloadedIndicVariants else emptySet(),
+                                downloadingIndicVariant = if (isIndic) uiState.downloadingIndicVariant else null,
+                                onOpenIndicVariantPicker = { showIndicVariantSheet = true },
+                                onSelectIndicVariant = { variant ->
+                                    viewModel.selectIndicVariant(variant)
+                                    viewModel.selectWhisperModel(SttModelSpec.INDIC_CONFORMER)
+                                },
                                 onSelect = { viewModel.selectWhisperModel(spec) },
-                                onDownload = { viewModel.downloadWhisperModel(spec) },
+                                onDownload = {
+                                    if (isIndic) {
+                                        viewModel.downloadIndicVariant(activeIndicVariant)
+                                    } else {
+                                        viewModel.downloadWhisperModel(spec)
+                                    }
+                                },
                                 onCancelDownload = { viewModel.cancelModelDownload() },
-                                onDelete = { modelPendingDeleteId = spec.id }
+                                onDelete = {
+                                    if (isIndic) {
+                                        variantPendingDeleteCode = activeIndicVariant.code
+                                    } else {
+                                        modelPendingDeleteId = spec.id
+                                    }
+                                }
                             )
                         }
                     }
@@ -157,7 +194,7 @@ fun TranscriptionModelsScreen(
                     Spacer(modifier = Modifier.height(Spacing.SpaceMd))
 
                     Text(
-                        text = "Parakeet Ultra (English & 24 European) and IndicConformer (Hindi/Devanagari Hinglish) auto-detect from voice with no language setup needed.",
+                        text = "Parakeet Ultra (English & 24 EU), IndicConformer (22 Indian languages), Oriserve Hinglish (Romanized), and SenseVoiceSmall (zh/en/ja/ko/yue) auto-detect or transcribe directly with no language setup needed.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary
                     )
@@ -276,6 +313,72 @@ fun TranscriptionModelsScreen(
         )
     }
 
+    variantPendingDeleteCode?.let { code ->
+        val variantToDelete = IndicConformerVariant.fromCode(code)
+        val variantSizeBytes = variantToDelete.modelFileSpec.expectedSizeBytes +
+            IndicConformerVariant.TOKENS_FILE_SPEC.expectedSizeBytes
+        AppAlertDialog(
+            onDismissRequest = { variantPendingDeleteCode = null },
+            title = {
+                Text(
+                    text = "Delete IndicConformer — ${variantToDelete.displayName}?",
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "This will remove IndicConformer (${variantToDelete.displayName}, ${formatModelSizeMb(variantSizeBytes)}) from your device. You will need an internet connection to download it again for offline transcription.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary
+                )
+            },
+            confirmButton = {
+                AppPrimaryButton(
+                    onClick = {
+                        variantPendingDeleteCode = null
+                        viewModel.deleteIndicVariant(variantToDelete)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.error,
+                        contentColor = colors.onPrimary
+                    )
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { variantPendingDeleteCode = null }) {
+                    Text("Cancel", color = colors.textSecondary)
+                }
+            }
+        )
+    }
+
+    if (showIndicVariantSheet) {
+        IndicVariantPickerBottomSheet(
+            selectedVariant = uiState.selectedIndicVariant,
+            downloadedVariants = uiState.downloadedIndicVariants,
+            downloadingVariant = uiState.downloadingIndicVariant,
+            isAnyDownloading = uiState.downloadingModelSpec != null || uiState.downloadingIndicVariant != null,
+            onSelectVariant = { variant ->
+                viewModel.selectIndicVariant(variant)
+                viewModel.selectWhisperModel(SttModelSpec.INDIC_CONFORMER)
+                showIndicVariantSheet = false
+            },
+            onDownloadVariant = { variant ->
+                viewModel.downloadIndicVariant(variant)
+                showIndicVariantSheet = false
+            },
+            onDeleteVariant = { variant ->
+                showIndicVariantSheet = false
+                variantPendingDeleteCode = variant.code
+            },
+            onDismiss = { showIndicVariantSheet = false }
+        )
+    }
+
     if (showLanguagePickerDialog) {
         WhisperLanguagePickerDialog(
             selectedLanguageCode = uiState.transcriptionLanguageCode,
@@ -291,6 +394,7 @@ fun TranscriptionModelsScreen(
 private fun formatModelSizeMb(sizeBytes: Long): String =
     "~${(sizeBytes + 500_000L) / 1_000_000L} MB"
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SttModelOptionCard(
     spec: SttModelSpec,
@@ -300,16 +404,28 @@ private fun SttModelOptionCard(
     isAnotherDownloading: Boolean,
     downloadProgress: Float,
     isError: Boolean,
+    selectedIndicVariant: IndicConformerVariant? = null,
+    downloadedIndicVariants: Set<IndicConformerVariant> = emptySet(),
+    downloadingIndicVariant: IndicConformerVariant? = null,
+    onOpenIndicVariantPicker: () -> Unit = {},
+    onSelectIndicVariant: (IndicConformerVariant) -> Unit = {},
     onSelect: () -> Unit,
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
     onDelete: () -> Unit
 ) {
     val colors = AppTheme.colors
-    val sizeLabel = formatModelSizeMb(spec.sizeBytes)
+    val sizeBytes = if (spec == SttModelSpec.INDIC_CONFORMER && selectedIndicVariant != null) {
+        selectedIndicVariant.modelFileSpec.expectedSizeBytes + IndicConformerVariant.TOKENS_FILE_SPEC.expectedSizeBytes
+    } else {
+        spec.sizeBytes
+    }
+    val sizeLabel = formatModelSizeMb(sizeBytes)
     val badgeLabel = when (spec) {
         SttModelSpec.PARAKEET_ULTRA -> "Fast • English & 24 EU"
-        SttModelSpec.INDIC_CONFORMER_HI -> "Fast • Hindi & Hinglish"
+        SttModelSpec.INDIC_CONFORMER -> "Fast • 22 Indian Langs"
+        SttModelSpec.HINGLISH_SWIFT -> "Fast • Romanized Hinglish"
+        SttModelSpec.SENSE_VOICE -> "Ultra-Fast • Asian & English"
         SttModelSpec.WHISPER_SMALL -> "Global • 99 Languages"
     }
     val description = spec.subtitle
@@ -390,6 +506,83 @@ private fun SttModelOptionCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textSecondary
             )
+
+            if (spec == SttModelSpec.INDIC_CONFORMER && selectedIndicVariant != null) {
+                Surface(
+                    shape = RoundedCornerShape(Radius.RadiusSm),
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.border),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(Radius.RadiusSm))
+                        .clickable(onClick = onOpenIndicVariantPicker)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = Spacing.SpaceMd, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Language: ${selectedIndicVariant.displayName} (${selectedIndicVariant.code})",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Choose IndicConformer language",
+                            tint = colors.textSecondary
+                        )
+                    }
+                }
+
+                if (downloadedIndicVariants.isNotEmpty()) {
+                    val sortedDownloaded = remember(downloadedIndicVariants) {
+                        downloadedIndicVariants.sortedBy { it.displayName }
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)
+                    ) {
+                        sortedDownloaded.forEach { variant ->
+                            val isActiveVariant = variant == selectedIndicVariant
+                            FilterChip(
+                                selected = isActiveVariant,
+                                onClick = { onSelectIndicVariant(variant) },
+                                label = {
+                                    Text(
+                                        text = "${variant.displayName} (${variant.code})",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                leadingIcon = if (isActiveVariant) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                } else null
+                            )
+                        }
+                    }
+                }
+
+                if (downloadingIndicVariant != null && downloadingIndicVariant != selectedIndicVariant) {
+                    Text(
+                        text = "Downloading ${downloadingIndicVariant.displayName} (${downloadingIndicVariant.code})...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.primary
+                    )
+                }
+            }
 
             when {
                 isDownloading -> {
@@ -698,4 +891,249 @@ private fun WhisperLanguagePickerDialog(
             }
         }
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun IndicVariantPickerBottomSheet(
+    selectedVariant: IndicConformerVariant,
+    downloadedVariants: Set<IndicConformerVariant>,
+    downloadingVariant: IndicConformerVariant?,
+    isAnyDownloading: Boolean,
+    onSelectVariant: (IndicConformerVariant) -> Unit,
+    onDownloadVariant: (IndicConformerVariant) -> Unit,
+    onDeleteVariant: (IndicConformerVariant) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = AppTheme.colors
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    val filteredVariants = remember(searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            IndicConformerVariant.entries
+        } else {
+            IndicConformerVariant.entries.filter { variant ->
+                variant.displayName.lowercase().contains(q) ||
+                    variant.nativeName.lowercase().contains(q) ||
+                    variant.code.lowercase().contains(q)
+            }
+        }
+    }
+
+    val downloadedList = remember(filteredVariants, downloadedVariants) {
+        filteredVariants.filter { it in downloadedVariants }.sortedBy { it.displayName }
+    }
+    val availableList = remember(filteredVariants, downloadedVariants) {
+        filteredVariants.filter { it !in downloadedVariants }.sortedBy { it.displayName }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Spacing.SpaceMd)
+                .padding(bottom = Spacing.SpaceLg),
+            verticalArrangement = Arrangement.spacedBy(Spacing.SpaceSm)
+        ) {
+            Text(
+                text = "IndicConformer Languages (22)",
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                color = colors.textPrimary,
+                fontWeight = FontWeight.Bold
+            )
+
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = {
+                    Text(
+                        text = "Search 22 Indian languages...",
+                        color = colors.textSecondary
+                    )
+                },
+                singleLine = true,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = colors.textSecondary
+                    )
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear",
+                                tint = colors.textSecondary
+                            )
+                        }
+                    }
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = colors.primary,
+                    unfocusedBorderColor = colors.border,
+                    focusedTextColor = colors.textPrimary,
+                    unfocusedTextColor = colors.textPrimary
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (downloadedList.isEmpty() && availableList.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No matching languages",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (downloadedList.isNotEmpty()) {
+                        item(key = "header_downloaded") {
+                            Text(
+                                text = "Downloaded",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                            )
+                        }
+                        items(downloadedList, key = { "dl_${it.code}" }) { variant ->
+                            val isActive = variant == selectedVariant
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(Radius.RadiusSm))
+                                    .background(
+                                        if (isActive) colors.primaryContainer.copy(alpha = 0.4f)
+                                        else colors.secondaryBackground.copy(alpha = 0.6f)
+                                    )
+                                    .clickable { onSelectVariant(variant) }
+                                    .padding(horizontal = Spacing.SpaceMd, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)
+                                    ) {
+                                        Text(
+                                            text = "${variant.displayName} (${variant.code})",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (isActive) colors.primary else colors.textPrimary,
+                                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium
+                                        )
+                                        if (isActive) {
+                                            Surface(
+                                                color = colors.primary.copy(alpha = 0.16f),
+                                                shape = RoundedCornerShape(Radius.RadiusPill)
+                                            ) {
+                                                Text(
+                                                    text = "Active",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = colors.primary,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (variant.nativeName.isNotBlank() && variant.nativeName != variant.displayName) {
+                                        Text(
+                                            text = variant.nativeName,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary
+                                        )
+                                    }
+                                }
+
+                                IconButton(onClick = { onDeleteVariant(variant) }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "Delete ${variant.displayName}",
+                                        tint = colors.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (availableList.isNotEmpty()) {
+                        item(key = "header_available") {
+                            Text(
+                                text = "Available to Download",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.textSecondary,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                            )
+                        }
+                        items(availableList, key = { "avail_${it.code}" }) { variant ->
+                            val isVariantDownloading = downloadingVariant == variant
+                            val sizeMb = formatModelSizeMb(
+                                variant.modelFileSpec.expectedSizeBytes + IndicConformerVariant.TOKENS_FILE_SPEC.expectedSizeBytes
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(Radius.RadiusSm))
+                                    .background(colors.secondaryBackground.copy(alpha = 0.4f))
+                                    .padding(horizontal = Spacing.SpaceMd, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${variant.displayName} (${variant.code})",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.textPrimary,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    val sub = if (variant.nativeName.isNotBlank() && variant.nativeName != variant.displayName) {
+                                        "${variant.nativeName} · $sizeMb"
+                                    } else {
+                                        sizeMb
+                                    }
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary
+                                    )
+                                }
+
+                                TextButton(
+                                    onClick = { onDownloadVariant(variant) },
+                                    enabled = !isAnyDownloading
+                                ) {
+                                    Text(
+                                        text = if (isVariantDownloading) "Downloading..." else "Download",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (!isAnyDownloading) colors.primary else colors.textSecondary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

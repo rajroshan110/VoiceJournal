@@ -2,8 +2,12 @@ package dev.voicejournal.transcription
 
 import android.content.Context
 import android.util.Log
+import dev.voicejournal.transcription.engine.SherpaHinglishEngine
+import dev.voicejournal.transcription.engine.SherpaIndicConformerEngine
 import dev.voicejournal.transcription.engine.SherpaParakeetEngine
+import dev.voicejournal.transcription.engine.SherpaSenseVoiceEngine
 import dev.voicejournal.transcription.engine.WhisperEngine
+import dev.voicejournal.transcription.model.IndicConformerVariant
 import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.transcription.model.WhisperLanguage
 import io.mockk.every
@@ -47,7 +51,7 @@ class WhisperModelIntegrityTest {
     @Test
     fun testModelSpecConstantsAndLookup() {
         val sha256Regex = Regex("^[0-9a-f]{64}$")
-        assertEquals(3, SttModelSpec.entries.size)
+        assertEquals(5, SttModelSpec.entries.size)
 
         val parakeet = SttModelSpec.PARAKEET_ULTRA
         assertEquals("parakeet-ultra-v3", parakeet.id)
@@ -61,25 +65,36 @@ class WhisperModelIntegrityTest {
             assertTrue("Expected 64-char hex SHA-256 for ${fileSpec.fileName}", sha256Regex.matches(sha!!))
         }
 
-        val indicConformer = SttModelSpec.INDIC_CONFORMER_HI
-        assertEquals("indicconformer-hi-int8", indicConformer.id)
-        assertEquals("IndicConformer Hindi (AI4Bharat)", indicConformer.displayName)
+        val indicConformer = SttModelSpec.INDIC_CONFORMER
+        assertEquals("indicconformer", indicConformer.id)
+        assertEquals("IndicConformer (22 Indian Langs)", indicConformer.displayName)
         assertEquals(197_745_441L, indicConformer.sizeBytes)
-        assertEquals("1.0-indicconformer-hi-int8", indicConformer.version)
-        val modelFile = indicConformer.files.firstOrNull { it.fileName == "model.int8-matmul.onnx" }
-        assertNotNull(modelFile)
-        assertEquals(197_677_836L, modelFile?.expectedSizeBytes)
-        assertEquals(
-            "0782be8f731c97cb212d5416390e5c8129afec56ae0b2a785cb641cb13d12575",
-            modelFile?.sha256
-        )
-        val tokensFile = indicConformer.files.firstOrNull { it.fileName == "tokens.txt" }
-        assertNotNull(tokensFile)
-        assertEquals(67_605L, tokensFile?.expectedSizeBytes)
-        assertEquals(
-            "ee60967630213f31951817ac8b402b92ec18cce80718a24a49b388e56672dfb2",
-            tokensFile?.sha256
-        )
+        assertEquals("1.0-indicconformer-int8", indicConformer.version)
+        assertTrue(indicConformer.files.isEmpty())
+
+        val hinglishSwift = SttModelSpec.HINGLISH_SWIFT
+        assertEquals("hinglish-swift", hinglishSwift.id)
+        assertEquals("Oriserve Hinglish (Swift)", hinglishSwift.displayName)
+        assertEquals(160_719_803L, hinglishSwift.sizeBytes)
+        assertEquals("1.0-hinglish-swift", hinglishSwift.version)
+        assertEquals(3, hinglishSwift.files.size)
+        hinglishSwift.files.forEach { fileSpec ->
+            val sha = fileSpec.sha256
+            assertNotNull("Expected SHA-256 for ${fileSpec.fileName}", sha)
+            assertTrue("Expected 64-char hex SHA-256 for ${fileSpec.fileName}", sha256Regex.matches(sha!!))
+        }
+
+        val senseVoice = SttModelSpec.SENSE_VOICE
+        assertEquals("sensevoice-small-int8", senseVoice.id)
+        assertEquals("SenseVoiceSmall (INT8)", senseVoice.displayName)
+        assertEquals(239_549_735L, senseVoice.sizeBytes)
+        assertEquals("1.0-sensevoice-int8", senseVoice.version)
+        assertEquals(2, senseVoice.files.size)
+        senseVoice.files.forEach { fileSpec ->
+            val sha = fileSpec.sha256
+            assertNotNull("Expected SHA-256 for ${fileSpec.fileName}", sha)
+            assertTrue("Expected 64-char hex SHA-256 for ${fileSpec.fileName}", sha256Regex.matches(sha!!))
+        }
 
         val whisperSmall = SttModelSpec.WHISPER_SMALL
         assertEquals("whisper-small-q8_0", whisperSmall.id)
@@ -88,12 +103,15 @@ class WhisperModelIntegrityTest {
         assertEquals("1.0-small-q8_0", whisperSmall.version)
         assertTrue(whisperSmall.files.isNotEmpty())
         assertNotNull(whisperSmall.sha256)
-        assertTrue(sha256Regex.matches(whisperSmall.sha256!!))
+        assertTrue(sha256Regex.matches(whisperSmall.sha256))
 
         assertEquals(parakeet, SttModelSpec.fromId("parakeet-ultra-v3"))
         assertEquals(parakeet, SttModelSpec.fromId("  PARAKEET-ULTRA-V3 "))
+        assertEquals(indicConformer, SttModelSpec.fromId("indicconformer"))
         assertEquals(indicConformer, SttModelSpec.fromId("indicconformer-hi-int8"))
         assertEquals(indicConformer, SttModelSpec.fromId("  INDICCONFORMER-HI-INT8 "))
+        assertEquals(hinglishSwift, SttModelSpec.fromId("hinglish-swift"))
+        assertEquals(senseVoice, SttModelSpec.fromId("sensevoice-small-int8"))
         assertEquals(whisperSmall, SttModelSpec.fromId("whisper-small-q8_0"))
         assertEquals(whisperSmall, SttModelSpec.fromId("WHISPER-SMALL-Q8_0"))
         assertNull(SttModelSpec.fromId(null))
@@ -103,6 +121,55 @@ class WhisperModelIntegrityTest {
         assertNull(SttModelSpec.fromId("small-q5_1"))
         assertNull(SttModelSpec.fromId("large-v3-turbo-q5_0"))
         assertNull(SttModelSpec.fromId("ggml-base-q5_1"))
+    }
+
+    @Test
+    fun testIndicConformerVariantCatalogAndHashes() {
+        val sha256Regex = Regex("^[0-9a-f]{64}$")
+        val variants = IndicConformerVariant.entries
+        assertEquals(22, variants.size)
+        assertEquals(22, variants.map { it.code }.toSet().size)
+
+        val tokensSpec = IndicConformerVariant.TOKENS_FILE_SPEC
+        assertEquals(67_605L, tokensSpec.expectedSizeBytes)
+        assertEquals(
+            "ee60967630213f31951817ac8b402b92ec18cce80718a24a49b388e56672dfb2",
+            tokensSpec.sha256
+        )
+
+        variants.forEach { variant ->
+            assertTrue("Expected non-blank code", variant.code.isNotBlank())
+            assertTrue("Expected non-blank displayName for ${variant.code}", variant.displayName.isNotBlank())
+            assertTrue("Expected non-blank nativeName for ${variant.code}", variant.nativeName.isNotBlank())
+            val spec = variant.modelFileSpec
+            assertTrue("Expected valid size for ${variant.code}", spec.expectedSizeBytes > 100_000_000L)
+            val sha = spec.sha256
+            assertNotNull("Expected SHA-256 for ${variant.code}", sha)
+            assertTrue("Expected 64-char hex SHA-256 for ${variant.code}", sha256Regex.matches(sha!!))
+            assertTrue("Expected HTTPS url for ${variant.code}", spec.downloadUrl.startsWith("https://"))
+        }
+
+        assertEquals(IndicConformerVariant.HI, IndicConformerVariant.fromCode("hi"))
+        assertEquals(IndicConformerVariant.TA, IndicConformerVariant.fromCode("ta"))
+        assertEquals(IndicConformerVariant.MR, IndicConformerVariant.fromCode("  MR "))
+        assertEquals(IndicConformerVariant.HI, IndicConformerVariant.fromCode(null))
+        assertEquals(IndicConformerVariant.HI, IndicConformerVariant.fromCode("xx-unknown"))
+    }
+
+    @Test
+    fun testSherpaIndicConformerDevanagariPunctuation() {
+        assertEquals(
+            "क्या हाल है?",
+            SherpaIndicConformerEngine.formatIndicUtterance("क्या हाल है", "hi")
+        )
+        assertEquals(
+            "आप कब आ रहे हैं?",
+            SherpaIndicConformerEngine.formatIndicUtterance("आप कब आ रहे हैं", "hi")
+        )
+        assertEquals(
+            "आज मौसम अच्छा है।",
+            SherpaIndicConformerEngine.formatIndicUtterance("आज मौसम अच्छा है", "hi")
+        )
     }
 
     @Test
@@ -415,6 +482,41 @@ class WhisperModelIntegrityTest {
         }
         assertThrows(SecurityException::class.java) {
             SherpaParakeetEngine.resolveRedirectUrl(currentUrl, "file:///etc/passwd")
+        }
+    }
+
+    @Test
+    fun testSherpaSenseVoiceAndHinglishRedirectUrlResolution() {
+        val senseVoiceUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx"
+        assertEquals(
+            "https://huggingface.co/cdn-lfs/model.int8.onnx",
+            SherpaSenseVoiceEngine.resolveRedirectUrl(senseVoiceUrl, "/cdn-lfs/model.int8.onnx")
+        )
+        assertTrue(
+            SherpaSenseVoiceEngine.resolveRedirectUrl(senseVoiceUrl, "HTTPS://cdn.huggingface.co/model.int8.onnx")
+                .lowercase().startsWith("https://")
+        )
+        assertThrows(SecurityException::class.java) {
+            SherpaSenseVoiceEngine.resolveRedirectUrl(senseVoiceUrl, "http://insecure.example.com/model.int8.onnx")
+        }
+        assertThrows(SecurityException::class.java) {
+            SherpaSenseVoiceEngine.resolveRedirectUrl(senseVoiceUrl, "file:///etc/passwd")
+        }
+
+        val hinglishUrl = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/main/hi-hinglish-swift/encoder.int8.onnx"
+        assertEquals(
+            "https://huggingface.co/cdn-lfs/encoder.int8.onnx",
+            SherpaHinglishEngine.resolveRedirectUrl(hinglishUrl, "/cdn-lfs/encoder.int8.onnx")
+        )
+        assertTrue(
+            SherpaHinglishEngine.resolveRedirectUrl(hinglishUrl, "HTTPS://cdn.huggingface.co/encoder.int8.onnx")
+                .lowercase().startsWith("https://")
+        )
+        assertThrows(SecurityException::class.java) {
+            SherpaHinglishEngine.resolveRedirectUrl(hinglishUrl, "http://insecure.example.com/encoder.int8.onnx")
+        }
+        assertThrows(SecurityException::class.java) {
+            SherpaHinglishEngine.resolveRedirectUrl(hinglishUrl, "file:///etc/passwd")
         }
     }
 }

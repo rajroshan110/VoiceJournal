@@ -79,7 +79,12 @@ class SettingsViewModelTest {
             smallResults.any { it.id == "whisper_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
         )
 
-        listOf("indic", "ai4bharat", "bhashini", "hindi").forEach { query ->
+        listOf(
+            "indic", "ai4bharat", "bhashini", "hindi",
+            "sensevoice", "hinglish", "oriserve", "romanized",
+            "tamil", "marathi", "bengali", "telugu",
+            "chinese", "japanese", "korean"
+        ).forEach { query ->
             val results = SettingRegistry.search(query)
             assertTrue(
                 "Expected whisper_model in '$query' search results",
