@@ -277,8 +277,8 @@ class UserPreferencesManagerTest {
         manager.setWhisperModel("parakeet-ultra-v3")
         assertEquals("parakeet-ultra-v3", manager.whisperModel.first())
 
-        manager.setWhisperModel("whisper-small-q8_0")
-        assertEquals("whisper-small-q8_0", manager.whisperModel.first())
+        manager.setWhisperModel("omnilingual-asr-300m-ctc")
+        assertEquals("omnilingual-asr-300m-ctc", manager.whisperModel.first())
     }
 
     @Test

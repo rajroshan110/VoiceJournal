@@ -1,21 +1,12 @@
 package dev.voicejournal.transcription
 
-import android.content.Context
-import android.util.Log
 import dev.voicejournal.transcription.engine.SherpaHinglishEngine
 import dev.voicejournal.transcription.engine.SherpaIndicConformerEngine
+import dev.voicejournal.transcription.engine.SherpaOmnilingualEngine
 import dev.voicejournal.transcription.engine.SherpaParakeetEngine
 import dev.voicejournal.transcription.engine.SherpaSenseVoiceEngine
-import dev.voicejournal.transcription.engine.WhisperEngine
 import dev.voicejournal.transcription.model.IndicConformerVariant
 import dev.voicejournal.transcription.model.SttModelSpec
-import dev.voicejournal.transcription.model.WhisperLanguage
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.mockkStatic
-import io.mockk.unmockkStatic
-import io.mockk.verify
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -25,9 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.ByteArrayInputStream
 import java.io.File
-import java.net.HttpURLConnection
 import java.security.MessageDigest
 
 class WhisperModelIntegrityTest {
@@ -96,14 +85,19 @@ class WhisperModelIntegrityTest {
             assertTrue("Expected 64-char hex SHA-256 for ${fileSpec.fileName}", sha256Regex.matches(sha!!))
         }
 
-        val whisperSmall = SttModelSpec.WHISPER_SMALL
-        assertEquals("whisper-small-q8_0", whisperSmall.id)
-        assertEquals("Whisper Small (Hindi & Global)", whisperSmall.displayName)
-        assertEquals(264_464_607L, whisperSmall.sizeBytes)
-        assertEquals("1.0-small-q8_0", whisperSmall.version)
-        assertTrue(whisperSmall.files.isNotEmpty())
-        assertNotNull(whisperSmall.sha256)
-        assertTrue(sha256Regex.matches(whisperSmall.sha256))
+        val omnilingual = SttModelSpec.OMNILINGUAL_ASR
+        assertEquals("omnilingual-asr-300m-ctc", omnilingual.id)
+        assertEquals("Meta Omnilingual ASR (1,600+ Langs)", omnilingual.displayName)
+        assertEquals("Fast global speech recognition across 1,600+ languages", omnilingual.subtitle)
+        assertEquals(365_438_543L, omnilingual.sizeBytes)
+        assertEquals("1.0-omnilingual-300m-ctc-int8", omnilingual.version)
+        assertEquals("omnilingual-asr-300m-ctc", omnilingual.relativeDir)
+        assertEquals(2, omnilingual.files.size)
+        omnilingual.files.forEach { fileSpec ->
+            val sha = fileSpec.sha256
+            assertNotNull("Expected SHA-256 for ${fileSpec.fileName}", sha)
+            assertTrue("Expected 64-char hex SHA-256 for ${fileSpec.fileName}", sha256Regex.matches(sha!!))
+        }
 
         assertEquals(parakeet, SttModelSpec.fromId("parakeet-ultra-v3"))
         assertEquals(parakeet, SttModelSpec.fromId("  PARAKEET-ULTRA-V3 "))
@@ -112,8 +106,11 @@ class WhisperModelIntegrityTest {
         assertEquals(indicConformer, SttModelSpec.fromId("  INDICCONFORMER-HI-INT8 "))
         assertEquals(hinglishSwift, SttModelSpec.fromId("hinglish-swift"))
         assertEquals(senseVoice, SttModelSpec.fromId("sensevoice-small-int8"))
-        assertEquals(whisperSmall, SttModelSpec.fromId("whisper-small-q8_0"))
-        assertEquals(whisperSmall, SttModelSpec.fromId("WHISPER-SMALL-Q8_0"))
+        assertEquals(omnilingual, SttModelSpec.fromId("omnilingual-asr-300m-ctc"))
+        assertEquals(omnilingual, SttModelSpec.fromId("  OMNILINGUAL-ASR-300M-CTC "))
+        // Legacy Whisper Small ID migrates to Meta Omnilingual ASR
+        assertEquals(omnilingual, SttModelSpec.fromId("whisper-small-q8_0"))
+        assertEquals(omnilingual, SttModelSpec.fromId("WHISPER-SMALL-Q8_0"))
         assertNull(SttModelSpec.fromId(null))
         assertNull(SttModelSpec.fromId(""))
         assertNull(SttModelSpec.fromId("   "))
@@ -173,102 +170,6 @@ class WhisperModelIntegrityTest {
     }
 
     @Test
-    fun testWhisperLanguageIndicConformerSupport() {
-        assertTrue(WhisperLanguage.isIndicConformerSupported("auto"))
-        assertTrue(WhisperLanguage.isIndicConformerSupported(null))
-        assertTrue(WhisperLanguage.isIndicConformerSupported("hi"))
-        assertTrue(WhisperLanguage.isIndicConformerSupported("hi-IN"))
-        assertFalse(WhisperLanguage.isIndicConformerSupported("en"))
-        assertFalse(WhisperLanguage.isIndicConformerSupported("fr"))
-        assertFalse(WhisperLanguage.isIndicConformerSupported("ja"))
-    }
-
-    @Test
-    fun testWhisperLanguageParakeetSupport() {
-        assertTrue(WhisperLanguage.isParakeetSupported("auto"))
-        assertTrue(WhisperLanguage.isParakeetSupported(null))
-        assertTrue(WhisperLanguage.isParakeetSupported("en"))
-        assertTrue(WhisperLanguage.isParakeetSupported("EN-US"))
-        assertTrue(WhisperLanguage.isParakeetSupported("fr"))
-        assertTrue(WhisperLanguage.isParakeetSupported("de"))
-        assertTrue(WhisperLanguage.isParakeetSupported("es"))
-        assertFalse(WhisperLanguage.isParakeetSupported("hi"))
-        assertFalse(WhisperLanguage.isParakeetSupported("hi-IN"))
-        assertFalse(WhisperLanguage.isParakeetSupported("ja"))
-        assertFalse(WhisperLanguage.isParakeetSupported("zh"))
-        assertFalse(WhisperLanguage.isParakeetSupported("ar"))
-    }
-
-    @Test
-    fun testWhisperLanguageCatalogAndLookup() {
-        val all = WhisperLanguage.ALL
-        assertTrue(all.size > 50)
-        assertEquals(WhisperLanguage.AUTO, all[0])
-        assertEquals(WhisperLanguage.ENGLISH, all[1])
-        assertEquals(WhisperLanguage.HINDI, all[2])
-
-        val remaining = all.drop(3)
-        assertEquals(remaining.sortedBy { it.displayName }, remaining)
-
-        assertEquals(WhisperLanguage.HINDI, WhisperLanguage.findByCode("hi"))
-        assertEquals(WhisperLanguage.ENGLISH, WhisperLanguage.findByCode("en"))
-        assertEquals(WhisperLanguage.AUTO, WhisperLanguage.findByCode("auto"))
-        assertEquals(WhisperLanguage.HINDI, WhisperLanguage.findByCode("hi-IN"))
-        assertEquals(WhisperLanguage.ENGLISH, WhisperLanguage.findByCode("  EN_US "))
-
-        val spanish = WhisperLanguage.findByCode("es")
-        assertNotNull(spanish)
-        assertEquals("es", spanish?.code)
-        assertEquals("Spanish", spanish?.displayName)
-
-        assertNull(WhisperLanguage.findByCode(null))
-        assertNull(WhisperLanguage.findByCode("  "))
-        assertNull(WhisperLanguage.findByCode("xx-unknown"))
-
-        assertEquals(WhisperLanguage.HINDI, WhisperLanguage.fromCode("hi"))
-        assertEquals(WhisperLanguage.HINDI, WhisperLanguage.fromCode("hi-IN"))
-        assertEquals(WhisperLanguage.AUTO, WhisperLanguage.fromCode("xx-unknown"))
-        assertEquals(WhisperLanguage.AUTO, WhisperLanguage.fromCode(null))
-    }
-
-    @Test
-    fun testLegacyModelFilesAreCleanedOnEngineInit() {
-        mockkStatic(Log::class)
-        every { Log.d(any(), any()) } returns 0
-        every { Log.e(any(), any()) } returns 0
-        every { Log.e(any(), any(), any()) } returns 0
-
-        try {
-            val filesDir = tempFolder.newFolder("legacy_cleanup_files")
-            val modelsDir = File(filesDir, "models").apply { mkdirs() }
-            val legacyFiles = listOf(
-                "ggml-base-q5_1.bin",
-                "ggml-base-q5_1.bin.tmp",
-                "ggml-small-q5_1.bin",
-                "ggml-small-q5_1.bin.tmp",
-                "ggml-large-v3-turbo-q5_0.bin",
-                "ggml-large-v3-turbo-q5_0.bin.tmp"
-            ).map { name -> File(modelsDir, name).apply { writeText("legacy-$name") } }
-            val currentSmall = File(modelsDir, SttModelSpec.WHISPER_SMALL.fileName).apply {
-                writeText("keep-me")
-            }
-
-            val context = mockk<Context>(relaxed = true) {
-                every { this@mockk.filesDir } returns filesDir
-            }
-
-            WhisperEngine(context)
-
-            legacyFiles.forEach { legacyFile ->
-                assertFalse("Expected ${legacyFile.name} to be deleted", legacyFile.exists())
-            }
-            assertTrue(currentSmall.exists())
-        } finally {
-            unmockkStatic(Log::class)
-        }
-    }
-
-    @Test
     fun testValidModelSha256Verification() {
         val sampleFile = tempFolder.newFile("sample_model.bin")
         val sampleData = "Whisper GGML Q5_1 Model Binary Verification Content".toByteArray()
@@ -285,19 +186,20 @@ class WhisperModelIntegrityTest {
     @Test
     fun testCorruptedModelFailsVerificationAndIsRejected() {
         val modelsDir = tempFolder.newFolder("models")
-        val spec = SttModelSpec.WHISPER_SMALL
-        val prodModel = File(modelsDir, spec.fileName)
+        val spec = SttModelSpec.OMNILINGUAL_ASR
+        val fileSpec = spec.files.first()
+        val prodModel = File(modelsDir, fileSpec.fileName)
         val initialProdBytes = "Valid Previous Production Model".toByteArray()
         prodModel.writeBytes(initialProdBytes)
 
-        val tempDownload = File(modelsDir, "${spec.fileName}.tmp")
+        val tempDownload = File(modelsDir, "${fileSpec.fileName}.tmp")
         val corruptBytes = "Corrupted / Tampered Model Content".toByteArray()
         tempDownload.writeBytes(corruptBytes)
 
         val computedSha = calculateSha256(tempDownload)
-        assertFalse(computedSha == spec.sha256)
+        assertFalse(computedSha == fileSpec.sha256)
 
-        val isVerified = (computedSha == spec.sha256)
+        val isVerified = (computedSha == fileSpec.sha256)
         if (!isVerified) {
             tempDownload.delete()
         }
@@ -310,9 +212,10 @@ class WhisperModelIntegrityTest {
     @Test
     fun testAtomicPromotionOnVerifiedModel() {
         val modelsDir = tempFolder.newFolder("models_promote")
-        val spec = SttModelSpec.WHISPER_SMALL
-        val prodModel = File(modelsDir, spec.fileName)
-        val tempDownload = File(modelsDir, "${spec.fileName}.tmp")
+        val spec = SttModelSpec.OMNILINGUAL_ASR
+        val fileSpec = spec.files.first()
+        val prodModel = File(modelsDir, fileSpec.fileName)
+        val tempDownload = File(modelsDir, "${fileSpec.fileName}.tmp")
 
         val validBytes = "Verified Model Payload".toByteArray()
         tempDownload.writeBytes(validBytes)
@@ -333,138 +236,41 @@ class WhisperModelIntegrityTest {
     }
 
     @Test
-    fun testRedirectUrlResolutionAndHttpsVerification() {
-        val currentUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin"
+    fun testSherpaOmnilingualFormattingAndSegmentation() {
+        val formatted = SherpaOmnilingualEngine.formatOmnilingualChunks(
+            listOf("hello world", "  how are you  ", "")
+        )
+        assertTrue(formatted.contains("hello world"))
+        assertTrue(formatted.contains("how are you"))
+        assertEquals("", SherpaOmnilingualEngine.formatOmnilingualChunks(listOf("", "   ")))
 
-        // 1. Relative redirect resolution
-        val relativeRedirect = "/cdn-lfs/ggml-small-q5_1.bin"
-        val resolved = WhisperEngine.resolveRedirectUrl(currentUrl, relativeRedirect)
-        assertEquals("https://huggingface.co/cdn-lfs/ggml-small-q5_1.bin", resolved)
-        assertTrue(resolved.startsWith("https://"))
+        val emptySegments = SherpaOmnilingualEngine.segmentAudioByPauses(FloatArray(0))
+        assertTrue(emptySegments.isEmpty())
 
-        // 2. Sibling relative redirect resolution
-        val siblingRedirect = "ggml-small-q5_1-mirror.bin"
-        val resolvedSibling = WhisperEngine.resolveRedirectUrl(currentUrl, siblingRedirect)
-        assertEquals("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1-mirror.bin", resolvedSibling)
-        assertTrue(resolvedSibling.startsWith("https://"))
-
-        // 3. Absolute HTTPS redirect resolution (case-insensitive scheme)
-        val absoluteHttpsRedirect = "HTTPS://cdn.huggingface.co/model.bin"
-        val resolvedAbsolute = WhisperEngine.resolveRedirectUrl(currentUrl, absoluteHttpsRedirect)
-        assertEquals("https://cdn.huggingface.co/model.bin", resolvedAbsolute.lowercase())
-        assertTrue(java.net.URL(resolvedAbsolute).protocol.equals("https", ignoreCase = true))
-
-        // 4. Insecure HTTP redirect (including mixed-case) must throw SecurityException
-        val insecureRedirect = "http://insecure-cdn.com/model.bin"
-        assertThrows(SecurityException::class.java) {
-            WhisperEngine.resolveRedirectUrl(currentUrl, insecureRedirect)
-        }
-        assertThrows(SecurityException::class.java) {
-            WhisperEngine.resolveRedirectUrl(currentUrl, "HTTP://insecure-cdn.com/model.bin")
-        }
-
-        // 5. Insecure non-HTTPS schemes (e.g. file:, ftp:) must throw SecurityException
-        assertThrows(SecurityException::class.java) {
-            WhisperEngine.resolveRedirectUrl(currentUrl, "file:///etc/passwd")
-        }
-        assertThrows(SecurityException::class.java) {
-            WhisperEngine.resolveRedirectUrl(currentUrl, "ftp://example.com/model.bin")
-        }
+        val fiveSecondsSpeech = FloatArray(16_000 * 5) { 0.05f }
+        val segments = SherpaOmnilingualEngine.segmentAudioByPauses(fiveSecondsSpeech)
+        assertTrue("Expected at least one audio segment for 5s speech", segments.isNotEmpty())
+        assertEquals(0, segments.first().first)
+        assertEquals(fiveSecondsSpeech.size - 1, segments.last().last)
     }
 
     @Test
-    fun testEnsureModelDownloadedDisablesAutoRedirectsAndBlocksHttpRedirect() = runBlocking {
-        mockkStatic(Log::class)
-        every { Log.d(any(), any()) } returns 0
-        every { Log.e(any(), any()) } returns 0
-        every { Log.e(any(), any(), any()) } returns 0
-
-        try {
-            val filesDir = tempFolder.newFolder("files")
-            val context = mockk<Context>(relaxed = true) {
-                every { this@mockk.filesDir } returns filesDir
-            }
-            val engine = WhisperEngine(context)
-
-            val connections = mutableListOf<HttpURLConnection>()
-            engine.connectionFactory = { _ ->
-                mockk<HttpURLConnection>(relaxed = true) {
-                    every { responseCode } returns HttpURLConnection.HTTP_MOVED_TEMP
-                    every { getHeaderField("Location") } returns "http://insecure.example.com/model.bin"
-                }.also { connections.add(it) }
-            }
-
-            val result = engine.ensureModelDownloaded(SttModelSpec.WHISPER_SMALL)
-
-            assertFalse(result)
-            assertTrue(connections.isNotEmpty())
-            connections.forEach { conn ->
-                verify { conn.instanceFollowRedirects = false }
-            }
-        } finally {
-            unmockkStatic(Log::class)
+    fun testSherpaOmnilingualRedirectUrlResolutionAndHttpsVerification() {
+        val omnilingualUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12/resolve/main/model.int8.onnx"
+        assertEquals(
+            "https://huggingface.co/cdn-lfs/model.int8.onnx",
+            SherpaOmnilingualEngine.resolveRedirectUrl(omnilingualUrl, "/cdn-lfs/model.int8.onnx")
+        )
+        assertTrue(
+            SherpaOmnilingualEngine.resolveRedirectUrl(omnilingualUrl, "HTTPS://cdn.huggingface.co/model.int8.onnx")
+                .lowercase().startsWith("https://")
+        )
+        assertThrows(SecurityException::class.java) {
+            SherpaOmnilingualEngine.resolveRedirectUrl(omnilingualUrl, "http://insecure.example.com/model.int8.onnx")
         }
-    }
-
-    @Test
-    fun testEnsureModelDownloadedFollowsHttpsRedirectsWithManualRedirectDisabled() = runBlocking {
-        mockkStatic(Log::class)
-        every { Log.d(any(), any()) } returns 0
-        every { Log.e(any(), any()) } returns 0
-        every { Log.e(any(), any(), any()) } returns 0
-
-        try {
-            val filesDir = tempFolder.newFolder("files_https")
-            val context = mockk<Context>(relaxed = true) {
-                every { this@mockk.filesDir } returns filesDir
-            }
-            val engine = WhisperEngine(context)
-
-            val requestedUrls = mutableListOf<String>()
-            val connections = mutableListOf<HttpURLConnection>()
-            engine.connectionFactory = { url ->
-                val urlStr = url.toString()
-                requestedUrls.add(urlStr)
-                val conn = if (requestedUrls.size == 1) {
-                    mockk<HttpURLConnection>(relaxed = true) {
-                        every { responseCode } returns HttpURLConnection.HTTP_MOVED_PERM
-                        every { getHeaderField("Location") } returns "HTTPS://cdn.huggingface.co/verified-model.bin"
-                    }
-                } else {
-                    mockk<HttpURLConnection>(relaxed = true) {
-                        every { responseCode } returns HttpURLConnection.HTTP_OK
-                        every { contentLengthLong } returns 4L
-                        every { inputStream } returns ByteArrayInputStream(byteArrayOf(1, 2, 3, 4))
-                    }
-                }
-                connections.add(conn)
-                conn
-            }
-
-            // Fails size/hash check after following HTTPS redirect, proving redirect happened safely
-            val result = engine.ensureModelDownloaded(SttModelSpec.WHISPER_SMALL)
-
-            assertFalse(result)
-            assertTrue(requestedUrls.any { it.equals("https://cdn.huggingface.co/verified-model.bin", ignoreCase = true) })
-            connections.forEach { conn ->
-                verify { conn.instanceFollowRedirects = false }
-            }
-        } finally {
-            unmockkStatic(Log::class)
+        assertThrows(SecurityException::class.java) {
+            SherpaOmnilingualEngine.resolveRedirectUrl(omnilingualUrl, "file:///etc/passwd")
         }
-    }
-
-    @Test
-    fun testThreadSchedulingClampRange() {
-        assertEquals(2, WhisperEngine.calculateNumThreads(0))
-        assertEquals(2, WhisperEngine.calculateNumThreads(1))
-        assertEquals(2, WhisperEngine.calculateNumThreads(2))
-        assertEquals(3, WhisperEngine.calculateNumThreads(3))
-        assertEquals(4, WhisperEngine.calculateNumThreads(4))
-        assertEquals(5, WhisperEngine.calculateNumThreads(5))
-        assertEquals(6, WhisperEngine.calculateNumThreads(6))
-        assertEquals(6, WhisperEngine.calculateNumThreads(8))
-        assertEquals(6, WhisperEngine.calculateNumThreads(16))
     }
 
     @Test

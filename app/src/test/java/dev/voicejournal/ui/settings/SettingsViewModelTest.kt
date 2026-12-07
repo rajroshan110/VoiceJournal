@@ -1,5 +1,8 @@
 package dev.voicejournal.ui.settings
 
+import dev.voicejournal.transcription.model.IndicConformerVariant
+import dev.voicejournal.transcription.model.SttModelSpec
+import dev.voicejournal.ui.notedetail.NoteDetailUiState
 import dev.voicejournal.ui.settings.model.SettingRegistry
 import dev.voicejournal.ui.settings.model.SettingsSubScreen
 import org.junit.Assert.assertEquals
@@ -32,12 +35,7 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun settingRegistry_transcriptionModelsAndLanguageSearch_returnsTranscriptionModelsItems() {
-        val languageResults = SettingRegistry.search("language")
-        val langItem = languageResults.firstOrNull { it.id == "transcription_language" }
-        assertTrue("Expected transcription_language in language search results", langItem != null)
-        assertEquals(SettingsSubScreen.TRANSCRIPTION_MODELS, langItem?.targetSubScreen)
-
+    fun settingRegistry_transcriptionModelsSearch_returnsTranscriptionModelsItems() {
         val parakeetResults = SettingRegistry.search("parakeet")
         val parakeetModelItem = parakeetResults.firstOrNull { it.id == "whisper_model" }
         assertTrue("Expected whisper_model in parakeet search results", parakeetModelItem != null)
@@ -47,10 +45,6 @@ class SettingsViewModelTest {
         assertTrue(
             "Expected whisper_model in hindi search results",
             hindiResults.any { it.id == "whisper_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
-        )
-        assertTrue(
-            "Expected transcription_language in hindi search results",
-            hindiResults.any { it.id == "transcription_language" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
         )
 
         val vadResults = SettingRegistry.search("vad")
@@ -68,20 +62,17 @@ class SettingsViewModelTest {
             "Expected speech_to_text_enabled in voice transcription search results",
             voiceTranscriptionResults.any { it.id == "speech_to_text_enabled" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
         )
-        assertTrue(
-            "Expected transcription_language in voice transcription search results",
-            voiceTranscriptionResults.any { it.id == "transcription_language" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
-        )
 
-        val smallResults = SettingRegistry.search("Whisper Small")
+        val omnilingualResults = SettingRegistry.search("Omnilingual")
         assertTrue(
-            "Expected whisper_model in Whisper Small search results",
-            smallResults.any { it.id == "whisper_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
+            "Expected whisper_model in Omnilingual search results",
+            omnilingualResults.any { it.id == "whisper_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
         )
 
         listOf(
             "indic", "ai4bharat", "bhashini", "hindi",
             "sensevoice", "hinglish", "oriserve", "romanized",
+            "omnilingual", "meta", "1600", "global", "arabic",
             "tamil", "marathi", "bengali", "telugu",
             "chinese", "japanese", "korean"
         ).forEach { query ->
@@ -96,9 +87,48 @@ class SettingsViewModelTest {
             item.title.contains("Base Q5", ignoreCase = true) ||
                 item.subtitle.contains("Base Q5", ignoreCase = true) ||
                 item.title.contains("Large v3 Turbo", ignoreCase = true) ||
-                item.subtitle.contains("Large v3 Turbo", ignoreCase = true)
+                item.subtitle.contains("Large v3 Turbo", ignoreCase = true) ||
+                item.title.contains("Whisper Small", ignoreCase = true) ||
+                item.subtitle.contains("Whisper Small", ignoreCase = true)
         }
         assertFalse("SettingRegistry should not retain stale model copy", hasStaleModelCopy)
+        assertFalse(
+            "SettingRegistry should not retain Whisper-only transcription_language item",
+            SettingRegistry.allSettingItems.any { it.id == "transcription_language" }
+        )
+    }
+
+    @Test
+    fun noteDetailUiState_availableDownloadedModelOptions_listsDownloadedModelsAndActiveState() {
+        val emptyState = NoteDetailUiState()
+        assertTrue(emptyState.availableDownloadedModelOptions().isEmpty())
+
+        val state = NoteDetailUiState(
+            selectedModelSpec = SttModelSpec.OMNILINGUAL_ASR,
+            downloadedModels = setOf(SttModelSpec.PARAKEET_ULTRA, SttModelSpec.OMNILINGUAL_ASR),
+            selectedIndicVariant = IndicConformerVariant.HI,
+            downloadedIndicVariants = setOf(IndicConformerVariant.HI, IndicConformerVariant.TA)
+        )
+        val options = state.availableDownloadedModelOptions()
+        assertEquals(4, options.size)
+        assertTrue(options.any { it.spec == SttModelSpec.PARAKEET_ULTRA && !it.isActive })
+        assertTrue(options.any { it.spec == SttModelSpec.OMNILINGUAL_ASR && it.isActive })
+        assertTrue(
+            options.any {
+                it.spec == SttModelSpec.INDIC_CONFORMER &&
+                    it.indicVariant == IndicConformerVariant.HI &&
+                    it.displayLabel == "IndicConformer · Hindi (hi)" &&
+                    !it.isActive
+            }
+        )
+        assertTrue(
+            options.any {
+                it.spec == SttModelSpec.INDIC_CONFORMER &&
+                    it.indicVariant == IndicConformerVariant.TA &&
+                    it.displayLabel == "IndicConformer · Tamil (ta)" &&
+                    !it.isActive
+            }
+        )
     }
 
     @Test

@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -18,7 +17,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.voicejournal.transcription.model.IndicConformerVariant
 import dev.voicejournal.transcription.model.SttModelSpec
-import dev.voicejournal.transcription.model.WhisperLanguage
 import dev.voicejournal.ui.designsystem.components.buttons.AppPrimaryButton
 import dev.voicejournal.ui.designsystem.components.buttons.AppSecondaryOutlinedButton
 import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
@@ -44,7 +41,7 @@ import dev.voicejournal.ui.settings.SettingsViewModel
 import dev.voicejournal.ui.settings.components.settingHighlight
 
 /**
- * Settings screen for managing on-device speech-to-text models and transcription language.
+ * Settings screen for managing on-device speech-to-text models.
  */
 @Composable
 fun TranscriptionModelsScreen(
@@ -56,11 +53,6 @@ fun TranscriptionModelsScreen(
     var modelPendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var variantPendingDeleteCode by rememberSaveable { mutableStateOf<String?>(null) }
     var showIndicVariantSheet by rememberSaveable { mutableStateOf(false) }
-    var showLanguagePickerDialog by rememberSaveable { mutableStateOf(false) }
-
-    val selectedLanguage = remember(uiState.transcriptionLanguageCode) {
-        WhisperLanguage.fromCode(uiState.transcriptionLanguageCode)
-    }
 
     Column(
         modifier = modifier
@@ -108,8 +100,6 @@ fun TranscriptionModelsScreen(
                         Text(
                             text = when {
                                 !uiState.isSpeechToTextEnabled -> "Offline transcription disabled"
-                                uiState.selectedModelSpec == SttModelSpec.WHISPER_SMALL ->
-                                    "${uiState.selectedModelSpec.displayName} · ${selectedLanguage.displayName}"
                                 uiState.selectedModelSpec == SttModelSpec.INDIC_CONFORMER ->
                                     "${uiState.selectedModelSpec.displayName} · ${uiState.selectedIndicVariant.displayName}"
                                 else -> uiState.selectedModelSpec.displayName
@@ -161,7 +151,11 @@ fun TranscriptionModelsScreen(
                                 isDownloaded = isDownloaded,
                                 isDownloading = isDownloading,
                                 isAnotherDownloading = isAnotherDownloading,
-                                downloadProgress = if (isDownloading) uiState.downloadProgress ?: 0f else 0f,
+                                downloadProgress = if (isDownloading || (isIndic && uiState.downloadingIndicVariant != null)) {
+                                    uiState.downloadProgress ?: 0f
+                                } else {
+                                    0f
+                                },
                                 isError = isError,
                                 selectedIndicVariant = if (isIndic) activeIndicVariant else null,
                                 downloadedIndicVariants = if (isIndic) uiState.downloadedIndicVariants else emptySet(),
@@ -194,79 +188,9 @@ fun TranscriptionModelsScreen(
                     Spacer(modifier = Modifier.height(Spacing.SpaceMd))
 
                     Text(
-                        text = "Parakeet Ultra (English & 24 EU), IndicConformer (22 Indian languages), Oriserve Hinglish (Romanized), and SenseVoiceSmall (zh/en/ja/ko/yue) auto-detect or transcribe directly with no language setup needed.",
+                        text = "Parakeet Ultra (English & 24 EU), IndicConformer (22 Indian langs), Oriserve Hinglish (Romanized), SenseVoiceSmall (zh/en/ja/ko/yue), and Meta Omnilingual ASR (1,600+ languages) auto-detect or transcribe directly with no language setup needed.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary
-                    )
-                }
-            }
-        }
-
-        // Transcription Language Selector Card (only applicable to Whisper Small)
-        if (uiState.selectedModelSpec == SttModelSpec.WHISPER_SMALL) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .settingHighlight(uiState.highlightedSettingKey == "transcription_language")
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { showLanguagePickerDialog = true }
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .background(colors.secondaryBackground, shape = CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = null,
-                            tint = colors.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(14.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Transcription Language",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        val langLabel = if (!selectedLanguage.nativeName.isNullOrBlank() &&
-                            selectedLanguage.nativeName != selectedLanguage.displayName
-                        ) {
-                            "${selectedLanguage.displayName} (${selectedLanguage.nativeName})"
-                        } else {
-                            selectedLanguage.displayName
-                        }
-                        Text(
-                            text = if (uiState.isSpeechToTextEnabled) {
-                                langLabel
-                            } else {
-                                "$langLabel · Speech-to-text disabled"
-                            },
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                            color = colors.textSecondary
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = "Choose transcription language",
-                        tint = colors.textSecondary
                     )
                 }
             }
@@ -361,6 +285,7 @@ fun TranscriptionModelsScreen(
             selectedVariant = uiState.selectedIndicVariant,
             downloadedVariants = uiState.downloadedIndicVariants,
             downloadingVariant = uiState.downloadingIndicVariant,
+            downloadProgress = uiState.downloadProgress,
             isAnyDownloading = uiState.downloadingModelSpec != null || uiState.downloadingIndicVariant != null,
             onSelectVariant = { variant ->
                 viewModel.selectIndicVariant(variant)
@@ -369,24 +294,13 @@ fun TranscriptionModelsScreen(
             },
             onDownloadVariant = { variant ->
                 viewModel.downloadIndicVariant(variant)
-                showIndicVariantSheet = false
             },
+            onCancelDownload = { viewModel.cancelModelDownload() },
             onDeleteVariant = { variant ->
                 showIndicVariantSheet = false
                 variantPendingDeleteCode = variant.code
             },
             onDismiss = { showIndicVariantSheet = false }
-        )
-    }
-
-    if (showLanguagePickerDialog) {
-        WhisperLanguagePickerDialog(
-            selectedLanguageCode = uiState.transcriptionLanguageCode,
-            onLanguageSelected = { code ->
-                viewModel.setTranscriptionLanguage(code)
-                showLanguagePickerDialog = false
-            },
-            onDismiss = { showLanguagePickerDialog = false }
         )
     }
 }
@@ -426,7 +340,7 @@ private fun SttModelOptionCard(
         SttModelSpec.INDIC_CONFORMER -> "Fast • 22 Indian Langs"
         SttModelSpec.HINGLISH_SWIFT -> "Fast • Romanized Hinglish"
         SttModelSpec.SENSE_VOICE -> "Ultra-Fast • Asian & English"
-        SttModelSpec.WHISPER_SMALL -> "Global • 99 Languages"
+        SttModelSpec.OMNILINGUAL_ASR -> "Global • 1,600+ Languages"
     }
     val description = spec.subtitle
 
@@ -576,11 +490,37 @@ private fun SttModelOptionCard(
                 }
 
                 if (downloadingIndicVariant != null && downloadingIndicVariant != selectedIndicVariant) {
-                    Text(
-                        text = "Downloading ${downloadingIndicVariant.displayName} (${downloadingIndicVariant.code})...",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.primary
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)) {
+                        Text(
+                            text = "Downloading ${downloadingIndicVariant.displayName} (${downloadingIndicVariant.code})...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.primary
+                        )
+                        LinearProgressIndicator(
+                            progress = { downloadProgress },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = colors.primary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${(downloadProgress * 100).toInt()}%",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary
+                            )
+                            TextButton(onClick = onCancelDownload) {
+                                Text(
+                                    text = "Cancel",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.error,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -745,163 +685,17 @@ private fun SttModelOptionCard(
     }
 }
 
-@Composable
-private fun WhisperLanguagePickerDialog(
-    selectedLanguageCode: String,
-    onLanguageSelected: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val colors = AppTheme.colors
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-    val filteredLanguages = remember(searchQuery) {
-        val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) {
-            WhisperLanguage.ALL
-        } else {
-            WhisperLanguage.ALL.filter { lang ->
-                lang.displayName.lowercase().contains(q) ||
-                    (lang.nativeName?.lowercase()?.contains(q) == true) ||
-                    lang.code.lowercase().contains(q)
-            }
-        }
-    }
-
-    AppAlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "Transcription Language",
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
-                color = colors.textPrimary,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)
-            ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            text = "Search 99 languages...",
-                            color = colors.textSecondary
-                        )
-                    },
-                    singleLine = true,
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            tint = colors.textSecondary
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Clear",
-                                    tint = colors.textSecondary
-                                )
-                            }
-                        }
-                    },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.primary,
-                        unfocusedBorderColor = colors.border,
-                        focusedTextColor = colors.textPrimary,
-                        unfocusedTextColor = colors.textPrimary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (filteredLanguages.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(140.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "No matching languages",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textSecondary
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 320.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        items(filteredLanguages, key = { it.code }) { language ->
-                            val isSelected = language.code.equals(selectedLanguageCode, ignoreCase = true)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(Radius.RadiusSm))
-                                    .background(
-                                        if (isSelected) colors.primaryContainer.copy(alpha = 0.4f)
-                                        else colors.secondaryBackground.copy(alpha = 0.4f)
-                                    )
-                                    .clickable { onLanguageSelected(language.code) }
-                                    .padding(horizontal = Spacing.SpaceMd, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = language.displayName,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = if (isSelected) colors.primary else colors.textPrimary,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                                    )
-                                    if (!language.nativeName.isNullOrBlank() &&
-                                        language.nativeName != language.displayName
-                                    ) {
-                                        Text(
-                                            text = language.nativeName,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.textSecondary
-                                        )
-                                    }
-                                }
-
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = "Selected",
-                                        tint = colors.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close", color = colors.textSecondary)
-            }
-        }
-    )
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun IndicVariantPickerBottomSheet(
     selectedVariant: IndicConformerVariant,
     downloadedVariants: Set<IndicConformerVariant>,
     downloadingVariant: IndicConformerVariant?,
+    downloadProgress: Float?,
     isAnyDownloading: Boolean,
     onSelectVariant: (IndicConformerVariant) -> Unit,
     onDownloadVariant: (IndicConformerVariant) -> Unit,
+    onCancelDownload: () -> Unit,
     onDeleteVariant: (IndicConformerVariant) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1091,42 +885,72 @@ private fun IndicVariantPickerBottomSheet(
                             val sizeMb = formatModelSizeMb(
                                 variant.modelFileSpec.expectedSizeBytes + IndicConformerVariant.TOKENS_FILE_SPEC.expectedSizeBytes
                             )
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(Radius.RadiusSm))
                                     .background(colors.secondaryBackground.copy(alpha = 0.4f))
                                     .padding(horizontal = Spacing.SpaceMd, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${variant.displayName} (${variant.code})",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.textPrimary,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    val sub = if (variant.nativeName.isNotBlank() && variant.nativeName != variant.displayName) {
-                                        "${variant.nativeName} · $sizeMb"
-                                    } else {
-                                        sizeMb
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${variant.displayName} (${variant.code})",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.textPrimary,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        val sub = if (variant.nativeName.isNotBlank() && variant.nativeName != variant.displayName) {
+                                            "${variant.nativeName} · $sizeMb"
+                                        } else {
+                                            sizeMb
+                                        }
+                                        Text(
+                                            text = sub,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary
+                                        )
                                     }
-                                    Text(
-                                        text = sub,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.textSecondary
-                                    )
+
+                                    if (isVariantDownloading) {
+                                        TextButton(onClick = onCancelDownload) {
+                                            Text(
+                                                text = "Cancel",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = colors.error,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    } else {
+                                        TextButton(
+                                            onClick = { onDownloadVariant(variant) },
+                                            enabled = !isAnyDownloading
+                                        ) {
+                                            Text(
+                                                text = "Download",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (!isAnyDownloading) colors.primary else colors.textSecondary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
                                 }
 
-                                TextButton(
-                                    onClick = { onDownloadVariant(variant) },
-                                    enabled = !isAnyDownloading
-                                ) {
+                                if (isVariantDownloading) {
+                                    val progress = downloadProgress ?: 0f
+                                    LinearProgressIndicator(
+                                        progress = { progress },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = colors.primary
+                                    )
                                     Text(
-                                        text = if (isVariantDownloading) "Downloading..." else "Download",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (!isAnyDownloading) colors.primary else colors.textSecondary,
-                                        fontWeight = FontWeight.Bold
+                                        text = "${(progress * 100).toInt()}%",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary
                                     )
                                 }
                             }

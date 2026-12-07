@@ -5,8 +5,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,6 +22,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -41,13 +44,16 @@ import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
  * It is placed by the parent screen in a Row beside [UnifiedAudioPlayerBar];
  * it has no knowledge of playback state.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TranscriptionButton(
     isTranscribing: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null
 ) {
     val colors = AppTheme.colors
+    val haptic = LocalHapticFeedback.current
 
     Box(
         modifier = modifier
@@ -56,7 +62,17 @@ fun TranscriptionButton(
             .semantics {
                 this.contentDescription = if (isTranscribing) "Transcribing audio" else "Toggle or generate transcript"
             }
-            .clickable(enabled = !isTranscribing, role = Role.Button) { onClick() },
+            .combinedClickable(
+                enabled = !isTranscribing,
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick?.let { callback ->
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        callback()
+                    }
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         Box(
