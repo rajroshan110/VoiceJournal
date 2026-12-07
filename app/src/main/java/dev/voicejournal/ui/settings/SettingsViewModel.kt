@@ -57,7 +57,6 @@ data class SettingsUiState(
     val downloadingIndicVariant: IndicConformerVariant? = null,
     val downloadErrorModelSpec: SttModelSpec? = null,
     val downloadErrorMessage: String? = null,
-    val transcriptionLanguageCode: String = "auto",
     val isMarkdownEnabled: Boolean = true,
     val timeFormat: TimeFormat = TimeFormat.SYSTEM_DEFAULT,
     val startOfWeek: StartOfWeek = StartOfWeek.SYSTEM_DEFAULT,
@@ -114,11 +113,6 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             userPreferencesManager.insightDateRangeMode.collect { mode ->
                 _uiState.update { it.copy(insightDateRangeMode = mode) }
-            }
-        }
-        viewModelScope.launch {
-            userPreferencesManager.transcriptionLanguage.collect { code ->
-                _uiState.update { it.copy(transcriptionLanguageCode = code) }
             }
         }
         viewModelScope.launch {
@@ -610,12 +604,6 @@ class SettingsViewModel @Inject constructor(
                     sttModelDownloadState = if (isSelectedDownloaded) ModelDownloadState.Downloaded else ModelDownloadState.Idle
                 )
             }
-        }
-    }
-
-    fun setTranscriptionLanguage(code: String) {
-        viewModelScope.launch {
-            userPreferencesManager.setTranscriptionLanguage(code)
         }
     }
 

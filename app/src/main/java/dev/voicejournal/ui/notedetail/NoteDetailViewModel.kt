@@ -75,6 +75,13 @@ data class NoteSnapshot(
     val audioTrackPaths: List<String> = emptyList()
 )
 
+data class DownloadedModelOption(
+    val spec: SttModelSpec,
+    val indicVariant: IndicConformerVariant? = null,
+    val displayLabel: String,
+    val isActive: Boolean
+)
+
 data class NoteDetailUiState(
     val entryId: Long = -1L,
     val entry: JournalEntry? = null,
@@ -107,17 +114,49 @@ data class NoteDetailUiState(
     val transcribingTrackId: String? = null,
     val showModelDownloadPromptTrack: AudioTrack? = null,
     val selectedModelSpec: SttModelSpec = SttModelSpec.PARAKEET_ULTRA,
+    val downloadedModels: Set<SttModelSpec> = emptySet(),
     val targetDownloadModelSpec: SttModelSpec = SttModelSpec.PARAKEET_ULTRA,
     val selectedIndicVariant: IndicConformerVariant = IndicConformerVariant.HI,
+    val downloadedIndicVariants: Set<IndicConformerVariant> = emptySet(),
     val targetDownloadIndicVariant: IndicConformerVariant? = null,
-    val transcriptionLanguageCode: String = "auto",
     val isModelDownloaded: Boolean = false,
     val modelDownloadProgress: Float? = null,
     val isDownloadingModel: Boolean = false,
     val hasUnsavedChanges: Boolean = false,
     val isDraft: Boolean = false,
     val errorMessage: String? = null
-)
+) {
+    /**
+     * Lists all locally downloaded STT model options (and IndicConformer variants)
+     * for quick switching from the NoteDetail long-press model picker.
+     */
+    fun availableDownloadedModelOptions(): List<DownloadedModelOption> {
+        val options = mutableListOf<DownloadedModelOption>()
+        SttModelSpec.entries.forEach { spec ->
+            if (spec == SttModelSpec.INDIC_CONFORMER) {
+                downloadedIndicVariants
+                    .sortedBy { it.displayName }
+                    .forEach { variant ->
+                        options += DownloadedModelOption(
+                            spec = SttModelSpec.INDIC_CONFORMER,
+                            indicVariant = variant,
+                            displayLabel = "IndicConformer · ${variant.displayName} (${variant.code})",
+                            isActive = selectedModelSpec == SttModelSpec.INDIC_CONFORMER &&
+                                selectedIndicVariant == variant
+                        )
+                    }
+            } else if (spec in downloadedModels) {
+                options += DownloadedModelOption(
+                    spec = spec,
+                    indicVariant = null,
+                    displayLabel = spec.displayName,
+                    isActive = selectedModelSpec == spec
+                )
+            }
+        }
+        return options
+    }
+}
 
 @HiltViewModel
 class NoteDetailViewModel internal constructor(
@@ -224,14 +263,7 @@ class NoteDetailViewModel internal constructor(
                 _uiState.update { it.copy(isMoodEnabled = enabled) }
             }
         }
-        viewModelScope.launch {
-            userPreferencesManager.transcriptionLanguage.collect { code ->
-                _uiState.update { state ->
-                    state.copy(transcriptionLanguageCode = code)
-                }
-            }
-        }
-        // Observe SpeechToTextEngine selected model, download state, and progress
+        // Observe SpeechToTextEngine selected model, downloaded models, and progress
         viewModelScope.launch {
             speechToTextEngine.selectedModel.collect { spec ->
                 _uiState.update { state ->
@@ -240,9 +272,23 @@ class NoteDetailViewModel internal constructor(
             }
         }
         viewModelScope.launch {
+            speechToTextEngine.downloadedModels.collect { downloaded ->
+                _uiState.update { state ->
+                    state.copy(downloadedModels = downloaded)
+                }
+            }
+        }
+        viewModelScope.launch {
             generateTranscriptUseCase.selectedIndicVariant.collect { variant ->
                 _uiState.update { state ->
                     state.copy(selectedIndicVariant = variant)
+                }
+            }
+        }
+        viewModelScope.launch {
+            speechToTextEngine.downloadedIndicVariants.collect { variants ->
+                _uiState.update { state ->
+                    state.copy(downloadedIndicVariants = variants)
                 }
             }
         }
@@ -559,10 +605,11 @@ class NoteDetailViewModel internal constructor(
                 isMoodEnabled = current.isMoodEnabled,
                 audioTracks = emptyList(),
                 selectedModelSpec = current.selectedModelSpec,
+                downloadedModels = current.downloadedModels,
                 targetDownloadModelSpec = current.targetDownloadModelSpec,
                 selectedIndicVariant = current.selectedIndicVariant,
+                downloadedIndicVariants = current.downloadedIndicVariants,
                 targetDownloadIndicVariant = current.targetDownloadIndicVariant,
-                transcriptionLanguageCode = current.transcriptionLanguageCode,
                 isModelDownloaded = current.isModelDownloaded,
                 modelDownloadProgress = current.modelDownloadProgress,
                 isDownloadingModel = current.isDownloadingModel,
@@ -951,6 +998,48 @@ class NoteDetailViewModel internal constructor(
         }
     }
 
+    fun switchModelAndTranscribeTrack(
+        track: AudioTrack,
+        spec: SttModelSpec,
+        indicVariant: IndicConformerVariant? = null
+    ) {
+        if (_uiState.value.isTranscribing) return
+        viewModelScope.launch {
+            speechToTextEngine.selectModel(spec)
+            if (spec == SttModelSpec.INDIC_CONFORMER && indicVariant != null) {
+                speechToTextEngine.selectIndicVariant(indicVariant)
+            }
+            _uiState.update { state ->
+                state.copy(
+                    selectedModelSpec = spec,
+                    selectedIndicVariant = indicVariant ?: state.selectedIndicVariant
+                )
+            }
+            val isDownloaded = if (spec == SttModelSpec.INDIC_CONFORMER) {
+                val targetVariant = indicVariant ?: _uiState.value.selectedIndicVariant
+                generateTranscriptUseCase.isIndicVariantDownloadedSync(targetVariant)
+            } else {
+                generateTranscriptUseCase.isModelDownloadedSync(spec)
+            }
+            _uiState.update { it.copy(isModelDownloaded = isDownloaded) }
+            if (isDownloaded) {
+                startTranscriptionForTrack(track)
+            } else {
+                _uiState.update {
+                    it.copy(
+                        showModelDownloadPromptTrack = track,
+                        targetDownloadModelSpec = spec,
+                        targetDownloadIndicVariant = if (spec == SttModelSpec.INDIC_CONFORMER) {
+                            indicVariant ?: _uiState.value.selectedIndicVariant
+                        } else {
+                            null
+                        }
+                    )
+                }
+            }
+        }
+    }
+
     fun clearErrorMessage() {
         _uiState.value = _uiState.value.copy(errorMessage = null)
     }
@@ -982,15 +1071,9 @@ class NoteDetailViewModel internal constructor(
                 return@launch
             }
 
-            val language = if (_uiState.value.selectedModelSpec == SttModelSpec.WHISPER_SMALL) {
-                _uiState.value.transcriptionLanguageCode
-            } else {
-                "auto"
-            }
-            val resolvedLanguage = language.trim().ifBlank { "auto" }
             val result = generateTranscriptUseCase(
                 audioFile = resolvedFile,
-                language = resolvedLanguage,
+                language = "auto",
                 onPartialResult = { liveText ->
                     val updatedTracks = _uiState.value.audioTracks.map { t ->
                         if (t.id == track.id) {

@@ -51,14 +51,15 @@ object SettingRegistry {
         SearchResultItem(
             id = "whisper_model",
             title = "Voice Transcription Models",
-            subtitle = "Parakeet Ultra, IndicConformer (22 Indian Langs), Oriserve Hinglish, SenseVoiceSmall, and Whisper Small",
+            subtitle = "Parakeet Ultra, IndicConformer (22 Indian Langs), Oriserve Hinglish, SenseVoiceSmall, and Meta Omnilingual ASR (1,600+ Langs)",
             parentCategory = "Voice Transcription Models > Models",
             targetPreferenceKey = "whisper_model",
             targetSubScreen = SettingsSubScreen.TRANSCRIPTION_MODELS,
             keywords = listOf(
                 "parakeet", "ultra", "indicconformer", "indic", "ai4bharat", "bhashini",
                 "hinglish", "oriserve", "swift", "romanized",
-                "sensevoice", "sense", "whisper", "small", "q8",
+                "sensevoice", "sense",
+                "omnilingual", "meta", "1600", "global", "arabic", "multilingual",
                 "hindi", "assamese", "bengali", "bodo", "dogri", "gujarati",
                 "kannada", "kashmiri", "konkani", "maithili", "malayalam", "manipuri",
                 "marathi", "nepali", "odia", "punjabi", "sanskrit", "santali",
@@ -66,18 +67,6 @@ object SettingRegistry {
                 "devanagari", "english", "chinese", "japanese", "korean", "cantonese",
                 "european", "vad", "offline", "voice", "transcription",
                 "model", "download", "delete"
-            )
-        ),
-        SearchResultItem(
-            id = "transcription_language",
-            title = "Transcription Language",
-            subtitle = "Optional language override for Whisper Small (99 global languages)",
-            parentCategory = "Voice Transcription Models > Language",
-            targetPreferenceKey = "transcription_language",
-            targetSubScreen = SettingsSubScreen.TRANSCRIPTION_MODELS,
-            keywords = listOf(
-                "language", "auto", "detect", "hindi", "english", "hinglish",
-                "european", "multilingual", "99", "voice", "transcription"
             )
         ),
         SearchResultItem(

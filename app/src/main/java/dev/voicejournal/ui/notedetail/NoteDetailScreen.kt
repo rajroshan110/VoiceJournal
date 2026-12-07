@@ -104,6 +104,7 @@ fun NoteDetailScreen(
     var showUnsavedPromptDialog by rememberSaveable { mutableStateOf(false) }
     var showDraftOrDiscardDialog by rememberSaveable { mutableStateOf(false) }
     var showDiscardRecordingConfirmDialog by rememberSaveable { mutableStateOf(false) }
+    var modelPickerTrackId by remember { mutableStateOf<String?>(null) }
 
     fun handleExit() {
         if (trackSelectionState.isSelectionMode) {
@@ -613,16 +614,119 @@ fun NoteDetailScreen(
 
                                 if (uiState.isSpeechToTextEnabled) {
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    TranscriptionButton(
-                                        isTranscribing = isTrackTranscribing,
-                                        onClick = {
-                                            if (trackSelectionState.isSelectionMode) {
-                                                viewModel.toggleTrackSelection(track.id)
+                                    Box {
+                                        TranscriptionButton(
+                                            isTranscribing = isTrackTranscribing,
+                                            onClick = {
+                                                if (trackSelectionState.isSelectionMode) {
+                                                    viewModel.toggleTrackSelection(track.id)
+                                                } else {
+                                                    viewModel.toggleAaTranscriptForTrack(track)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                if (!trackSelectionState.isSelectionMode && !isTrackTranscribing) {
+                                                    modelPickerTrackId = track.id
+                                                }
+                                            }
+                                        )
+
+                                        DropdownMenu(
+                                            expanded = modelPickerTrackId == track.id,
+                                            onDismissRequest = { modelPickerTrackId = null },
+                                            containerColor = colors.surface,
+                                            shape = RoundedCornerShape(Radius.RadiusMd)
+                                        ) {
+                                            Text(
+                                                text = "Transcribe with",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = colors.textSecondary,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                            )
+                                            HorizontalDivider(color = colors.border)
+
+                                            val options = uiState.availableDownloadedModelOptions()
+                                            if (options.isEmpty()) {
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = "No offline models downloaded",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = colors.textSecondary
+                                                        )
+                                                    },
+                                                    onClick = {},
+                                                    enabled = false
+                                                )
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = "Download ${uiState.selectedModelSpec.displayName}",
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = colors.primary,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        modelPickerTrackId = null
+                                                        viewModel.toggleAaTranscriptForTrack(track)
+                                                    }
+                                                )
                                             } else {
-                                                viewModel.toggleAaTranscriptForTrack(track)
+                                                options.forEach { option ->
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = option.displayLabel,
+                                                                    style = MaterialTheme.typography.bodyMedium,
+                                                                    color = if (option.isActive) colors.primary else colors.textPrimary,
+                                                                    fontWeight = if (option.isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                                                    modifier = Modifier.weight(1f, fill = false)
+                                                                )
+                                                                if (option.isActive) {
+                                                                    Surface(
+                                                                        color = colors.primary.copy(alpha = 0.16f),
+                                                                        shape = RoundedCornerShape(Radius.RadiusPill)
+                                                                    ) {
+                                                                        Text(
+                                                                            text = "Active",
+                                                                            style = MaterialTheme.typography.labelSmall,
+                                                                            color = colors.primary,
+                                                                            fontWeight = FontWeight.SemiBold,
+                                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        trailingIcon = if (option.isActive) {
+                                                            {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.Check,
+                                                                    contentDescription = "Active",
+                                                                    tint = colors.primary,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                        } else null,
+                                                        onClick = {
+                                                            modelPickerTrackId = null
+                                                            viewModel.switchModelAndTranscribeTrack(
+                                                                track = track,
+                                                                spec = option.spec,
+                                                                indicVariant = option.indicVariant
+                                                            )
+                                                        }
+                                                    )
+                                                }
                                             }
                                         }
-                                    )
+                                    }
                                 }
                             }
 
