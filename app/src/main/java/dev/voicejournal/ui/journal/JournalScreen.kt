@@ -625,6 +625,7 @@ fun JournalScreen(
                 is FeedState.Success -> {
                     LazyColumn(
                         state = listState,
+                        overscrollEffect = null,
                         contentPadding = PaddingValues(top = Spacing.SpaceX2s, bottom = bottomContentClearance),
                         modifier = Modifier.fillMaxSize()
                     ) {
