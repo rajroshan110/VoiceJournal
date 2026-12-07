@@ -407,7 +407,7 @@ class SherpaParakeetEngine private constructor(
         val decoderPath = spec.fileFor(modelsRootDir, spec.files[1]).absolutePath
         val joinerPath = spec.fileFor(modelsRootDir, spec.files[2]).absolutePath
         val tokensPath = spec.fileFor(modelsRootDir, spec.files[3]).absolutePath
-        val numThreads = WhisperEngine.calculateNumThreads()
+        val numThreads = SttThreadConfig.calculateNumThreads()
 
         val startLoad = System.currentTimeMillis()
         val featConfig = FeatureConfig(

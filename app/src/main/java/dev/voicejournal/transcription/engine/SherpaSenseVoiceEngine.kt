@@ -462,7 +462,7 @@ class SherpaSenseVoiceEngine private constructor(
         val spec = SttModelSpec.SENSE_VOICE
         val modelFile = spec.fileFor(modelsRootDir, spec.files[0])
         val tokensFile = spec.fileFor(modelsRootDir, spec.files[1])
-        val numThreads = WhisperEngine.calculateNumThreads()
+        val numThreads = SttThreadConfig.calculateNumThreads()
 
         val startLoad = System.currentTimeMillis()
         val recognizerConfig = OfflineRecognizerConfig(

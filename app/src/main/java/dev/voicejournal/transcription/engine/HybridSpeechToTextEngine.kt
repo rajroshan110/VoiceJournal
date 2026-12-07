@@ -29,7 +29,7 @@ class HybridSpeechToTextEngine private constructor(
     private val indicConformerEngine: SherpaIndicConformerEngine,
     private val hinglishEngine: SherpaHinglishEngine,
     private val senseVoiceEngine: SherpaSenseVoiceEngine,
-    private val whisperEngine: WhisperEngine,
+    private val omnilingualEngine: SherpaOmnilingualEngine,
     private val userPreferencesManager: UserPreferencesManager,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : SpeechToTextEngine {
@@ -41,7 +41,7 @@ class HybridSpeechToTextEngine private constructor(
         indicConformerEngine: SherpaIndicConformerEngine,
         hinglishEngine: SherpaHinglishEngine,
         senseVoiceEngine: SherpaSenseVoiceEngine,
-        whisperEngine: WhisperEngine,
+        omnilingualEngine: SherpaOmnilingualEngine,
         userPreferencesManager: UserPreferencesManager
     ) : this(
         context = context,
@@ -49,7 +49,7 @@ class HybridSpeechToTextEngine private constructor(
         indicConformerEngine = indicConformerEngine,
         hinglishEngine = hinglishEngine,
         senseVoiceEngine = senseVoiceEngine,
-        whisperEngine = whisperEngine,
+        omnilingualEngine = omnilingualEngine,
         userPreferencesManager = userPreferencesManager,
         ioDispatcher = Dispatchers.IO
     )
@@ -61,7 +61,7 @@ class HybridSpeechToTextEngine private constructor(
         if (indicConformerEngine.isModelDownloadedSync(SttModelSpec.INDIC_CONFORMER)) return SttModelSpec.INDIC_CONFORMER
         if (hinglishEngine.isModelDownloadedSync(SttModelSpec.HINGLISH_SWIFT)) return SttModelSpec.HINGLISH_SWIFT
         if (senseVoiceEngine.isModelDownloadedSync(SttModelSpec.SENSE_VOICE)) return SttModelSpec.SENSE_VOICE
-        if (whisperEngine.isModelDownloadedSync(SttModelSpec.WHISPER_SMALL)) return SttModelSpec.WHISPER_SMALL
+        if (omnilingualEngine.isModelDownloadedSync(SttModelSpec.OMNILINGUAL_ASR)) return SttModelSpec.OMNILINGUAL_ASR
         return SttModelSpec.PARAKEET_ULTRA
     }
 
@@ -82,9 +82,9 @@ class HybridSpeechToTextEngine private constructor(
         indicConformerEngine.downloadedModels,
         hinglishEngine.downloadedModels,
         senseVoiceEngine.downloadedModels,
-        whisperEngine.downloadedModels
-    ) { parakeetDownloaded, indicDownloaded, hinglishDownloaded, senseVoiceDownloaded, whisperDownloaded ->
-        parakeetDownloaded + indicDownloaded + hinglishDownloaded + senseVoiceDownloaded + whisperDownloaded
+        omnilingualEngine.downloadedModels
+    ) { parakeetDownloaded, indicDownloaded, hinglishDownloaded, senseVoiceDownloaded, omnilingualDownloaded ->
+        parakeetDownloaded + indicDownloaded + hinglishDownloaded + senseVoiceDownloaded + omnilingualDownloaded
     }.stateIn(
         scope = engineScope,
         started = SharingStarted.Eagerly,
@@ -92,7 +92,7 @@ class HybridSpeechToTextEngine private constructor(
             indicConformerEngine.downloadedModels.value +
             hinglishEngine.downloadedModels.value +
             senseVoiceEngine.downloadedModels.value +
-            whisperEngine.downloadedModels.value
+            omnilingualEngine.downloadedModels.value
     )
 
     override val downloadingModel: StateFlow<SttModelSpec?> = combine(
@@ -100,9 +100,9 @@ class HybridSpeechToTextEngine private constructor(
         indicConformerEngine.downloadingModel,
         hinglishEngine.downloadingModel,
         senseVoiceEngine.downloadingModel,
-        whisperEngine.downloadingModel
-    ) { parakeetDownloading, indicDownloading, hinglishDownloading, senseVoiceDownloading, whisperDownloading ->
-        parakeetDownloading ?: indicDownloading ?: hinglishDownloading ?: senseVoiceDownloading ?: whisperDownloading
+        omnilingualEngine.downloadingModel
+    ) { parakeetDownloading, indicDownloading, hinglishDownloading, senseVoiceDownloading, omnilingualDownloading ->
+        parakeetDownloading ?: indicDownloading ?: hinglishDownloading ?: senseVoiceDownloading ?: omnilingualDownloading
     }.stateIn(
         scope = engineScope,
         started = SharingStarted.Eagerly,
@@ -110,7 +110,7 @@ class HybridSpeechToTextEngine private constructor(
             ?: indicConformerEngine.downloadingModel.value
             ?: hinglishEngine.downloadingModel.value
             ?: senseVoiceEngine.downloadingModel.value
-            ?: whisperEngine.downloadingModel.value
+            ?: omnilingualEngine.downloadingModel.value
     )
 
     override val downloadProgress: StateFlow<Float?> = combine(
@@ -118,9 +118,9 @@ class HybridSpeechToTextEngine private constructor(
         indicConformerEngine.downloadProgress,
         hinglishEngine.downloadProgress,
         senseVoiceEngine.downloadProgress,
-        whisperEngine.downloadProgress
-    ) { parakeetProgress, indicProgress, hinglishProgress, senseVoiceProgress, whisperProgress ->
-        parakeetProgress ?: indicProgress ?: hinglishProgress ?: senseVoiceProgress ?: whisperProgress
+        omnilingualEngine.downloadProgress
+    ) { parakeetProgress, indicProgress, hinglishProgress, senseVoiceProgress, omnilingualProgress ->
+        parakeetProgress ?: indicProgress ?: hinglishProgress ?: senseVoiceProgress ?: omnilingualProgress
     }.stateIn(
         scope = engineScope,
         started = SharingStarted.Eagerly,
@@ -128,7 +128,7 @@ class HybridSpeechToTextEngine private constructor(
             ?: indicConformerEngine.downloadProgress.value
             ?: hinglishEngine.downloadProgress.value
             ?: senseVoiceEngine.downloadProgress.value
-            ?: whisperEngine.downloadProgress.value
+            ?: omnilingualEngine.downloadProgress.value
     )
 
     override val isModelDownloaded: StateFlow<Boolean> = combine(
@@ -158,7 +158,7 @@ class HybridSpeechToTextEngine private constructor(
                     indicConformerEngine.downloadedModels.value +
                     hinglishEngine.downloadedModels.value +
                     senseVoiceEngine.downloadedModels.value +
-                    whisperEngine.downloadedModels.value
+                    omnilingualEngine.downloadedModels.value
                 )
         }
     }
@@ -183,7 +183,7 @@ class HybridSpeechToTextEngine private constructor(
         SttModelSpec.INDIC_CONFORMER -> indicConformerEngine
         SttModelSpec.HINGLISH_SWIFT -> hinglishEngine
         SttModelSpec.SENSE_VOICE -> senseVoiceEngine
-        SttModelSpec.WHISPER_SMALL -> whisperEngine
+        SttModelSpec.OMNILINGUAL_ASR -> omnilingualEngine
     }
 
     override suspend fun selectModel(spec: SttModelSpec) {
@@ -220,7 +220,7 @@ class HybridSpeechToTextEngine private constructor(
         indicConformerEngine.cancelDownload()
         hinglishEngine.cancelDownload()
         senseVoiceEngine.cancelDownload()
-        whisperEngine.cancelDownload()
+        omnilingualEngine.cancelDownload()
     }
 
     override fun deleteModel(spec: SttModelSpec?): Boolean {
@@ -236,7 +236,7 @@ class HybridSpeechToTextEngine private constructor(
         indicConformerEngine.releaseContext()
         hinglishEngine.releaseContext()
         senseVoiceEngine.releaseContext()
-        whisperEngine.releaseContext()
+        omnilingualEngine.releaseContext()
     }
 
     override suspend fun transcribe(

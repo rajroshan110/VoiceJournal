@@ -626,7 +626,7 @@ class SherpaIndicConformerEngine private constructor(
 
         val modelFile = variant.modelFile(modelDir)
         val tokensFile = variant.tokensFile(modelDir)
-        val numThreads = WhisperEngine.calculateNumThreads()
+        val numThreads = SttThreadConfig.calculateNumThreads()
 
         val startLoad = System.currentTimeMillis()
         val recognizerConfig = OfflineRecognizerConfig(

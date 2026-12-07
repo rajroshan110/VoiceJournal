@@ -14,6 +14,9 @@ class GenerateTranscriptUseCase @Inject constructor(
     val selectedModel: StateFlow<SttModelSpec>
         get() = speechToTextEngine.selectedModel
 
+    val downloadedModels: StateFlow<Set<SttModelSpec>>
+        get() = speechToTextEngine.downloadedModels
+
     val selectedIndicVariant: StateFlow<IndicConformerVariant>
         get() = speechToTextEngine.selectedIndicVariant
 
@@ -41,6 +44,10 @@ class GenerateTranscriptUseCase @Inject constructor(
 
     suspend fun ensureModelDownloaded(spec: SttModelSpec? = null): Boolean {
         return speechToTextEngine.ensureModelDownloaded(spec)
+    }
+
+    suspend fun selectModel(spec: SttModelSpec) {
+        speechToTextEngine.selectModel(spec)
     }
 
     suspend fun selectIndicVariant(variant: IndicConformerVariant) {

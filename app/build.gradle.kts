@@ -26,12 +26,6 @@ android {
         ksp {
             arg("room.schemaLocation", "$projectDir/schemas")
         }
-        externalNativeBuild {
-            cmake {
-                cppFlags("-std=c++17", "-O3")
-                arguments("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_ARM_NEON=TRUE")
-            }
-        }
     }
 
     val signingProperties = Properties()
@@ -117,11 +111,6 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
-    }
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-        }
     }
     packaging {
         jniLibs {

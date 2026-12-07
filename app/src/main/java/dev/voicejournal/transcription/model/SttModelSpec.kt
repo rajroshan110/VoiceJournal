@@ -15,7 +15,7 @@ data class ModelFileSpec(
  * - [INDIC_CONFORMER]: Fast AI4Bharat Conformer across 22 Indian languages (variant files live in [IndicConformerVariant]).
  * - [HINGLISH_SWIFT]: Fast Romanized Hindi-English code-switched dictation + punctuation via sherpa-onnx Whisper.
  * - [SENSE_VOICE]: Ultra-fast zh, en, ja, ko & yue with native punctuation & ITN via sherpa-onnx SenseVoice.
- * - [WHISPER_SMALL]: 99 global languages via accelerated whisper.cpp + Silero VAD.
+ * - [OMNILINGUAL_ASR]: Meta Omnilingual ASR (300M CTC INT8) across 1,600+ languages via sherpa-onnx.
  */
 enum class SttModelSpec(
     val id: String,
@@ -119,19 +119,25 @@ enum class SttModelSpec(
             )
         )
     ),
-    WHISPER_SMALL(
-        id = "whisper-small-q8_0",
-        displayName = "Whisper Small (Hindi & Global)",
-        subtitle = "99 global languages (optional fallback, slower)",
-        sizeBytes = 264_464_607L,
-        version = "1.0-small-q8_0",
-        relativeDir = null,
+    OMNILINGUAL_ASR(
+        id = "omnilingual-asr-300m-ctc",
+        displayName = "Meta Omnilingual ASR (1,600+ Langs)",
+        subtitle = "Fast global speech recognition across 1,600+ languages",
+        sizeBytes = 365_438_543L,
+        version = "1.0-omnilingual-300m-ctc-int8",
+        relativeDir = "omnilingual-asr-300m-ctc",
         files = listOf(
             ModelFileSpec(
-                fileName = "ggml-small-q8_0.bin",
-                expectedSizeBytes = 264_464_607L,
-                sha256 = "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f",
-                downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q8_0.bin"
+                fileName = "model.int8.onnx",
+                expectedSizeBytes = 365_352_120L,
+                sha256 = "e7c4e54ee4c4c47829cc6667d5d00ed8ea7bef1dcfeef0fce766f77752a2726c",
+                downloadUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12/resolve/main/model.int8.onnx"
+            ),
+            ModelFileSpec(
+                fileName = "tokens.txt",
+                expectedSizeBytes = 86_423L,
+                sha256 = "a7a044c52cb29cbe8b0dc1953e92cefd4ca16b0ed968177b6beab21f9a7d0b31",
+                downloadUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12/resolve/main/tokens.txt"
             )
         )
     );
@@ -161,11 +167,21 @@ enum class SttModelSpec(
         const val MIN_VALID_MODEL_BYTES = 100_000_000L
         private const val LEGACY_INDIC_CONFORMER_ID = "indicconformer-hi-int8"
 
+        private val LEGACY_OMNILINGUAL_IDS = setOf(
+            "whisper-small-q8_0",
+            "small",
+            "whisper-small-q5_1",
+            "whisper-base-q5_1",
+            "whisper-large-v3-turbo-q5_0"
+        )
+
         val LEGACY_MODEL_FILES = listOf(
             "ggml-base-q5_1.bin",
             "ggml-base-q5_1.bin.tmp",
             "ggml-small-q5_1.bin",
             "ggml-small-q5_1.bin.tmp",
+            "ggml-small-q8_0.bin",
+            "ggml-small-q8_0.bin.tmp",
             "ggml-large-v3-turbo-q5_0.bin",
             "ggml-large-v3-turbo-q5_0.bin.tmp"
         )
@@ -175,6 +191,9 @@ enum class SttModelSpec(
             val normalized = id.trim()
             if (normalized.equals(LEGACY_INDIC_CONFORMER_ID, ignoreCase = true)) {
                 return INDIC_CONFORMER
+            }
+            if (LEGACY_OMNILINGUAL_IDS.any { it.equals(normalized, ignoreCase = true) }) {
+                return OMNILINGUAL_ASR
             }
             return entries.firstOrNull { it.id.equals(normalized, ignoreCase = true) }
         }

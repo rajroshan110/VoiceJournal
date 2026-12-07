@@ -130,6 +130,11 @@ class UserPreferencesManager @Inject constructor(
                 raw == "ggml-base-q5_1" ||
                 raw == "small-q5_1" ||
                 raw == "large-v3-turbo-q5_0" -> "NONE"
+            raw.equals("whisper-small-q8_0", ignoreCase = true) ||
+                raw.equals("small", ignoreCase = true) ||
+                raw.equals("whisper-small-q5_1", ignoreCase = true) ||
+                raw.equals("whisper-base-q5_1", ignoreCase = true) ||
+                raw.equals("whisper-large-v3-turbo-q5_0", ignoreCase = true) -> "omnilingual-asr-300m-ctc"
             else -> raw
         }
     }

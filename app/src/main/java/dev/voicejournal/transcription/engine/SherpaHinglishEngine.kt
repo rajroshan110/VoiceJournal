@@ -463,7 +463,7 @@ class SherpaHinglishEngine private constructor(
         val encoderFile = spec.fileFor(modelsRootDir, spec.files[0])
         val decoderFile = spec.fileFor(modelsRootDir, spec.files[1])
         val tokensFile = spec.fileFor(modelsRootDir, spec.files[2])
-        val numThreads = WhisperEngine.calculateNumThreads()
+        val numThreads = SttThreadConfig.calculateNumThreads()
 
         val startLoad = System.currentTimeMillis()
         val recognizerConfig = OfflineRecognizerConfig(
