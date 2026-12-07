@@ -939,7 +939,7 @@ private fun IndicVariantPickerBottomSheet(
                 .fillMaxWidth()
                 .padding(horizontal = Spacing.SpaceMd)
                 .padding(bottom = Spacing.SpaceLg),
-            verticalArrangement = Arrangement.spacedBy(Spacing.SpaceSm)
+            verticalArrangement = Arrangement.spacedBy(Spacing.SpaceMd)
         ) {
             Text(
                 text = "IndicConformer Languages (22)",
