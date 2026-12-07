@@ -102,10 +102,11 @@ fun TranscriptionModelsScreen(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = if (uiState.isSpeechToTextEnabled) {
-                                "${uiState.selectedModelSpec.displayName} · ${selectedLanguage.displayName}"
-                            } else {
-                                "Offline transcription disabled"
+                            text = when {
+                                !uiState.isSpeechToTextEnabled -> "Offline transcription disabled"
+                                uiState.selectedModelSpec == SttModelSpec.WHISPER_SMALL ->
+                                    "${uiState.selectedModelSpec.displayName} · ${selectedLanguage.displayName}"
+                                else -> uiState.selectedModelSpec.displayName
                             },
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                             color = colors.textSecondary
@@ -152,87 +153,85 @@ fun TranscriptionModelsScreen(
                             )
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(Spacing.SpaceMd))
+
+                    Text(
+                        text = "Parakeet Ultra (English & 24 European) and IndicConformer (Hindi/Devanagari Hinglish) auto-detect from voice with no language setup needed.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary
+                    )
                 }
             }
         }
 
-        // Transcription Language Selector Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colors.surface),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .settingHighlight(uiState.highlightedSettingKey == "transcription_language")
-                .clip(RoundedCornerShape(16.dp))
-                .clickable { showLanguagePickerDialog = true }
-        ) {
-            Row(
+        // Transcription Language Selector Card (only applicable to Whisper Small)
+        if (uiState.selectedModelSpec == SttModelSpec.WHISPER_SMALL) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = colors.surface),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .settingHighlight(uiState.highlightedSettingKey == "transcription_language")
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { showLanguagePickerDialog = true }
             ) {
-                Box(
+                Row(
                     modifier = Modifier
-                        .size(40.dp)
-                        .background(colors.secondaryBackground, shape = CircleShape),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = null,
-                        tint = colors.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(14.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Transcription Language",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    val langLabel = if (!selectedLanguage.nativeName.isNullOrBlank() &&
-                        selectedLanguage.nativeName != selectedLanguage.displayName
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(colors.secondaryBackground, shape = CircleShape),
+                        contentAlignment = Alignment.Center
                     ) {
-                        "${selectedLanguage.displayName} (${selectedLanguage.nativeName})"
-                    } else {
-                        selectedLanguage.displayName
-                    }
-                    Text(
-                        text = if (uiState.isSpeechToTextEnabled) {
-                            langLabel
-                        } else {
-                            "$langLabel · Speech-to-text disabled"
-                        },
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                        color = colors.textSecondary
-                    )
-                    if (uiState.isSpeechToTextEnabled &&
-                        !WhisperLanguage.isParakeetSupported(uiState.transcriptionLanguageCode) &&
-                        uiState.selectedModelSpec == SttModelSpec.PARAKEET_ULTRA &&
-                        SttModelSpec.WHISPER_SMALL in uiState.downloadedModels
-                    ) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Hindi & non-European languages automatically route to Whisper Small",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.primary
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
+
+                    Spacer(modifier = Modifier.width(14.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Transcription Language",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        val langLabel = if (!selectedLanguage.nativeName.isNullOrBlank() &&
+                            selectedLanguage.nativeName != selectedLanguage.displayName
+                        ) {
+                            "${selectedLanguage.displayName} (${selectedLanguage.nativeName})"
+                        } else {
+                            selectedLanguage.displayName
+                        }
+                        Text(
+                            text = if (uiState.isSpeechToTextEnabled) {
+                                langLabel
+                            } else {
+                                "$langLabel · Speech-to-text disabled"
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                            color = colors.textSecondary
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "Choose transcription language",
+                        tint = colors.textSecondary
+                    )
                 }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = "Choose transcription language",
-                    tint = colors.textSecondary
-                )
             }
         }
     }
@@ -309,8 +308,9 @@ private fun SttModelOptionCard(
     val colors = AppTheme.colors
     val sizeLabel = formatModelSizeMb(spec.sizeBytes)
     val badgeLabel = when (spec) {
-        SttModelSpec.PARAKEET_ULTRA -> "Best Speed • EN + 24 EU"
-        SttModelSpec.WHISPER_SMALL -> "Hindi + 99 Languages"
+        SttModelSpec.PARAKEET_ULTRA -> "Fast • English & 24 EU"
+        SttModelSpec.INDIC_CONFORMER_HI -> "Fast • Hindi & Hinglish"
+        SttModelSpec.WHISPER_SMALL -> "Global • 99 Languages"
     }
     val description = spec.subtitle
 

@@ -104,13 +104,10 @@ data class NoteDetailUiState(
     val audioTracks: List<AudioTrack> = emptyList(),
     val isTranscribing: Boolean = false,
     val transcribingTrackId: String? = null,
-    val showTranscriptConfirmTrack: AudioTrack? = null,
     val showModelDownloadPromptTrack: AudioTrack? = null,
     val selectedModelSpec: SttModelSpec = SttModelSpec.PARAKEET_ULTRA,
-    val pendingEffectiveModelSpec: SttModelSpec = SttModelSpec.PARAKEET_ULTRA,
     val targetDownloadModelSpec: SttModelSpec = SttModelSpec.PARAKEET_ULTRA,
     val transcriptionLanguageCode: String = "auto",
-    val pendingTranscriptLanguageCode: String = "auto",
     val isModelDownloaded: Boolean = false,
     val modelDownloadProgress: Float? = null,
     val isDownloadingModel: Boolean = false,
@@ -227,16 +224,7 @@ class NoteDetailViewModel internal constructor(
         viewModelScope.launch {
             userPreferencesManager.transcriptionLanguage.collect { code ->
                 _uiState.update { state ->
-                    val nextPendingLang = if (state.showTranscriptConfirmTrack == null) {
-                        code
-                    } else {
-                        state.pendingTranscriptLanguageCode
-                    }
-                    state.copy(
-                        transcriptionLanguageCode = code,
-                        pendingTranscriptLanguageCode = nextPendingLang,
-                        pendingEffectiveModelSpec = generateTranscriptUseCase.resolveEffectiveModelForLanguage(nextPendingLang)
-                    )
+                    state.copy(transcriptionLanguageCode = code)
                 }
             }
         }
@@ -244,12 +232,7 @@ class NoteDetailViewModel internal constructor(
         viewModelScope.launch {
             speechToTextEngine.selectedModel.collect { spec ->
                 _uiState.update { state ->
-                    state.copy(
-                        selectedModelSpec = spec,
-                        pendingEffectiveModelSpec = generateTranscriptUseCase.resolveEffectiveModelForLanguage(
-                            state.pendingTranscriptLanguageCode
-                        )
-                    )
+                    state.copy(selectedModelSpec = spec)
                 }
             }
         }
@@ -566,10 +549,8 @@ class NoteDetailViewModel internal constructor(
                 isMoodEnabled = current.isMoodEnabled,
                 audioTracks = emptyList(),
                 selectedModelSpec = current.selectedModelSpec,
-                pendingEffectiveModelSpec = current.pendingEffectiveModelSpec,
                 targetDownloadModelSpec = current.targetDownloadModelSpec,
                 transcriptionLanguageCode = current.transcriptionLanguageCode,
-                pendingTranscriptLanguageCode = current.transcriptionLanguageCode,
                 isModelDownloaded = current.isModelDownloaded,
                 modelDownloadProgress = current.modelDownloadProgress,
                 isDownloadingModel = current.isDownloadingModel,
@@ -850,76 +831,27 @@ class NoteDetailViewModel internal constructor(
             if (!track.transcript.isNullOrEmpty()) {
                 _uiState.value = _uiState.value.copy(expandedTrackId = track.id)
             } else {
-                val lang = _uiState.value.transcriptionLanguageCode
-                val effectiveSpec = generateTranscriptUseCase.resolveEffectiveModelForLanguage(lang)
-                val isDownloaded = generateTranscriptUseCase.isModelDownloadedSync(effectiveSpec)
-                _uiState.update {
-                    it.copy(
-                        isModelDownloaded = isDownloaded,
-                        pendingEffectiveModelSpec = effectiveSpec
-                    )
-                }
+                val targetSpec = _uiState.value.selectedModelSpec
+                val isDownloaded = generateTranscriptUseCase.isModelDownloadedSync(targetSpec)
+                _uiState.update { it.copy(isModelDownloaded = isDownloaded) }
                 if (isDownloaded) {
-                    _uiState.update {
-                        it.copy(
-                            showTranscriptConfirmTrack = track,
-                            pendingTranscriptLanguageCode = lang,
-                            pendingEffectiveModelSpec = effectiveSpec
-                        )
-                    }
+                    startTranscriptionForTrack(track)
                 } else {
                     _uiState.update {
                         it.copy(
                             showModelDownloadPromptTrack = track,
-                            pendingTranscriptLanguageCode = lang,
-                            targetDownloadModelSpec = effectiveSpec
+                            targetDownloadModelSpec = targetSpec
                         )
                     }
                 }
             }
         }
-    }
-
-    fun setPendingTranscriptLanguage(code: String) {
-        val effectiveSpec = generateTranscriptUseCase.resolveEffectiveModelForLanguage(code)
-        _uiState.update {
-            it.copy(
-                pendingTranscriptLanguageCode = code,
-                pendingEffectiveModelSpec = effectiveSpec
-            )
-        }
-    }
-
-    fun confirmGenerateTranscript() {
-        val state = _uiState.value
-        val track = state.showTranscriptConfirmTrack ?: return
-        val languageCode = state.pendingTranscriptLanguageCode.ifBlank { state.transcriptionLanguageCode }
-        val effectiveSpec = generateTranscriptUseCase.resolveEffectiveModelForLanguage(languageCode)
-        val isDownloaded = generateTranscriptUseCase.isModelDownloadedSync(effectiveSpec)
-        if (!isDownloaded) {
-            _uiState.update {
-                it.copy(
-                    showTranscriptConfirmTrack = null,
-                    showModelDownloadPromptTrack = track,
-                    targetDownloadModelSpec = effectiveSpec,
-                    isModelDownloaded = false
-                )
-            }
-            return
-        }
-        _uiState.update { it.copy(showTranscriptConfirmTrack = null) }
-        startTranscriptionForTrack(track, languageCode)
-    }
-
-    fun dismissTranscriptConfirmDialog() {
-        _uiState.update { it.copy(showTranscriptConfirmTrack = null) }
     }
 
     fun confirmDownloadModel() {
         val state = _uiState.value
         val track = state.showModelDownloadPromptTrack ?: return
         val targetSpec = state.targetDownloadModelSpec
-        val languageCode = state.pendingTranscriptLanguageCode.ifBlank { state.transcriptionLanguageCode }
         isModelDownloadCancelled = false
         _uiState.update { it.copy(isDownloadingModel = true) }
         viewModelScope.launch {
@@ -933,7 +865,7 @@ class NoteDetailViewModel internal constructor(
                 )
             }
             if (success) {
-                startTranscriptionForTrack(track, languageCode)
+                startTranscriptionForTrack(track)
             } else if (!wasCancelled) {
                 _uiState.update {
                     it.copy(
@@ -963,17 +895,15 @@ class NoteDetailViewModel internal constructor(
 
     fun regenerateTranscriptForTrack(track: AudioTrack) {
         if (_uiState.value.isTranscribing) return
-        val lang = _uiState.value.transcriptionLanguageCode
-        val effectiveSpec = generateTranscriptUseCase.resolveEffectiveModelForLanguage(lang)
-        val isDownloaded = generateTranscriptUseCase.isModelDownloadedSync(effectiveSpec)
+        val targetSpec = _uiState.value.selectedModelSpec
+        val isDownloaded = generateTranscriptUseCase.isModelDownloadedSync(targetSpec)
         _uiState.value = _uiState.value.copy(isModelDownloaded = isDownloaded)
         if (isDownloaded) {
-            startTranscriptionForTrack(track, lang)
+            startTranscriptionForTrack(track)
         } else {
             _uiState.value = _uiState.value.copy(
                 showModelDownloadPromptTrack = track,
-                pendingTranscriptLanguageCode = lang,
-                targetDownloadModelSpec = effectiveSpec
+                targetDownloadModelSpec = targetSpec
             )
         }
     }
@@ -982,10 +912,7 @@ class NoteDetailViewModel internal constructor(
         _uiState.value = _uiState.value.copy(errorMessage = null)
     }
 
-    private fun startTranscriptionForTrack(
-        track: AudioTrack,
-        languageCode: String = _uiState.value.transcriptionLanguageCode
-    ) {
+    private fun startTranscriptionForTrack(track: AudioTrack) {
         val totalPipelineStart = System.currentTimeMillis()
         Log.i("WhisperProfile", "=== [Pipeline Profiler] Starting Transcription User Request ===")
 
@@ -1012,7 +939,12 @@ class NoteDetailViewModel internal constructor(
                 return@launch
             }
 
-            val resolvedLanguage = languageCode.trim().ifBlank { "auto" }
+            val language = if (_uiState.value.selectedModelSpec == SttModelSpec.WHISPER_SMALL) {
+                _uiState.value.transcriptionLanguageCode
+            } else {
+                "auto"
+            }
+            val resolvedLanguage = language.trim().ifBlank { "auto" }
             val result = generateTranscriptUseCase(
                 audioFile = resolvedFile,
                 language = resolvedLanguage,

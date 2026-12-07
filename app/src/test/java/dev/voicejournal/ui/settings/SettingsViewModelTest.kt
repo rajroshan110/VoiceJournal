@@ -79,6 +79,14 @@ class SettingsViewModelTest {
             smallResults.any { it.id == "whisper_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
         )
 
+        listOf("indic", "ai4bharat", "bhashini", "hindi").forEach { query ->
+            val results = SettingRegistry.search(query)
+            assertTrue(
+                "Expected whisper_model in '$query' search results",
+                results.any { it.id == "whisper_model" && it.targetSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS }
+            )
+        }
+
         val hasStaleModelCopy = SettingRegistry.allSettingItems.any { item ->
             item.title.contains("Base Q5", ignoreCase = true) ||
                 item.subtitle.contains("Base Q5", ignoreCase = true) ||
@@ -86,5 +94,42 @@ class SettingsViewModelTest {
                 item.subtitle.contains("Large v3 Turbo", ignoreCase = true)
         }
         assertFalse("SettingRegistry should not retain stale model copy", hasStaleModelCopy)
+    }
+
+    @Test
+    fun settingRegistry_navigationBarSearch_returnsNavigationBarItemsWithDetailFlag() {
+        val navBarResults = SettingRegistry.search("navigation bar")
+        val expectedIds = listOf(
+            "navigation_bar",
+            "nav_bar_glass_enabled",
+            "nav_bar_round_glass",
+            "nav_bar_glass_edge",
+            "nav_bar_bottom_margin",
+            "nav_bar_size",
+            "nav_bar_disable_auto_hide"
+        )
+        expectedIds.forEach { id ->
+            val item = navBarResults.firstOrNull { it.id == id }
+            assertTrue("Expected $id in navigation bar search results", item != null)
+            assertEquals(SettingsSubScreen.GENERAL, item?.targetSubScreen)
+            assertTrue("Expected opensNavigationBarDetail == true for $id", item?.opensNavigationBarDetail == true)
+        }
+
+        val opacityResults = SettingRegistry.search("glass opacity")
+        val opacityItem = opacityResults.firstOrNull { it.id == "nav_bar_glass_opacity" }
+        assertTrue("Expected nav_bar_glass_opacity in glass opacity search results", opacityItem != null)
+        assertEquals(SettingsSubScreen.GENERAL, opacityItem?.targetSubScreen)
+        assertTrue("Expected opensNavigationBarDetail == true for nav_bar_glass_opacity", opacityItem?.opensNavigationBarDetail == true)
+
+        val autoHideResults = SettingRegistry.search("auto-hiding")
+        val autoHideItem = autoHideResults.firstOrNull { it.id == "nav_bar_disable_auto_hide" }
+        assertTrue("Expected nav_bar_disable_auto_hide in auto-hiding search results", autoHideItem != null)
+        assertTrue("Expected opensNavigationBarDetail == true for nav_bar_disable_auto_hide", autoHideItem?.opensNavigationBarDetail == true)
+
+        val swipeResults = SettingRegistry.search("glide")
+        val swipeItem = swipeResults.firstOrNull { it.id == "nav_bar_tab_swipe_enabled" }
+        assertTrue("Expected nav_bar_tab_swipe_enabled in glide search results", swipeItem != null)
+        assertEquals(SettingsSubScreen.GENERAL, swipeItem?.targetSubScreen)
+        assertTrue("Expected opensNavigationBarDetail == true for nav_bar_tab_swipe_enabled", swipeItem?.opensNavigationBarDetail == true)
     }
 }

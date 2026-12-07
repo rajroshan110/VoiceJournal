@@ -7,7 +7,8 @@ data class SearchResultItem(
     val parentCategory: String,
     val targetPreferenceKey: String,
     val targetSubScreen: SettingsSubScreen,
-    val keywords: List<String> = emptyList()
+    val keywords: List<String> = emptyList(),
+    val opensNavigationBarDetail: Boolean = false
 )
 
 enum class SettingsSubScreen {
@@ -50,12 +51,13 @@ object SettingRegistry {
         SearchResultItem(
             id = "whisper_model",
             title = "Voice Transcription Models",
-            subtitle = "Parakeet Ultra (Fast English & EU) and Whisper Small (Hindi & Global)",
+            subtitle = "Parakeet Ultra (English & EU), IndicConformer Hindi (AI4Bharat), and Whisper Small (Global)",
             parentCategory = "Voice Transcription Models > Models",
             targetPreferenceKey = "whisper_model",
             targetSubScreen = SettingsSubScreen.TRANSCRIPTION_MODELS,
             keywords = listOf(
-                "parakeet", "ultra", "whisper", "small", "q8", "hindi", "english",
+                "parakeet", "ultra", "indicconformer", "indic", "ai4bharat", "bhashini",
+                "whisper", "small", "q8", "hindi", "devanagari", "english",
                 "hinglish", "european", "vad", "offline", "voice", "transcription",
                 "model", "download", "delete"
             )
@@ -63,7 +65,7 @@ object SettingRegistry {
         SearchResultItem(
             id = "transcription_language",
             title = "Transcription Language",
-            subtitle = "Auto-Detect, English, Hindi, and 99 languages",
+            subtitle = "Optional language override for Whisper Small (99 global languages)",
             parentCategory = "Voice Transcription Models > Language",
             targetPreferenceKey = "transcription_language",
             targetSubScreen = SettingsSubScreen.TRANSCRIPTION_MODELS,
@@ -197,6 +199,96 @@ object SettingRegistry {
             targetPreferenceKey = "is_mood_enabled",
             targetSubScreen = SettingsSubScreen.TAG_ORGANISER,
             keywords = listOf("mood", "emoji", "emotion", "feeling", "tag")
+        ),
+        SearchResultItem(
+            id = "navigation_bar",
+            title = "Navigation bar",
+            subtitle = "Customize floating glass capsule, opacity, size, and auto-hide behavior",
+            parentCategory = "General Settings > Navigation Bar",
+            targetPreferenceKey = "navigation_bar",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("navigation", "bar", "navbar", "bottom", "glass", "capsule", "floating", "dock"),
+            opensNavigationBarDetail = true
+        ),
+        SearchResultItem(
+            id = "nav_bar_glass_enabled",
+            title = "Enable glass navigation bar",
+            subtitle = "Shows the navigation bar as a floating, rounded, translucent capsule",
+            parentCategory = "General Settings > Navigation Bar",
+            targetPreferenceKey = "nav_bar_glass_enabled",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("glass", "navigation", "bar", "floating", "capsule", "translucent", "docked"),
+            opensNavigationBarDetail = true
+        ),
+        SearchResultItem(
+            id = "nav_bar_glass_opacity",
+            title = "Glass opacity",
+            subtitle = "Adjust the transparency level of the glass navigation bar",
+            parentCategory = "General Settings > Navigation Bar",
+            targetPreferenceKey = "nav_bar_glass_opacity",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("glass", "opacity", "transparency", "alpha", "blur", "frosted"),
+            opensNavigationBarDetail = true
+        ),
+        SearchResultItem(
+            id = "nav_bar_round_glass",
+            title = "Round glass navigation bar",
+            subtitle = "Gives the glass navigation bar round ends, instead of rounded corners",
+            parentCategory = "General Settings > Navigation Bar",
+            targetPreferenceKey = "nav_bar_round_glass",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("round", "pill", "capsule", "corners", "glass", "navigation", "bar"),
+            opensNavigationBarDetail = true
+        ),
+        SearchResultItem(
+            id = "nav_bar_glass_edge",
+            title = "Glass navigation bar edge",
+            subtitle = "Draws the light edge around the glass navigation bar",
+            parentCategory = "General Settings > Navigation Bar",
+            targetPreferenceKey = "nav_bar_glass_edge",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("edge", "border", "outline", "stroke", "glass", "navigation", "bar"),
+            opensNavigationBarDetail = true
+        ),
+        SearchResultItem(
+            id = "nav_bar_bottom_margin",
+            title = "Glass navigation bar bottom margin",
+            subtitle = "Adjust the space between the glass navigation bar and the bottom of the screen",
+            parentCategory = "General Settings > Navigation Bar",
+            targetPreferenceKey = "nav_bar_bottom_margin",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("margin", "bottom", "padding", "offset", "space", "glass", "navigation", "bar"),
+            opensNavigationBarDetail = true
+        ),
+        SearchResultItem(
+            id = "nav_bar_size",
+            title = "Glass navigation bar size",
+            subtitle = "Adjust the height, width and button spacing of the glass navigation bar",
+            parentCategory = "General Settings > Navigation Bar",
+            targetPreferenceKey = "nav_bar_size",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("size", "height", "width", "spacing", "button", "preview", "glass", "navigation", "bar"),
+            opensNavigationBarDetail = true
+        ),
+        SearchResultItem(
+            id = "nav_bar_disable_auto_hide",
+            title = "Disable auto-hiding navigation bar",
+            subtitle = "Keeps the navigation bar visible while scrolling",
+            parentCategory = "General Settings > Navigation Bar",
+            targetPreferenceKey = "nav_bar_disable_auto_hide",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("auto", "hide", "autohide", "scroll", "visible", "sticky", "navigation", "bar"),
+            opensNavigationBarDetail = true
+        ),
+        SearchResultItem(
+            id = "nav_bar_tab_swipe_enabled",
+            title = "Swipe to switch tabs",
+            subtitle = "Swipe horizontally across tabs or glide along the navigation bar",
+            parentCategory = "General Settings > Navigation Bar",
+            targetPreferenceKey = "nav_bar_tab_swipe_enabled",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("swipe", "glide", "gesture", "tab", "switch", "slide", "navigation", "bar"),
+            opensNavigationBarDetail = true
         )
     )
 
