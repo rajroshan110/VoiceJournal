@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -41,68 +40,9 @@ import dev.voicejournal.ui.designsystem.tokens.Radius
 import dev.voicejournal.ui.designsystem.tokens.Spacing
 import dev.voicejournal.ui.notedetail.NoteDetailUiState
 import dev.voicejournal.ui.notedetail.share.NoteShareFormatter
-import dev.voicejournal.ui.notedetail.share.ShareDeliveryMode
+import dev.voicejournal.ui.notedetail.share.NoteShareHelper
 import dev.voicejournal.ui.notedetail.share.ShareNoteOptions
 import dev.voicejournal.util.TimeFormatter
-
-private fun getMessageIcon(tintColor: Color): ImageVector = ImageVector.Builder(
-    name = "MessageBubble",
-    defaultWidth = 24.dp,
-    defaultHeight = 24.dp,
-    viewportWidth = 24f,
-    viewportHeight = 24f
-).apply {
-    path(fill = SolidColor(tintColor)) {
-        moveTo(20f, 2f)
-        horizontalLineTo(4f)
-        curveToRelative(-1.1f, 0f, -2f, 0.9f, -2f, 2f)
-        verticalLineToRelative(18f)
-        lineToRelative(4f, -4f)
-        horizontalLineToRelative(14f)
-        curveToRelative(1.1f, 0f, 2f, -0.9f, 2f, -2f)
-        verticalLineTo(4f)
-        curveToRelative(0f, -1.1f, -0.9f, -2f, -2f, -2f)
-        close()
-    }
-}.build()
-
-private fun getTextFileIcon(tintColor: Color): ImageVector = ImageVector.Builder(
-    name = "TextFile",
-    defaultWidth = 24.dp,
-    defaultHeight = 24.dp,
-    viewportWidth = 24f,
-    viewportHeight = 24f
-).apply {
-    path(fill = SolidColor(tintColor)) {
-        moveTo(14f, 2f)
-        horizontalLineTo(6f)
-        curveToRelative(-1.1f, 0f, -2f, 0.9f, -2f, 2f)
-        verticalLineToRelative(16f)
-        curveToRelative(0f, 1.1f, 0.9f, 2f, 2f, 2f)
-        horizontalLineToRelative(12f)
-        curveToRelative(1.1f, 0f, 2f, -0.9f, 2f, -2f)
-        verticalLineTo(8f)
-        lineToRelative(-6f, -6f)
-        close()
-        moveTo(16f, 18f)
-        horizontalLineTo(8f)
-        verticalLineToRelative(-2f)
-        horizontalLineToRelative(8f)
-        verticalLineToRelative(2f)
-        close()
-        moveTo(16f, 14f)
-        horizontalLineTo(8f)
-        verticalLineToRelative(-2f)
-        horizontalLineToRelative(8f)
-        verticalLineToRelative(2f)
-        close()
-        moveTo(13f, 9f)
-        verticalLineTo(3.5f)
-        lineTo(18.5f, 9f)
-        horizontalLineTo(13f)
-        close()
-    }
-}.build()
 
 private fun getNotesIcon(tintColor: Color): ImageVector = ImageVector.Builder(
     name = "Notes",
@@ -265,16 +205,14 @@ fun ShareNoteSheet(
     val audioCount = state.audioTracks.size
     val hasTitleOrTags = state.titleText.isNotBlank() || state.tags.isNotEmpty()
 
-    var deliveryMode by remember { mutableStateOf(ShareDeliveryMode.MESSAGE_TEXT) }
-    var showCompatibilityInfo by remember { mutableStateOf(false) }
     var includeMetadata by remember { mutableStateOf(false) }
     var includeBodyText by remember { mutableStateOf(hasBodyText) }
     var includeTranscripts by remember { mutableStateOf(false) }
     var includeImages by remember { mutableStateOf(imageCount > 0) }
     var includeAudio by remember { mutableStateOf(audioCount > 0) }
+    var textCopied by remember { mutableStateOf(false) }
 
     val currentOptions = remember(
-        deliveryMode,
         includeMetadata,
         includeBodyText,
         includeTranscripts,
@@ -286,7 +224,6 @@ fun ShareNoteSheet(
         audioCount
     ) {
         ShareNoteOptions(
-            deliveryMode = deliveryMode,
             includeMetadata = includeMetadata,
             includeBodyText = hasBodyText && includeBodyText,
             includeTranscripts = transcriptCount > 0 && includeTranscripts,
@@ -329,18 +266,18 @@ fun ShareNoteSheet(
     val hasTextToShare = previewText.isNotBlank()
     val canShare = hasTextToShare || selectedImageCount > 0 || selectedAudioCount > 0
 
-    val ctaLabel = remember(deliveryMode, hasTextToShare, selectedImageCount, selectedAudioCount) {
+    val ctaLabel = remember(hasTextToShare, selectedImageCount, selectedAudioCount) {
         when {
             !canShare -> "Select content to share"
-            deliveryMode == ShareDeliveryMode.TEXT_FILE && hasTextToShare && (selectedImageCount + selectedAudioCount) > 0 ->
+            hasTextToShare && (selectedImageCount + selectedAudioCount) > 0 ->
                 "Share .txt & Media"
-            deliveryMode == ShareDeliveryMode.TEXT_FILE && hasTextToShare ->
+            hasTextToShare ->
                 "Share as .txt File"
-            !hasTextToShare && selectedImageCount > 0 && selectedAudioCount == 0 ->
+            selectedImageCount > 0 && selectedAudioCount == 0 ->
                 if (selectedImageCount == 1) "Share Photo" else "Share $selectedImageCount Photos"
-            !hasTextToShare && selectedAudioCount > 0 && selectedImageCount == 0 ->
+            selectedAudioCount > 0 && selectedImageCount == 0 ->
                 if (selectedAudioCount == 1) "Share Recording" else "Share $selectedAudioCount Recordings"
-            !hasTextToShare && selectedImageCount > 0 && selectedAudioCount > 0 ->
+            selectedImageCount > 0 && selectedAudioCount > 0 ->
                 "Share Media"
             else -> "Share Note"
         }
@@ -389,106 +326,12 @@ fun ShareNoteSheet(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Send to messaging, email, or files",
+                        text = "Send to email, messaging, or files",
                         color = colors.textSecondary,
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
-                IconButton(
-                    onClick = { showCompatibilityInfo = !showCompatibilityInfo },
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (showCompatibilityInfo) colors.primaryContainer else colors.surfaceVariant
-                        )
-                        .border(
-                            BorderStroke(
-                                Border.WidthThin,
-                                if (showCompatibilityInfo) colors.primary.copy(alpha = 0.5f) else colors.border
-                            ),
-                            CircleShape
-                        )
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Info,
-                        contentDescription = "Share compatibility info",
-                        tint = if (showCompatibilityInfo) colors.primary else colors.textSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
             }
-
-            AnimatedVisibility(
-                visible = showCompatibilityInfo,
-                enter = fadeIn(tween(180)) + expandVertically(tween(200)),
-                exit = fadeOut(tween(150)) + shrinkVertically(tween(180))
-            ) {
-                Surface(
-                    color = colors.primaryContainer.copy(alpha = 0.45f),
-                    shape = RoundedCornerShape(Radius.RadiusLg),
-                    border = BorderStroke(Border.WidthThin, colors.primary.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = Spacing.SpaceMd)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(Spacing.SpaceMd),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "App Sharing Compatibility",
-                            color = colors.primary,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Sending Message Text with both audio and photos doesn't bundle all files on WhatsApp. Use Text File (.txt) to send everything together.",
-                            color = colors.textPrimary,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text(
-                            text = "• All files + text: Gmail, Telegram, Google Drive\n• Mixed media as files only (.txt): WhatsApp, Messages",
-                            color = colors.textSecondary,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-            }
-
-            // Segmented Delivery Mode Pill
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(Radius.RadiusLg))
-                    .background(colors.background)
-                    .border(BorderStroke(Border.WidthThin, colors.border), RoundedCornerShape(Radius.RadiusLg))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                SegmentedModePill(
-                    label = "Message Text",
-                    icon = getMessageIcon(
-                        if (deliveryMode == ShareDeliveryMode.MESSAGE_TEXT) colors.onPrimary else colors.textSecondary
-                    ),
-                    selected = deliveryMode == ShareDeliveryMode.MESSAGE_TEXT,
-                    onClick = { deliveryMode = ShareDeliveryMode.MESSAGE_TEXT },
-                    modifier = Modifier.weight(1f)
-                )
-                SegmentedModePill(
-                    label = "Text File (.txt)",
-                    icon = getTextFileIcon(
-                        if (deliveryMode == ShareDeliveryMode.TEXT_FILE) colors.onPrimary else colors.textSecondary
-                    ),
-                    selected = deliveryMode == ShareDeliveryMode.TEXT_FILE,
-                    onClick = { deliveryMode = ShareDeliveryMode.TEXT_FILE },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(Spacing.SpaceMd))
 
             // Live Preview Card
             Surface(
@@ -515,7 +358,7 @@ fun ShareNoteSheet(
                             fontWeight = FontWeight.Bold
                         )
                         AnimatedVisibility(
-                            visible = deliveryMode == ShareDeliveryMode.TEXT_FILE && hasTextToShare,
+                            visible = hasTextToShare,
                             enter = fadeIn() + expandVertically(),
                             exit = fadeOut() + shrinkVertically()
                         ) {
@@ -604,7 +447,36 @@ fun ShareNoteSheet(
                         title = "Note Text",
                         subtitle = if (wordCount == 1) "1 word" else "$wordCount words",
                         checked = includeBodyText,
-                        onToggle = { includeBodyText = !includeBodyText }
+                        onToggle = { includeBodyText = !includeBodyText },
+                        trailingAction = {
+                            Surface(
+                                color = if (textCopied) colors.primaryContainer else colors.background,
+                                shape = CircleShape,
+                                border = BorderStroke(
+                                    Border.WidthThin,
+                                    if (textCopied) colors.primary.copy(alpha = 0.5f) else colors.border
+                                ),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                        clipboard.setPrimaryClip(
+                                            android.content.ClipData.newPlainText("Note Text", plainBodyText.trim())
+                                        )
+                                        textCopied = true
+                                        android.widget.Toast.makeText(context, "Note text copied", android.widget.Toast.LENGTH_SHORT).show()
+                                        NoteShareHelper.shareBodyTextOnly(context, plainBodyText)
+                                    }
+                            ) {
+                                Text(
+                                    text = if (textCopied) "Copied" else "Copy",
+                                    color = if (textCopied) colors.primary else colors.textPrimary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = Spacing.SpaceMd, vertical = 6.dp)
+                                )
+                            }
+                        }
                     )
                 }
 
@@ -683,53 +555,6 @@ fun ShareNoteSheet(
 }
 
 @Composable
-private fun SegmentedModePill(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = AppTheme.colors
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) colors.primary else Color.Transparent,
-        animationSpec = tween(180),
-        label = "SegmentBg"
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (selected) colors.onPrimary else colors.textSecondary,
-        animationSpec = tween(180),
-        label = "SegmentContent"
-    )
-
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(Radius.RadiusMd))
-            .background(bgColor)
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = Spacing.SpaceXs),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = contentColor,
-            modifier = Modifier.size(16.dp)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = label,
-            color = contentColor,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
 private fun PreviewMediaBadge(text: String) {
     val colors = AppTheme.colors
     Surface(
@@ -753,7 +578,8 @@ private fun ShareContentOptionRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
+    trailingAction: (@Composable () -> Unit)? = null
 ) {
     val colors = AppTheme.colors
     val shape = RoundedCornerShape(Radius.RadiusMd)
@@ -806,6 +632,10 @@ private fun ShareContentOptionRow(
                 color = colors.textSecondary,
                 style = MaterialTheme.typography.bodySmall
             )
+        }
+
+        if (trailingAction != null) {
+            trailingAction()
         }
 
         Box(
