@@ -173,7 +173,8 @@ class NoteDetailViewModel internal constructor(
     private val userPreferencesManager: UserPreferencesManager,
     private val speechToTextEngine: SpeechToTextEngine,
     private val generateTranscriptUseCase: GenerateTranscriptUseCase,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val imageDecoder: ImageDecoder = AndroidImageDecoder
 ) : ViewModel() {
 
     @Inject
@@ -1311,13 +1312,16 @@ class NoteDetailViewModel internal constructor(
         return try {
             val orientation = readExifOrientation(uriString)
 
-            val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            openImageStream(uriString)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, boundsOptions)
-            } ?: return null
-
-            val outWidth = boundsOptions.outWidth
-            val outHeight = boundsOptions.outHeight
+            val boundsStream = openImageStream(uriString)
+            if (boundsStream == null) {
+                if (isInternal) {
+                    try { File(uriString).delete() } catch (_: Exception) {}
+                }
+                return null
+            }
+            val (outWidth, outHeight) = boundsStream.use { stream ->
+                imageDecoder.decodeBounds(stream)
+            }
             if (outWidth <= 0 || outHeight <= 0) {
                 if (isInternal) {
                     try { File(uriString).delete() } catch (_: Exception) {}
@@ -1336,12 +1340,15 @@ class NoteDetailViewModel internal constructor(
                 inSampleSize *= 2
             }
 
-            val decodeOptions = BitmapFactory.Options().apply {
-                this.inSampleSize = inSampleSize
-            }
             decodedBitmap = openImageStream(uriString)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOptions)
-            } ?: return null
+                imageDecoder.decodeSampled(stream, inSampleSize)
+            }
+            if (decodedBitmap == null) {
+                if (isInternal) {
+                    try { File(uriString).delete() } catch (_: Exception) {}
+                }
+                return null
+            }
 
             val longestSide = max(decodedBitmap.width, decodedBitmap.height)
             scaledBitmap = if (longestSide > maxDim) {
@@ -1388,12 +1395,7 @@ class NoteDetailViewModel internal constructor(
     }
 
     private fun openImageStream(uriString: String): InputStream? {
-        return if (uriString.startsWith("/")) {
-            val file = File(uriString)
-            if (file.exists() && file.length() > 0L) file.inputStream() else null
-        } else {
-            context.contentResolver.openInputStream(Uri.parse(uriString))
-        }
+        return imageDecoder.openStream(context, uriString)
     }
 
     private fun readExifOrientation(uriString: String): Int {
