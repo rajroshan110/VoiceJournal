@@ -26,6 +26,7 @@ interface JournalRepository {
     suspend fun deleteEntry(id: Long)
     suspend fun archiveEntry(id: Long)
     suspend fun unarchiveEntries(ids: List<Long>)
+    suspend fun setPinnedEntries(ids: List<Long>, isPinned: Boolean)
     suspend fun moveToTrash(id: Long)
     suspend fun moveAllToTrash(ids: List<Long>)
     suspend fun restoreFromTrash(id: Long)

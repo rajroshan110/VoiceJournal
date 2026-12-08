@@ -18,8 +18,8 @@ class NoteShareFormatterTest {
             Tag(name = "Alex", type = TagType.PERSON)
         )
         val tracks = listOf(
-            AudioTrack(id = "t1", path = "/tmp/1.m4a", transcript = "First recording transcript."),
-            AudioTrack(id = "t2", path = "/tmp/2.m4a", transcript = "Second recording transcript.")
+            AudioTrack(id = "t1", path = "/tmp/1.m4a", durationMs = 180_000L, transcriptLanguage = "en", transcript = "First recording transcript."),
+            AudioTrack(id = "t2", path = "/tmp/2.m4a", durationMs = 65_000L, transcript = "Second recording transcript.")
         )
 
         val formatted = NoteShareFormatter.formatNoteText(
@@ -30,7 +30,11 @@ class NoteShareFormatterTest {
             tags = tags,
             userHtml = "<b>Action items</b>: follow up with team.",
             audioTracks = tracks,
-            options = ShareNoteOptions()
+            options = ShareNoteOptions(
+                includeMetadata = true,
+                includeBodyText = true,
+                includeTranscripts = true
+            )
         )
 
         assertTrue(formatted.contains("Morning Sync"))
@@ -39,8 +43,8 @@ class NoteShareFormatterTest {
         assertTrue(formatted.contains("Mood: 😊"))
         assertTrue(formatted.contains("[Work] #standup @Alex"))
         assertTrue(formatted.contains("Action items: follow up with team."))
-        assertTrue(formatted.contains("Transcript (Track 1):\nFirst recording transcript."))
-        assertTrue(formatted.contains("Transcript (Track 2):\nSecond recording transcript."))
+        assertTrue(formatted.contains("Track 1 Transcription (03:00 Audio • EN):\nFirst recording transcript."))
+        assertTrue(formatted.contains("Track 2 Transcription (01:05 Audio):\nSecond recording transcript."))
     }
 
     @Test
@@ -66,7 +70,7 @@ class NoteShareFormatterTest {
         assertFalse(formatted.contains("Dec 8, 2026"))
         assertFalse(formatted.contains("#journal"))
         assertFalse(formatted.contains("Body text here"))
-        assertEquals("Transcript:\nOnly transcript", formatted)
+        assertEquals("Track 1 Transcription:\nOnly transcript", formatted)
     }
 
     @Test
@@ -79,7 +83,6 @@ class NoteShareFormatterTest {
             userHtml = "Some text",
             audioTracks = listOf(AudioTrack(id = "t1", path = "/tmp/1.m4a", transcript = "Audio words")),
             options = ShareNoteOptions(
-                deliveryMode = ShareDeliveryMode.MESSAGE_TEXT,
                 includeMetadata = false,
                 includeBodyText = false,
                 includeTranscripts = false,

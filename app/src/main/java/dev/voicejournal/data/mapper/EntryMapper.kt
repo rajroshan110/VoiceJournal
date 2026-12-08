@@ -144,7 +144,8 @@ fun JournalEntryEntity.toDomain(tags: List<Tag> = emptyList(), images: List<Entr
         audioTracks = finalAudioTracks,
         deletedAt = deletedAt,
         isArchived = isArchived,
-        isDraft = isDraft
+        isDraft = isDraft,
+        isPinned = isPinned
     )
 }
 
@@ -179,7 +180,8 @@ fun JournalEntry.toEntity(): JournalEntryEntity {
         audioTracksJson = audioTracks.toTracksJson(),
         deletedAt = deletedAt,
         isArchived = isArchived,
-        isDraft = isDraft
+        isDraft = isDraft,
+        isPinned = isPinned
     )
 }
 

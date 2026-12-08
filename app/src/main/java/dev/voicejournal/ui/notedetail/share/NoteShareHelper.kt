@@ -16,6 +16,27 @@ object NoteShareHelper {
 
     private const val STALE_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000L
 
+    fun shareBodyTextOnly(context: Context, text: String): Boolean {
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) {
+            Toast.makeText(context, "No note text to share", Toast.LENGTH_SHORT).show()
+            return false
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, cleanText)
+        }
+        return try {
+            AppLockStateManager.notifySystemPickerLaunched()
+            context.startActivity(Intent.createChooser(intent, "Share Note Text"))
+            true
+        } catch (_: Exception) {
+            AppLockStateManager.clearTransientPicker()
+            Toast.makeText(context, "Unable to open share menu", Toast.LENGTH_SHORT).show()
+            false
+        }
+    }
+
     fun shareNote(
         context: Context,
         state: NoteDetailUiState,
@@ -49,7 +70,7 @@ object NoteShareHelper {
 
         val attachments = mutableListOf<Pair<Uri, String>>()
 
-        if (options.deliveryMode == ShareDeliveryMode.TEXT_FILE && formattedText.isNotBlank()) {
+        if (formattedText.isNotBlank()) {
             val txtFile = writeShareTextFile(
                 context = context,
                 fileName = NoteShareFormatter.buildTextFileName(state.titleText, state.createdAt),
@@ -84,13 +105,7 @@ object NoteShareHelper {
             }
         }
 
-        val inlineText = if (options.deliveryMode == ShareDeliveryMode.MESSAGE_TEXT) {
-            formattedText
-        } else {
-            ""
-        }
-
-        if (attachments.isEmpty() && inlineText.isBlank()) {
+        if (attachments.isEmpty()) {
             Toast.makeText(context, "Nothing selected to share", Toast.LENGTH_SHORT).show()
             return false
         }
@@ -98,7 +113,6 @@ object NoteShareHelper {
         val shareIntent = buildShareIntent(
             context = context,
             subject = subject,
-            inlineText = inlineText,
             attachments = attachments
         )
 
@@ -116,47 +130,30 @@ object NoteShareHelper {
     private fun buildShareIntent(
         context: Context,
         subject: String,
-        inlineText: String,
         attachments: List<Pair<Uri, String>>
     ): Intent {
-        return when {
-            attachments.isEmpty() -> {
-                Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    if (subject.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, subject)
-                    putExtra(Intent.EXTRA_TEXT, inlineText)
-                }
+        return if (attachments.size == 1) {
+            val (uri, mime) = attachments.first()
+            Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                if (subject.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, subject)
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newUri(context.contentResolver, subject.ifBlank { "Shared file" }, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            attachments.size == 1 -> {
-                val (uri, mime) = attachments.first()
-                Intent(Intent.ACTION_SEND).apply {
-                    type = mime
-                    if (subject.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, subject)
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    if (inlineText.isNotBlank()) {
-                        putExtra(Intent.EXTRA_TEXT, inlineText)
-                    }
-                    clipData = ClipData.newUri(context.contentResolver, subject.ifBlank { "Shared file" }, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } else {
+            val uris = ArrayList(attachments.map { it.first })
+            val commonMime = resolveCommonMimeType(attachments.map { it.second })
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = commonMime
+                if (subject.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, subject)
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                val clip = ClipData.newUri(context.contentResolver, subject.ifBlank { "Shared files" }, uris.first())
+                for (i in 1 until uris.size) {
+                    clip.addItem(context.contentResolver, ClipData.Item(uris[i]))
                 }
-            }
-            else -> {
-                val uris = ArrayList(attachments.map { it.first })
-                val commonMime = resolveCommonMimeType(attachments.map { it.second })
-                Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                    type = commonMime
-                    if (subject.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, subject)
-                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                    if (inlineText.isNotBlank()) {
-                        putExtra(Intent.EXTRA_TEXT, inlineText)
-                    }
-                    val clip = ClipData.newUri(context.contentResolver, subject.ifBlank { "Shared files" }, uris.first())
-                    for (i in 1 until uris.size) {
-                        clip.addItem(context.contentResolver, ClipData.Item(uris[i]))
-                    }
-                    clipData = clip
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
+                clipData = clip
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
     }

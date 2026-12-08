@@ -31,5 +31,6 @@ data class JournalEntryEntity(
     val audioTracksJson: String = "",
     val deletedAt: Long? = null,
     val isArchived: Boolean = false,
-    val isDraft: Boolean = false
+    val isDraft: Boolean = false,
+    val isPinned: Boolean = false
 )

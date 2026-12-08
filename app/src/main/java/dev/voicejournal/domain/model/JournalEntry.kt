@@ -29,6 +29,7 @@ data class JournalEntry(
     val deletedAt: Long? = null,
     val isArchived: Boolean = false,
     val isDraft: Boolean = false,
+    val isPinned: Boolean = false,
     val uuid: String = UUID.randomUUID().toString()
 ) {
     val isDeleted: Boolean get() = deletedAt != null

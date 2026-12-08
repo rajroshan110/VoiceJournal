@@ -8,16 +8,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class ShareDeliveryMode {
-    MESSAGE_TEXT,
-    TEXT_FILE
-}
-
 data class ShareNoteOptions(
-    val deliveryMode: ShareDeliveryMode = ShareDeliveryMode.MESSAGE_TEXT,
-    val includeMetadata: Boolean = true,
+    val includeMetadata: Boolean = false,
     val includeBodyText: Boolean = true,
-    val includeTranscripts: Boolean = true,
+    val includeTranscripts: Boolean = false,
     val includeImages: Boolean = true,
     val includeAudio: Boolean = true
 )
@@ -103,19 +97,46 @@ object NoteShareFormatter {
             val nonBlankTracks = audioTracks
                 .mapIndexedNotNull { index, track ->
                     val text = track.transcript?.trim()
-                    if (text.isNullOrEmpty()) null else (index + 1) to text
+                    if (text.isNullOrEmpty()) null else (index + 1) to track
                 }
-            if (nonBlankTracks.size == 1) {
-                sections += "Transcript:\n${nonBlankTracks.first().second}"
-            } else if (nonBlankTracks.size > 1) {
-                val transcriptBlock = nonBlankTracks.joinToString("\n\n") { (trackNum, text) ->
-                    "Transcript (Track $trackNum):\n$text"
+            if (nonBlankTracks.isNotEmpty()) {
+                val transcriptBlock = nonBlankTracks.joinToString("\n\n") { (trackNum, track) ->
+                    val header = buildTranscriptHeader(trackNum, track)
+                    "$header:\n${track.transcript!!.trim()}"
                 }
                 sections += transcriptBlock
             }
         }
 
         return sections.joinToString("\n\n").trim()
+    }
+
+    private fun buildTranscriptHeader(trackNum: Int, track: AudioTrack): String {
+        val details = mutableListOf<String>()
+        if (track.durationMs > 0L) {
+            details += "${formatTrackDuration(track.durationMs)} Audio"
+        }
+        val lang = track.transcriptLanguage?.trim()?.uppercase(Locale.US)
+        if (!lang.isNullOrEmpty()) {
+            details += lang
+        }
+        return if (details.isNotEmpty()) {
+            "Track $trackNum Transcription (${details.joinToString(" • ")})"
+        } else {
+            "Track $trackNum Transcription"
+        }
+    }
+
+    private fun formatTrackDuration(durationMs: Long): String {
+        val totalSeconds = (durationMs / 1000L).coerceAtLeast(0L)
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
+        val seconds = totalSeconds % 60L
+        return if (hours > 0L) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.US, "%02d:%02d", minutes, seconds)
+        }
     }
 
     fun buildSubject(title: String?, formattedDate: String?): String {

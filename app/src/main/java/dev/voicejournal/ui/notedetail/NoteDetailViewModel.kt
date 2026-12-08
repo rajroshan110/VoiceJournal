@@ -1180,6 +1180,7 @@ class NoteDetailViewModel internal constructor(
             },
             audioTracks = state.audioTracks,
             isArchived = state.entry?.isArchived ?: false,
+            isPinned = state.entry?.isPinned ?: false,
             deletedAt = state.entry?.deletedAt
         )
         viewModelScope.launch {
@@ -1541,6 +1542,7 @@ class NoteDetailViewModel internal constructor(
                 audioTracks = updatedTracks,
                 isArchived = state.entry?.isArchived ?: false,
                 isDraft = false,
+                isPinned = state.entry?.isPinned ?: false,
                 deletedAt = state.entry?.deletedAt
             )
 
@@ -1687,7 +1689,7 @@ class NoteDetailViewModel internal constructor(
             if (state.entryId > 0) {
                 val existing = state.entry
                 if (existing != null) {
-                    saveEntryUseCase(existing.copy(isArchived = true))
+                    saveEntryUseCase(existing.copy(isArchived = true, isPinned = false))
                 }
             } else {
                 var updatedTracks = state.audioTracks

@@ -149,6 +149,7 @@ fun JournalScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
 
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     var activeSheet by rememberSaveable { mutableStateOf(ActiveSheet.NONE) }
     var isFilterBarVisible by rememberSaveable { mutableStateOf(false) }
@@ -379,10 +380,35 @@ fun JournalScreen(
                             },
                             isSelectionMode = selectionState.isSelectionMode,
                             selectedCount = selectionState.selectedEntryIds.size,
+                            areAllSelectedPinned = remember(selectionState.selectedEntryIds, uiState.entries) {
+                                val selected = uiState.entries.filter { it.id in selectionState.selectedEntryIds }
+                                selected.isNotEmpty() && selected.all { it.isPinned }
+                            },
                             isNotesOrganisationEnabled = uiState.isNotesOrganisationEnabled,
                             isFolderEnabled = uiState.isFolderEnabled,
                             isTopicsEnabled = uiState.isTopicsEnabled,
                             isPeopleEnabled = uiState.isPeopleEnabled,
+                            onPinSelected = {
+                                val targetIds = selectionState.selectedEntryIds.toList()
+                                val count = targetIds.size
+                                val selectedEntries = uiState.entries.filter { it.id in targetIds }
+                                val willPin = selectedEntries.any { !it.isPinned }
+                                viewModel.togglePinSelectedEntries()
+                                if (count > 0) {
+                                    val msg = if (willPin) "Note Pinned" else "Note Unpinned"
+                                    scope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        val result = snackbarHostState.showSnackbar(
+                                            message = msg,
+                                            actionLabel = "Undo",
+                                            duration = SnackbarDuration.Short
+                                        )
+                                        if (result == SnackbarResult.ActionPerformed) {
+                                            viewModel.setPinnedEntries(targetIds, !willPin)
+                                        }
+                                    }
+                                }
+                            },
                             onCategorizeSelected = { showCategorizeSheet = true },
                             onDeleteSelected = { showDeleteDialog = true },
                             onClearSelection = { viewModel.clearSelection() },
@@ -803,7 +829,7 @@ fun JournalScreen(
                                 isSelected = isSelected,
                                 isSelectionMode = selectionState.isSelectionMode,
                                 onLongClick = { viewModel.toggleEntrySelection(entry.id) },
-                                modifier = Modifier.animateItem()
+                                modifier = Modifier.animateItem(placementSpec = null)
                             )
                         }
                     }
@@ -921,6 +947,57 @@ fun JournalScreen(
                 ActiveSheet.NONE -> {}
             }
         }
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = bottomContentClearance + Spacing.SpaceXs)
+        ) { data ->
+            val colors = AppTheme.colors
+            Surface(
+                shape = RoundedCornerShape(Radius.RadiusPill),
+                color = colors.surface,
+                contentColor = colors.textPrimary,
+                shadowElevation = 6.dp,
+                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                modifier = Modifier.wrapContentWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs),
+                    modifier = Modifier.padding(
+                        start = Spacing.SpaceLg,
+                        end = Spacing.SpaceXs,
+                        top = Spacing.SpaceX2s,
+                        bottom = Spacing.SpaceX2s
+                    )
+                ) {
+                    Text(
+                        text = data.visuals.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textPrimary,
+                        maxLines = 1
+                    )
+                    data.visuals.actionLabel?.let { actionLabel ->
+                        TextButton(
+                            onClick = { data.performAction() },
+                            contentPadding = PaddingValues(horizontal = Spacing.SpaceXs, vertical = 0.dp),
+                            modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp)
+                        ) {
+                            Text(
+                                text = actionLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.primary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

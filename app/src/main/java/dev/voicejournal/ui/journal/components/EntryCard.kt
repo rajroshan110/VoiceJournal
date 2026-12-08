@@ -100,17 +100,30 @@ fun EntryCard(
                 .fillMaxWidth()
                 .padding(horizontal = Spacing.SpaceMd, vertical = Spacing.SpaceXs)
         ) {
-            // 1. Header Layout (Row: Date/Time + Mood + Selection Checkmark)
+            // 1. Header Layout (Row: Pin + Date/Time + Mood + Selection Checkmark)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = formattedDateText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)
+                ) {
+                    if (entry.isPinned) {
+                        Icon(
+                            imageVector = getPinIcon(colors.primary, filled = true),
+                            contentDescription = "Pinned note",
+                            tint = colors.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    Text(
+                        text = formattedDateText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary
+                    )
+                }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isMoodEnabled) {
