@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -124,6 +125,7 @@ fun NoteDetailHeader(
     onAddPhoto: () -> Unit,
     createdAt: Long = 0L,
     updatedAt: Long = 0L,
+    onShareNote: (() -> Unit)? = null,
     onDeleteNote: (() -> Unit)? = null,
     isSelectionMode: Boolean = false,
     selectedCount: Int = 0,
@@ -411,11 +413,41 @@ fun NoteDetailHeader(
                                                 )
                                             }
 
-                                            if (onDeleteNote != null) {
+                                            if (onShareNote != null || onDeleteNote != null) {
                                                 HorizontalDivider(
                                                     color = colors.divider.copy(alpha = 0.5f),
                                                     modifier = Modifier.padding(vertical = Spacing.SpaceX2s)
                                                 )
+                                            }
+                                            if (onShareNote != null) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .defaultMinSize(minHeight = ComponentDimens.DropdownItemMinHeight)
+                                                        .clip(RoundedCornerShape(Radius.RadiusSm))
+                                                        .clickable {
+                                                            moreMenuExpanded = false
+                                                            onShareNote()
+                                                        }
+                                                        .padding(horizontal = Spacing.SpaceLg, vertical = Spacing.SpaceXs),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceMd)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Share,
+                                                        contentDescription = "Share Note",
+                                                        tint = colors.textPrimary,
+                                                        modifier = Modifier.size(IconSize.IconSm)
+                                                    )
+                                                    Text(
+                                                        text = "Share Note",
+                                                        color = colors.textPrimary,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
+                                            }
+                                            if (onDeleteNote != null) {
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()

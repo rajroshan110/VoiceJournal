@@ -2,8 +2,10 @@ package dev.voicejournal.ui.journal
 
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -149,6 +151,7 @@ fun JournalScreen(
     val scope = rememberCoroutineScope()
 
     var activeSheet by rememberSaveable { mutableStateOf(ActiveSheet.NONE) }
+    var isFilterBarVisible by rememberSaveable { mutableStateOf(false) }
     var selectedLightboxImage by rememberSaveable { mutableStateOf<String?>(null) }
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
     var showCategorizeSheet by rememberSaveable { mutableStateOf(false) }
@@ -212,14 +215,16 @@ fun JournalScreen(
                      uiState.filterState.selectedPeople.isNotEmpty() ||
                      uiState.filterState.selectedMoods.isNotEmpty()
 
-    // Handle back button presses for selection mode, search bar, and filters when Journal tab is active
-    BackHandler(enabled = isActiveTab && (selectionState.isSelectionMode || uiState.isSearchActive || hasFilters)) {
+    // Handle back button presses for selection mode, search bar, filters, and filter bar visibility when Journal tab is active
+    BackHandler(enabled = isActiveTab && (selectionState.isSelectionMode || uiState.isSearchActive || hasFilters || isFilterBarVisible)) {
         if (selectionState.isSelectionMode) {
             viewModel.clearSelection()
         } else if (uiState.isSearchActive) {
             viewModel.toggleSearch()
         } else if (hasFilters) {
             viewModel.clearAllFilters()
+        } else if (isFilterBarVisible) {
+            isFilterBarVisible = false
         }
     }
 
@@ -301,8 +306,13 @@ fun JournalScreen(
     }
 
     val hasFilterBar = uiState.isTopicsEnabled || uiState.isPeopleEnabled || uiState.isMoodEnabled
+    val activeFilterCount =
+        (if (uiState.isTopicsEnabled) uiState.filterState.selectedTags.size else 0) +
+        (if (uiState.isPeopleEnabled) uiState.filterState.selectedPeople.size else 0) +
+        (if (uiState.isMoodEnabled) uiState.filterState.selectedMoods.size else 0)
     val isFilterCollapsible = !isCompactLandscape &&
         hasFilterBar &&
+        isFilterBarVisible &&
         !uiState.isSearchActive &&
         !selectionState.isSelectionMode &&
         uiState.feedState is FeedState.Success &&
@@ -315,6 +325,12 @@ fun JournalScreen(
         isAtTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
         isPullToRefreshActive = { pullToRefreshState.distanceFraction > 0f || uiState.isRefreshing }
     )
+
+    LaunchedEffect(isFilterBarVisible) {
+        if (isFilterBarVisible) {
+            filterScrollState.resetExpanded()
+        }
+    }
 
     LaunchedEffect(reselectTrigger) {
         if (reselectTrigger > 0) {
@@ -351,6 +367,16 @@ fun JournalScreen(
                             onSortOptionSelect = { option -> viewModel.setSortOption(option) },
                             onSettingsClick = { navController.navigate(Screen.Settings.route) },
                             onMenuClick = onOpenDrawer,
+                            hasFilterBar = hasFilterBar,
+                            isFilterBarVisible = isFilterBarVisible,
+                            activeFilterCount = activeFilterCount,
+                            onFilterToggle = {
+                                if (isFilterBarVisible && !isCompactLandscape && filterScrollState.visibleFraction < 0.5f) {
+                                    filterScrollState.resetExpanded()
+                                } else {
+                                    isFilterBarVisible = !isFilterBarVisible
+                                }
+                            },
                             isSelectionMode = selectionState.isSelectionMode,
                             selectedCount = selectionState.selectedEntryIds.size,
                             isNotesOrganisationEnabled = uiState.isNotesOrganisationEnabled,
@@ -360,12 +386,15 @@ fun JournalScreen(
                             onCategorizeSelected = { showCategorizeSheet = true },
                             onDeleteSelected = { showDeleteDialog = true },
                             onClearSelection = { viewModel.clearSelection() },
-                            filterContent = if (isCompactLandscape && !uiState.isSearchActive && hasFilterBar) {
+                            filterContent = if (isCompactLandscape && !uiState.isSearchActive && hasFilterBar && isFilterBarVisible) {
                                 {
                                     FilterBar(
                                         selectedTagsCount = uiState.filterState.selectedTags.size,
                                         selectedPeopleCount = uiState.filterState.selectedPeople.size,
                                         selectedMoodsCount = uiState.filterState.selectedMoods.size,
+                                        selectedTags = uiState.filterState.selectedTags,
+                                        selectedPeople = uiState.filterState.selectedPeople,
+                                        selectedMoods = uiState.filterState.selectedMoods,
                                         isTopicsEnabled = uiState.isTopicsEnabled,
                                         isPeopleEnabled = uiState.isPeopleEnabled,
                                         isMoodEnabled = uiState.isMoodEnabled,
@@ -378,7 +407,11 @@ fun JournalScreen(
                             } else null
                         )
                     }
-                    if (!isCompactLandscape && hasFilterBar) {
+                    AnimatedVisibility(
+                        visible = !isCompactLandscape && hasFilterBar && isFilterBarVisible && !uiState.isSearchActive && !selectionState.isSelectionMode,
+                        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
+                    ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -396,11 +429,15 @@ fun JournalScreen(
                                 .graphicsLayer {
                                     alpha = filterScrollState.visibleFraction
                                 }
+                                .padding(bottom = Spacing.SpaceX2s)
                         ) {
                             FilterBar(
                                 selectedTagsCount = uiState.filterState.selectedTags.size,
                                 selectedPeopleCount = uiState.filterState.selectedPeople.size,
                                 selectedMoodsCount = uiState.filterState.selectedMoods.size,
+                                selectedTags = uiState.filterState.selectedTags,
+                                selectedPeople = uiState.filterState.selectedPeople,
+                                selectedMoods = uiState.filterState.selectedMoods,
                                 isTopicsEnabled = uiState.isTopicsEnabled,
                                 isPeopleEnabled = uiState.isPeopleEnabled,
                                 isMoodEnabled = uiState.isMoodEnabled,

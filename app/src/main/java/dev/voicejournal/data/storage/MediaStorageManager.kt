@@ -17,6 +17,7 @@ object MediaStorageManager {
     
     // For transcription temp files
     private const val DIR_TRANSCRIBE_CACHE = "audio_transcribe_cache"
+    private const val DIR_SHARED_NOTES = "shared_notes"
 
     fun getRecordingsDir(context: Context): File {
         return File(context.filesDir, DIR_RECORDINGS).apply { if (!exists()) mkdirs() }
@@ -103,6 +104,10 @@ object MediaStorageManager {
     fun getTranscribeCacheDir(context: Context): File {
         return File(context.cacheDir, DIR_TRANSCRIBE_CACHE).apply { if (!exists()) mkdirs() }
     }
+
+    fun getSharedNotesCacheDir(context: Context): File {
+        return File(context.cacheDir, DIR_SHARED_NOTES).apply { if (!exists()) mkdirs() }
+    }
     
     // Check if path is internal and strictly within app storage
     fun isInternalMedia(context: Context, path: String): Boolean {
@@ -128,7 +133,8 @@ object MediaStorageManager {
             getRecordingsDir(context),
             getImagesDir(context),
             getLegacyAudioDir(context),
-            getTranscribeCacheDir(context)
+            getTranscribeCacheDir(context),
+            getSharedNotesCacheDir(context)
         )
         dirsToClear.forEach { dir ->
             if (dir.exists()) {

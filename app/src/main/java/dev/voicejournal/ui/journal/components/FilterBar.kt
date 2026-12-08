@@ -1,27 +1,43 @@
 package dev.voicejournal.ui.journal.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material3.*
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import dev.voicejournal.ui.designsystem.theme.AppTheme
+import dev.voicejournal.ui.designsystem.tokens.Border
+import dev.voicejournal.ui.designsystem.tokens.ComponentDimens
 import dev.voicejournal.ui.designsystem.tokens.IconSize
 import dev.voicejournal.ui.designsystem.tokens.Radius
 import dev.voicejournal.ui.designsystem.tokens.Spacing
 import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
-import dev.voicejournal.ui.designsystem.theme.AppTheme
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FilterBar(
     selectedTagsCount: Int,
     selectedPeopleCount: Int,
     selectedMoodsCount: Int,
+    selectedTags: Set<String> = emptySet(),
+    selectedPeople: Set<String> = emptySet(),
+    selectedMoods: Set<String> = emptySet(),
     isTopicsEnabled: Boolean = true,
     isPeopleEnabled: Boolean = true,
     isMoodEnabled: Boolean = true,
@@ -31,198 +47,170 @@ fun FilterBar(
     onMoodClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = AppTheme.colors
-    val isAllActive = (!isTopicsEnabled || selectedTagsCount == 0) &&
-            (!isPeopleEnabled || selectedPeopleCount == 0) &&
-            (!isMoodEnabled || selectedMoodsCount == 0)
+    val hasActiveFilters = (isTopicsEnabled && selectedTagsCount > 0) ||
+        (isPeopleEnabled && selectedPeopleCount > 0) ||
+        (isMoodEnabled && selectedMoodsCount > 0)
 
     LazyRow(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = Spacing.SpaceX3s),
-        contentPadding = PaddingValues(horizontal = Spacing.SpaceXs),
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = Spacing.SpaceLg),
         horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // [All] Chip
-        item {
-            FilterChip(
-                selected = isAllActive,
-                onClick = onAllClick,
-                shape = RoundedCornerShape(Radius.RadiusPill),
-                modifier = Modifier.physicalMinTouchTarget(),
-                label = {
-                    Text(
-                        text = "All",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (isAllActive) FontWeight.Bold else FontWeight.Normal,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = colors.primary,
-                    selectedLabelColor = colors.onPrimary,
-                    containerColor = colors.surfaceVariant,
-                    labelColor = colors.textPrimary
+        if (isTopicsEnabled) {
+            item(key = "topics") {
+                val label = when {
+                    selectedTagsCount == 1 && selectedTags.isNotEmpty() -> "#${selectedTags.first()}"
+                    selectedTagsCount > 0 -> "Topics · $selectedTagsCount"
+                    else -> "Topics"
+                }
+                SlimFilterPill(
+                    label = label,
+                    isSelected = selectedTagsCount > 0,
+                    contentDescription = "Select Topics Filter",
+                    onClick = onTagsClick
                 )
+            }
+        }
+
+        if (isPeopleEnabled) {
+            item(key = "people") {
+                val label = when {
+                    selectedPeopleCount == 1 && selectedPeople.isNotEmpty() -> "@${selectedPeople.first()}"
+                    selectedPeopleCount > 0 -> "People · $selectedPeopleCount"
+                    else -> "People"
+                }
+                SlimFilterPill(
+                    label = label,
+                    isSelected = selectedPeopleCount > 0,
+                    contentDescription = "Select People Filter",
+                    onClick = onPeopleClick
+                )
+            }
+        }
+
+        if (isMoodEnabled) {
+            item(key = "mood") {
+                val label = when {
+                    selectedMoodsCount == 1 && selectedMoods.isNotEmpty() -> selectedMoods.first()
+                    selectedMoodsCount > 0 -> "Mood · $selectedMoodsCount"
+                    else -> "Mood"
+                }
+                SlimFilterPill(
+                    label = label,
+                    isSelected = selectedMoodsCount > 0,
+                    contentDescription = "Select Mood Filter",
+                    onClick = onMoodClick
+                )
+            }
+        }
+
+        if (hasActiveFilters) {
+            item(key = "clear") {
+                ClearFiltersPill(onClick = onAllClick)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlimFilterPill(
+    label: String,
+    isSelected: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    val colors = AppTheme.colors
+    val pillShape = RoundedCornerShape(Radius.RadiusPill)
+    val containerColor = if (isSelected) colors.primaryContainer else colors.surfaceVariant
+    val borderColor = if (isSelected) colors.primary else colors.border.copy(alpha = 0.6f)
+    val textColor = if (isSelected) colors.primary else colors.textPrimary
+
+    Box(
+        modifier = Modifier
+            .physicalMinTouchTarget()
+            .semantics {
+                role = Role.Button
+                this.contentDescription = contentDescription
+            }
+            .clip(pillShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s),
+            modifier = Modifier
+                .defaultMinSize(minHeight = ComponentDimens.ChipMinHeight)
+                .widthIn(max = ComponentDimens.DropdownMinWidth)
+                .background(color = containerColor, shape = pillShape)
+                .border(width = Border.WidthThin, color = borderColor, shape = pillShape)
+                .padding(
+                    start = Spacing.SpaceMd,
+                    top = Spacing.SpaceX2s,
+                    end = Spacing.SpaceXs,
+                    bottom = Spacing.SpaceX2s
+                )
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                color = textColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Icon(
+                imageVector = Icons.Default.KeyboardArrowDown,
+                contentDescription = null,
+                tint = if (isSelected) colors.primary else colors.textSecondary,
+                modifier = Modifier.size(IconSize.IconXs)
             )
         }
+    }
+}
 
-        // [Tags / Topics] Chip with trailing arrow and numeric badge counter
-        if (isTopicsEnabled) {
-            item {
-                FilterChip(
-                    selected = selectedTagsCount > 0,
-                    onClick = onTagsClick,
-                    shape = RoundedCornerShape(Radius.RadiusPill),
-                    modifier = Modifier.physicalMinTouchTarget(),
-                    label = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)
-                        ) {
-                            Text(
-                                text = "Topics",
-                                style = MaterialTheme.typography.labelLarge,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            if (selectedTagsCount > 0) {
-                                Badge(
-                                    containerColor = colors.primaryContainer,
-                                    contentColor = colors.primary
-                                ) {
-                                    Text(
-                                        text = "$selectedTagsCount",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    trailingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.ArrowDropDown,
-                            contentDescription = "Select Topics Filter",
-                            modifier = Modifier.size(IconSize.IconSm)
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.primary.copy(alpha = 0.25f),
-                        selectedLabelColor = colors.primary,
-                        containerColor = colors.surfaceVariant,
-                        labelColor = colors.textPrimary
-                    )
-                )
-            }
-        }
+@Composable
+private fun ClearFiltersPill(
+    onClick: () -> Unit
+) {
+    val colors = AppTheme.colors
+    val pillShape = RoundedCornerShape(Radius.RadiusPill)
 
-        // [People] Chip with trailing arrow and numeric badge counter
-        if (isPeopleEnabled) {
-            item {
-                FilterChip(
-                    selected = selectedPeopleCount > 0,
-                    onClick = onPeopleClick,
-                    shape = RoundedCornerShape(Radius.RadiusPill),
-                    modifier = Modifier.physicalMinTouchTarget(),
-                    label = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)
-                        ) {
-                            Text(
-                                text = "People",
-                                style = MaterialTheme.typography.labelLarge,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            if (selectedPeopleCount > 0) {
-                                Badge(
-                                    containerColor = colors.primaryContainer,
-                                    contentColor = colors.primary
-                                ) {
-                                    Text(
-                                        text = "$selectedPeopleCount",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    trailingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.ArrowDropDown,
-                            contentDescription = "Select People Filter",
-                            modifier = Modifier.size(IconSize.IconSm)
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.primary.copy(alpha = 0.25f),
-                        selectedLabelColor = colors.primary,
-                        containerColor = colors.surfaceVariant,
-                        labelColor = colors.textPrimary
-                    )
-                )
+    Box(
+        modifier = Modifier
+            .physicalMinTouchTarget()
+            .semantics {
+                role = Role.Button
+                contentDescription = "Clear all filters"
             }
-        }
-
-        // [Mood] Chip with trailing arrow and numeric badge counter
-        if (isMoodEnabled) {
-            item {
-                FilterChip(
-                    selected = selectedMoodsCount > 0,
-                    onClick = onMoodClick,
-                    shape = RoundedCornerShape(Radius.RadiusPill),
-                    modifier = Modifier.physicalMinTouchTarget(),
-                    label = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)
-                        ) {
-                            Text(
-                                text = "Mood",
-                                style = MaterialTheme.typography.labelLarge,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            if (selectedMoodsCount > 0) {
-                                Badge(
-                                    containerColor = colors.primaryContainer,
-                                    contentColor = colors.primary
-                                ) {
-                                    Text(
-                                        text = "$selectedMoodsCount",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    trailingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.ArrowDropDown,
-                            contentDescription = "Select Mood Filter",
-                            modifier = Modifier.size(IconSize.IconSm)
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.primary.copy(alpha = 0.25f),
-                        selectedLabelColor = colors.primary,
-                        containerColor = colors.surfaceVariant,
-                        labelColor = colors.textPrimary
-                    )
-                )
-            }
+            .clip(pillShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceX3s),
+            modifier = Modifier
+                .defaultMinSize(minHeight = ComponentDimens.ChipMinHeight)
+                .padding(horizontal = Spacing.SpaceXs, vertical = Spacing.SpaceX2s)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier.size(IconSize.IconXs)
+            )
+            Text(
+                text = "Clear",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = colors.textSecondary,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }

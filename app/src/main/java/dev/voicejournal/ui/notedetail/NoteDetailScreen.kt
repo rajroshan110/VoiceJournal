@@ -94,6 +94,7 @@ fun NoteDetailScreen(
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
     var datePickerTab by rememberSaveable { mutableIntStateOf(0) }
     var showAddItemSheet by rememberSaveable { mutableStateOf(false) }
+    var showShareSheet by rememberSaveable { mutableStateOf(false) }
     var showDeleteConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showDeleteSelectedTracksDialog by rememberSaveable { mutableStateOf(false) }
     var showArchiveConfirmDialog by rememberSaveable { mutableStateOf(false) }
@@ -304,6 +305,7 @@ fun NoteDetailScreen(
                 onAddPhoto = { showAddItemSheet = true },
                 createdAt = uiState.createdAt,
                 updatedAt = uiState.updatedAt,
+                onShareNote = if (!viewModel.isEntryEmpty()) { { showShareSheet = true } } else null,
                 onDeleteNote = if (uiState.entryId > 0 && !viewModel.isEntryEmpty()) { { showDeleteConfirmDialog = true } } else null,
                 isSelectionMode = trackSelectionState.isSelectionMode,
                 selectedCount = trackSelectionState.totalSelectedCount,
@@ -828,6 +830,20 @@ fun NoteDetailScreen(
                 } else {
                     Toast.makeText(context, "Maximum 3 audio tracks per note", Toast.LENGTH_SHORT).show()
                 }
+            }
+        )
+    }
+
+    if (showShareSheet) {
+        dev.voicejournal.ui.notedetail.components.ShareNoteSheet(
+            state = uiState,
+            onDismiss = { showShareSheet = false },
+            onShare = { options ->
+                dev.voicejournal.ui.notedetail.share.NoteShareHelper.shareNote(
+                    context = context,
+                    state = uiState,
+                    options = options
+                )
             }
         )
     }

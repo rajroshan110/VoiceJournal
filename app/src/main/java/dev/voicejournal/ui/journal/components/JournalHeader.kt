@@ -2,10 +2,9 @@ package dev.voicejournal.ui.journal.components
 
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Close
@@ -17,11 +16,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,6 +33,9 @@ import androidx.compose.ui.unit.dp
 import dev.voicejournal.ui.designsystem.components.SearchBar
 import dev.voicejournal.ui.designsystem.components.menus.AppDropdownMenu
 import dev.voicejournal.ui.designsystem.components.menus.AppDropdownMenuItem
+import dev.voicejournal.ui.designsystem.tokens.ComponentDimens
+import dev.voicejournal.ui.designsystem.tokens.IconSize
+import dev.voicejournal.ui.designsystem.tokens.Radius
 import dev.voicejournal.ui.designsystem.tokens.Spacing
 import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
 import dev.voicejournal.ui.designsystem.theme.AppTheme
@@ -71,6 +78,37 @@ private fun getSortIcon(tintColor: Color): ImageVector {
     }.build()
 }
 
+private fun getFilterListIcon(tintColor: Color): ImageVector {
+    return ImageVector.Builder(
+        name = "FilterList",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(fill = SolidColor(tintColor)) {
+            moveTo(10f, 18f)
+            horizontalLineToRelative(4f)
+            verticalLineToRelative(-2f)
+            horizontalLineToRelative(-4f)
+            verticalLineToRelative(2f)
+            close()
+            moveTo(3f, 6f)
+            verticalLineToRelative(2f)
+            horizontalLineToRelative(18f)
+            verticalLineTo(6f)
+            horizontalLineTo(3f)
+            close()
+            moveTo(6f, 13f)
+            horizontalLineToRelative(12f)
+            verticalLineToRelative(-2f)
+            horizontalLineTo(6f)
+            verticalLineToRelative(2f)
+            close()
+        }
+    }.build()
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun JournalHeader(
@@ -82,6 +120,10 @@ fun JournalHeader(
     onSortOptionSelect: (SortOption) -> Unit,
     onSettingsClick: () -> Unit,
     onMenuClick: () -> Unit = {},
+    hasFilterBar: Boolean = false,
+    isFilterBarVisible: Boolean = false,
+    activeFilterCount: Int = 0,
+    onFilterToggle: () -> Unit = {},
     isSelectionMode: Boolean = false,
     selectedCount: Int = 0,
     isNotesOrganisationEnabled: Boolean = true,
@@ -220,6 +262,60 @@ fun JournalHeader(
                                 contentDescription = "Search notes and transcriptions",
                                 tint = colors.textSecondary
                             )
+                        }
+
+                        // Filter Toggle Button
+                        if (hasFilterBar) {
+                            val isFilterHighlighted = isFilterBarVisible || activeFilterCount > 0
+                            val pillShape = RoundedCornerShape(Radius.RadiusPill)
+                            Box(
+                                modifier = Modifier
+                                    .physicalMinTouchTarget()
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = if (isFilterBarVisible) "Hide filters" else "Show filters"
+                                    }
+                                    .clip(pillShape)
+                                    .clickable(onClick = onFilterToggle),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s),
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = ComponentDimens.ChipMinHeight)
+                                        .then(
+                                            if (isFilterHighlighted) {
+                                                Modifier.background(
+                                                    color = colors.primaryContainer,
+                                                    shape = pillShape
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .padding(horizontal = Spacing.SpaceXs, vertical = Spacing.SpaceX2s)
+                                ) {
+                                    Icon(
+                                        imageVector = getFilterListIcon(
+                                            if (isFilterHighlighted) colors.primary else colors.textSecondary
+                                        ),
+                                        contentDescription = null,
+                                        tint = if (isFilterHighlighted) colors.primary else colors.textSecondary,
+                                        modifier = Modifier.size(IconSize.IconMd)
+                                    )
+                                    if (activeFilterCount > 0) {
+                                        Text(
+                                            text = "$activeFilterCount",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.primary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         // Sort Button
