@@ -106,6 +106,13 @@ class BackupDeserializer {
                 }
             }
 
+            val extObj = obj.optJSONObject("extensions")
+            val extensions = buildMap<String, Any> {
+                if (extObj != null && extObj.has("is_pinned") && !extObj.isNull("is_pinned")) {
+                    put("is_pinned", extObj.optBoolean("is_pinned", false))
+                }
+            }
+
             val entry = BackupEntry(
                 uuid = obj.getString("uuid"),
                 createdAt = obj.getLong("created_at"),
@@ -117,7 +124,8 @@ class BackupDeserializer {
                 status = obj.optString("status", "active"),
                 deletedAt = if (obj.has("deleted_at") && !obj.isNull("deleted_at")) obj.getLong("deleted_at") else null,
                 tagUuids = tagUuids,
-                attachmentUuids = attUuids
+                attachmentUuids = attUuids,
+                extensions = extensions
             )
             list.add(entry)
         }

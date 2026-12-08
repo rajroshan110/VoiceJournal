@@ -171,6 +171,12 @@ class JournalRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun setPinnedEntries(ids: List<Long>, isPinned: Boolean) {
+        if (ids.isNotEmpty()) {
+            journalEntryDao.setPinnedEntries(ids, isPinned)
+        }
+    }
+
     override suspend fun moveToTrash(id: Long) {
         journalEntryDao.softDeleteEntry(id, System.currentTimeMillis())
     }

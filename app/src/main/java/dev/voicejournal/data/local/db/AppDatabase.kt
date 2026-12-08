@@ -21,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         EntryTagCrossRef::class,
         EntryImageEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -74,6 +74,12 @@ abstract class AppDatabase : RoomDatabase() {
                     }
                 }
                 db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_${table}_uuid ON $table(uuid)")
+            }
+        }
+
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE journal_entries ADD COLUMN isPinned INTEGER NOT NULL DEFAULT 0")
             }
         }
     }

@@ -14,6 +14,7 @@ import dev.voicejournal.domain.usecase.ExtractUnifiedTagsUseCase
 import dev.voicejournal.domain.usecase.GetAllEntriesUseCase
 import dev.voicejournal.domain.usecase.GetAllTagsUseCase
 import dev.voicejournal.ui.journal.components.SortOption
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -200,5 +201,77 @@ class JournalViewModelFilterTest {
             assertFalse("Query '$htmlToken' should not match HTML markup", vm.uiState.value.entries.isNotEmpty())
             assertTrue(vm.uiState.value.feedState is FeedState.EmptyFiltered)
         }
+    }
+
+    @Test
+    fun testPinnedEntriesAlwaysStayAtTopAcrossSortOptions() {
+        val olderPinned = JournalEntry(id = 1L, createdAt = 100L, updatedAt = 100L, title = "Old Pinned", isPinned = true)
+        val newerUnpinned = JournalEntry(id = 2L, createdAt = 300L, updatedAt = 300L, title = "New Unpinned", isPinned = false)
+        val middlePinned = JournalEntry(id = 3L, createdAt = 200L, updatedAt = 200L, title = "Mid Pinned", isPinned = true)
+        every { getAllEntriesUseCase.invoke() } returns MutableStateFlow(listOf(olderPinned, newerUnpinned, middlePinned))
+
+        val vm = JournalViewModel(
+            context = mockContext,
+            savedStateHandle = SavedStateHandle(),
+            getAllEntriesUseCase = getAllEntriesUseCase,
+            getAllTagsUseCase = getAllTagsUseCase,
+            deleteEntryUseCase = deleteEntryUseCase,
+            extractUnifiedTagsUseCase = extractUnifiedTagsUseCase,
+            journalRepository = journalRepository,
+            audioPlayerManager = audioPlayerManager,
+            userPreferencesManager = userPreferencesManager,
+            importManager = importManager,
+            defaultDispatcher = testDispatcher,
+            ioDispatcher = testDispatcher
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        // Default MODIFIED_DESC: pinned sorted desc first, then unpinned
+        assertEquals(listOf(3L, 1L, 2L), vm.uiState.value.entries.map { it.id })
+
+        // CREATED_ASC: pinned sorted asc first, then unpinned
+        vm.setSortOption(SortOption.CREATED_ASC)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf(1L, 3L, 2L), vm.uiState.value.entries.map { it.id })
+    }
+
+    @Test
+    fun testTogglePinSelectedEntriesPinsMixedAndUnpinsAllPinned() {
+        val pinned = JournalEntry(id = 1L, title = "Pinned", isPinned = true)
+        val unpinned = JournalEntry(id = 2L, title = "Unpinned", isPinned = false)
+        every { getAllEntriesUseCase.invoke() } returns MutableStateFlow(listOf(pinned, unpinned))
+
+        val vm = JournalViewModel(
+            context = mockContext,
+            savedStateHandle = SavedStateHandle(),
+            getAllEntriesUseCase = getAllEntriesUseCase,
+            getAllTagsUseCase = getAllTagsUseCase,
+            deleteEntryUseCase = deleteEntryUseCase,
+            extractUnifiedTagsUseCase = extractUnifiedTagsUseCase,
+            journalRepository = journalRepository,
+            audioPlayerManager = audioPlayerManager,
+            userPreferencesManager = userPreferencesManager,
+            importManager = importManager,
+            defaultDispatcher = testDispatcher,
+            ioDispatcher = testDispatcher
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        // Mixed selection (1 pinned, 1 unpinned) -> should pin all and clear selection
+        vm.toggleEntrySelection(1L)
+        vm.toggleEntrySelection(2L)
+        vm.togglePinSelectedEntries()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        coVerify { journalRepository.setPinnedEntries(match { it.toSet() == setOf(1L, 2L) }, true) }
+        assertFalse(vm.selectionState.value.isSelectionMode)
+
+        // All-pinned selection -> should unpin and clear selection
+        vm.toggleEntrySelection(1L)
+        vm.togglePinSelectedEntries()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        coVerify { journalRepository.setPinnedEntries(listOf(1L), false) }
+        assertFalse(vm.selectionState.value.isSelectionMode)
     }
 }

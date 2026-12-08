@@ -58,16 +58,19 @@ interface JournalEntryDao {
     @Update
     suspend fun updateEntry(entry: JournalEntryEntity)
 
-    @Query("UPDATE journal_entries SET isArchived = :isArchived WHERE id = :id")
+    @Query("UPDATE journal_entries SET isArchived = :isArchived, isPinned = CASE WHEN :isArchived = 1 THEN 0 ELSE isPinned END WHERE id = :id")
     suspend fun setArchived(id: Long, isArchived: Boolean)
 
-    @Query("UPDATE journal_entries SET isArchived = :isArchived WHERE id IN (:ids)")
+    @Query("UPDATE journal_entries SET isArchived = :isArchived, isPinned = CASE WHEN :isArchived = 1 THEN 0 ELSE isPinned END WHERE id IN (:ids)")
     suspend fun setArchivedEntries(ids: List<Long>, isArchived: Boolean)
 
-    @Query("UPDATE journal_entries SET deletedAt = :deletedAt WHERE id = :id")
+    @Query("UPDATE journal_entries SET isPinned = :isPinned WHERE id IN (:ids)")
+    suspend fun setPinnedEntries(ids: List<Long>, isPinned: Boolean)
+
+    @Query("UPDATE journal_entries SET deletedAt = :deletedAt, isPinned = 0 WHERE id = :id")
     suspend fun softDeleteEntry(id: Long, deletedAt: Long = System.currentTimeMillis())
 
-    @Query("UPDATE journal_entries SET deletedAt = :deletedAt WHERE id IN (:ids)")
+    @Query("UPDATE journal_entries SET deletedAt = :deletedAt, isPinned = 0 WHERE id IN (:ids)")
     suspend fun softDeleteEntries(ids: List<Long>, deletedAt: Long = System.currentTimeMillis())
 
     @Query("UPDATE journal_entries SET deletedAt = NULL WHERE id = :id")

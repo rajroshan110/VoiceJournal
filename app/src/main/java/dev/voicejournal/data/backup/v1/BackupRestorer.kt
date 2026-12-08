@@ -253,6 +253,7 @@ class BackupRestorer(
                         deletedAt = deletedAt,
                         isArchived = isArchived,
                         isDraft = isDraft,
+                        isPinned = (bEntry.extensions["is_pinned"] as? Boolean) ?: false,
                         uuid = bEntry.uuid
                     )
 

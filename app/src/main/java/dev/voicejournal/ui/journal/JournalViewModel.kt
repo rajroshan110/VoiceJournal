@@ -323,12 +323,15 @@ class JournalViewModel internal constructor(
                     matchesQuery && matchesTags && matchesPeople && matchesMoods
                 }
 
-                val sorted = when (sort) {
-                    SortOption.CREATED_DESC -> filtered.sortedByDescending { it.createdAt }
-                    SortOption.CREATED_ASC -> filtered.sortedBy { it.createdAt }
-                    SortOption.MODIFIED_DESC -> filtered.sortedByDescending { it.updatedAt }
-                    SortOption.MODIFIED_ASC -> filtered.sortedBy { it.updatedAt }
+                val baseComparator = when (sort) {
+                    SortOption.CREATED_DESC -> compareByDescending<JournalEntry> { it.createdAt }
+                    SortOption.CREATED_ASC -> compareBy<JournalEntry> { it.createdAt }
+                    SortOption.MODIFIED_DESC -> compareByDescending<JournalEntry> { it.updatedAt }
+                    SortOption.MODIFIED_ASC -> compareBy<JournalEntry> { it.updatedAt }
                 }
+                val sorted = filtered.sortedWith(
+                    compareByDescending<JournalEntry> { it.isPinned }.then(baseComparator)
+                )
 
                 val hasAnyFilters = (prefs.isTopicsEnabled && filters.selectedTags.isNotEmpty()) ||
                         (prefs.isPeopleEnabled && filters.selectedPeople.isNotEmpty()) ||
@@ -617,6 +620,26 @@ class JournalViewModel internal constructor(
                 journalRepository.archiveEntry(entry.id)
             }
             clearSelection()
+        }
+    }
+
+    fun togglePinSelectedEntries() {
+        val ids = _selectionState.value.selectedEntryIds
+        if (ids.isEmpty()) return
+
+        val selectedEntries = _uiState.value.entries.filter { it.id in ids }
+        val shouldPin = selectedEntries.any { !it.isPinned }
+
+        viewModelScope.launch {
+            journalRepository.setPinnedEntries(ids.toList(), shouldPin)
+            clearSelection()
+        }
+    }
+
+    fun setPinnedEntries(entryIds: List<Long>, isPinned: Boolean) {
+        if (entryIds.isEmpty()) return
+        viewModelScope.launch {
+            journalRepository.setPinnedEntries(entryIds, isPinned)
         }
     }
 
