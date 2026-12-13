@@ -248,11 +248,14 @@ enum class IndicConformerVariant(
         )
     );
 
-    val totalSizeBytes: Long
-        get() = modelFileSpec.expectedSizeBytes + TOKENS_FILE_SPEC.expectedSizeBytes
+    val includesNeuralPunctuation: Boolean
+        get() = true
 
     val files: List<ModelFileSpec>
-        get() = listOf(modelFileSpec, TOKENS_FILE_SPEC)
+        get() = listOf(modelFileSpec, TOKENS_FILE_SPEC) + PUNCT_FILE_SPECS
+
+    val totalSizeBytes: Long
+        get() = files.sumOf { it.expectedSizeBytes }
 
     fun modelFile(indicRootDir: File): File =
         File(File(indicRootDir, LANGS_SUBDIR), modelFileSpec.fileName)
@@ -260,14 +263,44 @@ enum class IndicConformerVariant(
     fun tokensFile(indicRootDir: File): File =
         File(indicRootDir, TOKENS_FILE_SPEC.fileName)
 
+    fun punctDir(indicRootDir: File): File =
+        File(indicRootDir, PUNCT_SUBDIR)
+
+    fun punctFiles(indicRootDir: File): List<Pair<ModelFileSpec, File>> {
+        val dir = punctDir(indicRootDir)
+        return PUNCT_FILE_SPECS.map { it to File(dir, it.fileName) }
+    }
+
     companion object {
         const val LANGS_SUBDIR = "langs"
+        const val PUNCT_SUBDIR = "punct"
 
         val TOKENS_FILE_SPEC = ModelFileSpec(
             fileName = "tokens.txt",
             expectedSizeBytes = 67_605L,
             sha256 = "ee60967630213f31951817ac8b402b92ec18cce80718a24a49b388e56672dfb2",
             downloadUrl = "$INDIC_CONFORMER_BASE_URL/tokens.txt"
+        )
+
+        val PUNCT_FILE_SPECS: List<ModelFileSpec> = listOf(
+            ModelFileSpec(
+                fileName = "punct-mmbert-small.model",
+                expectedSizeBytes = 4_747_941L,
+                sha256 = "13cb25eeae71780a9e52d3771ebbc59a7a0eb2274ebcb20e203d68460f93a6d4",
+                downloadUrl = "https://huggingface.co/wasi-master/punctuation-restoration-small-onnx-int8/resolve/main/punct-mmbert-small.model"
+            ),
+            ModelFileSpec(
+                fileName = "punct-mmbert-small.onnx",
+                expectedSizeBytes = 588_015L,
+                sha256 = "1d0ac3af30fa5de2c913f3ab80b26a94a790a988a270adcb239a3a5248f0efe7",
+                downloadUrl = "https://huggingface.co/wasi-master/punctuation-restoration-small-onnx-int8/resolve/main/punct-mmbert-small.onnx"
+            ),
+            ModelFileSpec(
+                fileName = "punct-mmbert-small.onnx.data",
+                expectedSizeBytes = 145_913_856L,
+                sha256 = "1927826af2b8dae8b879aec82647c74fd26ca79645fb300934607e60f0f526ae",
+                downloadUrl = "https://huggingface.co/wasi-master/punctuation-restoration-small-onnx-int8/resolve/main/punct-mmbert-small.onnx.data"
+            )
         )
 
         private val BY_CODE: Map<String, IndicConformerVariant> = entries.associateBy { it.code }

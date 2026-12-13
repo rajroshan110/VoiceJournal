@@ -115,6 +115,7 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            pickFirsts += "**/libonnxruntime.so"
             if (isReleaseTaskRequested) {
                 excludes += listOf("**/x86/*.so", "**/x86_64/*.so")
             }
@@ -157,6 +158,7 @@ dependencies {
 
     implementation("androidx.biometric:biometric:1.2.0-alpha05")
     implementation(files("libs/sherpa-onnx-2.0.3.aar"))
+    implementation(libs.onnxruntime.android)
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("io.mockk:mockk:1.13.8")

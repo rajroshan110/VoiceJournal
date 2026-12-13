@@ -1032,7 +1032,7 @@ fun NoteDetailScreen(
             targetSpec.displayName
         }
         val sizeBytes = if (targetSpec == SttModelSpec.INDIC_CONFORMER && targetVariant != null) {
-            targetVariant.modelFileSpec.expectedSizeBytes + IndicConformerVariant.TOKENS_FILE_SPEC.expectedSizeBytes
+            targetVariant.totalSizeBytes
         } else {
             targetSpec.sizeBytes
         }

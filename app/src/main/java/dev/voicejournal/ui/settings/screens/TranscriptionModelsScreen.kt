@@ -239,8 +239,7 @@ fun TranscriptionModelsScreen(
 
     variantPendingDeleteCode?.let { code ->
         val variantToDelete = IndicConformerVariant.fromCode(code)
-        val variantSizeBytes = variantToDelete.modelFileSpec.expectedSizeBytes +
-            IndicConformerVariant.TOKENS_FILE_SPEC.expectedSizeBytes
+        val variantSizeBytes = variantToDelete.totalSizeBytes
         AppAlertDialog(
             onDismissRequest = { variantPendingDeleteCode = null },
             title = {
@@ -330,7 +329,7 @@ private fun SttModelOptionCard(
 ) {
     val colors = AppTheme.colors
     val sizeBytes = if (spec == SttModelSpec.INDIC_CONFORMER && selectedIndicVariant != null) {
-        selectedIndicVariant.modelFileSpec.expectedSizeBytes + IndicConformerVariant.TOKENS_FILE_SPEC.expectedSizeBytes
+        selectedIndicVariant.totalSizeBytes
     } else {
         spec.sizeBytes
     }
@@ -452,6 +451,14 @@ private fun SttModelOptionCard(
                             tint = colors.textSecondary
                         )
                     }
+                }
+
+                if (selectedIndicVariant.includesNeuralPunctuation) {
+                    Text(
+                        text = "Includes shared neural punctuation",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary
+                    )
                 }
 
                 if (downloadedIndicVariants.isNotEmpty()) {
@@ -848,9 +855,17 @@ private fun IndicVariantPickerBottomSheet(
                                             }
                                         }
                                     }
-                                    if (variant.nativeName.isNotBlank() && variant.nativeName != variant.displayName) {
+                                    val downloadedSub = buildList {
+                                        if (variant.nativeName.isNotBlank() && variant.nativeName != variant.displayName) {
+                                            add(variant.nativeName)
+                                        }
+                                        if (variant.includesNeuralPunctuation) {
+                                            add("Includes shared neural punctuation")
+                                        }
+                                    }.joinToString(" · ")
+                                    if (downloadedSub.isNotEmpty()) {
                                         Text(
-                                            text = variant.nativeName,
+                                            text = downloadedSub,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = colors.textSecondary
                                         )
@@ -881,9 +896,7 @@ private fun IndicVariantPickerBottomSheet(
                         }
                         items(availableList, key = { "avail_${it.code}" }) { variant ->
                             val isVariantDownloading = downloadingVariant == variant
-                            val sizeMb = formatModelSizeMb(
-                                variant.modelFileSpec.expectedSizeBytes + IndicConformerVariant.TOKENS_FILE_SPEC.expectedSizeBytes
-                            )
+                            val sizeMb = formatModelSizeMb(variant.totalSizeBytes)
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -903,11 +916,15 @@ private fun IndicVariantPickerBottomSheet(
                                             color = colors.textPrimary,
                                             fontWeight = FontWeight.Medium
                                         )
-                                        val sub = if (variant.nativeName.isNotBlank() && variant.nativeName != variant.displayName) {
-                                            "${variant.nativeName} · $sizeMb"
-                                        } else {
-                                            sizeMb
-                                        }
+                                        val sub = buildList {
+                                            if (variant.nativeName.isNotBlank() && variant.nativeName != variant.displayName) {
+                                                add(variant.nativeName)
+                                            }
+                                            add(sizeMb)
+                                            if (variant.includesNeuralPunctuation) {
+                                                add("Includes shared neural punctuation")
+                                            }
+                                        }.joinToString(" · ")
                                         Text(
                                             text = sub,
                                             style = MaterialTheme.typography.bodySmall,

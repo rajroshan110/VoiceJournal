@@ -8,6 +8,7 @@
 }
 
 -keep class com.k2fsa.sherpa.onnx.** { *; }
+-keep class ai.onnxruntime.** { *; }
 
 # ==============================================================================
 # Room SQLite Persistence
