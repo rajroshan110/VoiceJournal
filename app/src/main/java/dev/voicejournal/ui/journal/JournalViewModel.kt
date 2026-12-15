@@ -514,7 +514,11 @@ class JournalViewModel internal constructor(
         _filterState.value = _filterState.value.copy(selectedTags = next)
     }
 
-    fun setTagFilter(tag: String) = toggleTagFilter(tag)
+    fun setTagFilter(tag: String) {
+        val cleanTag = tag.trim().trimStart('#', '@').trim()
+        if (cleanTag.isBlank()) return
+        _filterState.value = _filterState.value.copy(selectedTags = setOf(cleanTag))
+    }
 
     fun togglePersonFilter(person: String) {
         val cleanPerson = person.trim().trimStart('#', '@').trim()
@@ -528,7 +532,11 @@ class JournalViewModel internal constructor(
         _filterState.value = _filterState.value.copy(selectedPeople = next)
     }
 
-    fun setPersonFilter(person: String) = togglePersonFilter(person)
+    fun setPersonFilter(person: String) {
+        val cleanPerson = person.trim().trimStart('#', '@').trim()
+        if (cleanPerson.isBlank()) return
+        _filterState.value = _filterState.value.copy(selectedPeople = setOf(cleanPerson))
+    }
 
     fun toggleMoodFilter(mood: String) {
         val current = _filterState.value.selectedMoods
