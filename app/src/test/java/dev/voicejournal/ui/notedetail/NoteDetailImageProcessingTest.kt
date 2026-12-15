@@ -3,10 +3,18 @@ package dev.voicejournal.ui.notedetail
 import android.content.Context
 import android.graphics.Bitmap
 import dev.voicejournal.audio.AudioPlayerManager
+import dev.voicejournal.audio.AudioRecorderManager
+import dev.voicejournal.audio.PlayerState
+import dev.voicejournal.audio.RecordingState
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
 import dev.voicejournal.domain.model.TimeFormat
+import dev.voicejournal.domain.usecase.GenerateTranscriptUseCase
+import dev.voicejournal.transcription.engine.SpeechToTextEngine
+import dev.voicejournal.transcription.model.IndicConformerVariant
+import dev.voicejournal.transcription.model.SttModelSpec
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.unmockkAll
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,6 +58,7 @@ class NoteDetailImageProcessingTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+        unmockkAll()
     }
 
     private fun createViewModel(imageDecoder: ImageDecoder): NoteDetailViewModel {
@@ -59,8 +68,29 @@ class NoteDetailImageProcessingTest {
         every { prefs.isTopicsEnabledState } returns MutableStateFlow(true)
         every { prefs.isPeopleEnabledState } returns MutableStateFlow(true)
         every { prefs.isMoodEnabledState } returns MutableStateFlow(true)
+        every { prefs.isMarkdownEnabled } returns flowOf(false)
+        every { prefs.isSpeechToTextEnabled } returns flowOf(true)
+        every { prefs.isFolderEnabled } returns flowOf(true)
+        every { prefs.isTopicsEnabled } returns flowOf(true)
+        every { prefs.isPeopleEnabled } returns flowOf(true)
+        every { prefs.isMoodEnabled } returns flowOf(true)
+
+        val audioRecorderManager = mockk<AudioRecorderManager>(relaxed = true)
+        every { audioRecorderManager.state } returns MutableStateFlow(RecordingState.Idle)
+
         val audioPlayerManager = mockk<AudioPlayerManager>(relaxed = true)
-        every { audioPlayerManager.playbackState } returns MutableStateFlow(dev.voicejournal.audio.PlayerState.Idle)
+        every { audioPlayerManager.playbackState } returns MutableStateFlow(PlayerState.Idle)
+
+        val sttEngine = mockk<SpeechToTextEngine>(relaxed = true)
+        every { sttEngine.selectedModel } returns MutableStateFlow(SttModelSpec.PARAKEET_ULTRA)
+        every { sttEngine.downloadedModels } returns MutableStateFlow(setOf(SttModelSpec.PARAKEET_ULTRA))
+        every { sttEngine.selectedIndicVariant } returns MutableStateFlow(IndicConformerVariant.HI)
+        every { sttEngine.downloadedIndicVariants } returns MutableStateFlow(emptySet())
+        every { sttEngine.isModelDownloaded } returns MutableStateFlow(true)
+        every { sttEngine.downloadProgress } returns MutableStateFlow(null)
+
+        val generateTranscriptUseCase = mockk<GenerateTranscriptUseCase>(relaxed = true)
+        every { generateTranscriptUseCase.selectedIndicVariant } returns MutableStateFlow(IndicConformerVariant.HI)
 
         return NoteDetailViewModel(
             context = mockContext,
@@ -68,11 +98,11 @@ class NoteDetailImageProcessingTest {
             saveEntryUseCase = mockk(relaxed = true),
             deleteEntryUseCase = mockk(relaxed = true),
             getAllTagsUseCase = mockk(relaxed = true),
-            audioRecorderManager = mockk(relaxed = true),
+            audioRecorderManager = audioRecorderManager,
             audioPlayerManager = audioPlayerManager,
             userPreferencesManager = prefs,
-            speechToTextEngine = mockk(relaxed = true),
-            generateTranscriptUseCase = mockk(relaxed = true),
+            speechToTextEngine = sttEngine,
+            generateTranscriptUseCase = generateTranscriptUseCase,
             ioDispatcher = testDispatcher,
             imageDecoder = imageDecoder
         )

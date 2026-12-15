@@ -5,16 +5,22 @@ import androidx.lifecycle.SavedStateHandle
 import dev.voicejournal.audio.AudioPlayerManager
 import dev.voicejournal.audio.AudioRecorderManager
 import dev.voicejournal.audio.PlayerState
+import dev.voicejournal.audio.RecordingState
 import dev.voicejournal.data.backup.ImportManager
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
 import dev.voicejournal.domain.model.AudioTrack
 import dev.voicejournal.domain.model.JournalEntry
+import dev.voicejournal.domain.model.JournalFeedStyle
+import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.domain.repository.JournalRepository
 import dev.voicejournal.domain.usecase.*
 import dev.voicejournal.transcription.engine.SpeechToTextEngine
+import dev.voicejournal.transcription.model.IndicConformerVariant
+import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.ui.notedetail.NoteDetailViewModel
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.unmockkAll
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +53,10 @@ class PlaybackErrorHandlingTest {
             every { playbackState } returns MutableStateFlow<PlayerState>(PlayerState.Idle)
         }
         userPreferencesManager = mockk(relaxed = true) {
+            every { timeFormat } returns flowOf(TimeFormat.SYSTEM_DEFAULT)
+            every { isMarkdownEnabled } returns flowOf(false)
+            every { isSpeechToTextEnabled } returns flowOf(true)
+            every { journalFeedStyle } returns flowOf(JournalFeedStyle.EDITORIAL)
             every { isFolderEnabledState } returns MutableStateFlow(true)
             every { isTopicsEnabledState } returns MutableStateFlow(true)
             every { isPeopleEnabledState } returns MutableStateFlow(true)
@@ -61,6 +71,40 @@ class PlaybackErrorHandlingTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+        unmockkAll()
+    }
+
+    private fun createNoteDetailViewModel(
+        getEntryByIdUseCase: GetEntryByIdUseCase = mockk(relaxed = true),
+        playerManager: AudioPlayerManager = audioPlayerManager
+    ): NoteDetailViewModel {
+        val recorderManager = mockk<AudioRecorderManager>(relaxed = true) {
+            every { state } returns MutableStateFlow(RecordingState.Idle)
+        }
+        val sttEngine = mockk<SpeechToTextEngine>(relaxed = true) {
+            every { selectedModel } returns MutableStateFlow(SttModelSpec.PARAKEET_ULTRA)
+            every { downloadedModels } returns MutableStateFlow(setOf(SttModelSpec.PARAKEET_ULTRA))
+            every { selectedIndicVariant } returns MutableStateFlow(IndicConformerVariant.HI)
+            every { downloadedIndicVariants } returns MutableStateFlow(emptySet())
+            every { isModelDownloaded } returns MutableStateFlow(true)
+            every { downloadProgress } returns MutableStateFlow(null)
+        }
+        val generateTranscriptUseCase = mockk<GenerateTranscriptUseCase>(relaxed = true) {
+            every { selectedIndicVariant } returns MutableStateFlow(IndicConformerVariant.HI)
+        }
+        return NoteDetailViewModel(
+            context = mockContext,
+            getEntryByIdUseCase = getEntryByIdUseCase,
+            saveEntryUseCase = mockk(relaxed = true),
+            deleteEntryUseCase = mockk(relaxed = true),
+            getAllTagsUseCase = mockk(relaxed = true),
+            audioRecorderManager = recorderManager,
+            audioPlayerManager = playerManager,
+            userPreferencesManager = userPreferencesManager,
+            speechToTextEngine = sttEngine,
+            generateTranscriptUseCase = generateTranscriptUseCase,
+            ioDispatcher = testDispatcher
+        )
     }
 
     @Test
@@ -100,19 +144,7 @@ class PlaybackErrorHandlingTest {
 
     @Test
     fun testNoteDetailViewModelReportsErrorWhenTrackUnavailable() {
-        val noteDetailViewModel = NoteDetailViewModel(
-            context = mockContext,
-            getEntryByIdUseCase = mockk(relaxed = true),
-            saveEntryUseCase = mockk(relaxed = true),
-            deleteEntryUseCase = mockk(relaxed = true),
-            getAllTagsUseCase = mockk(relaxed = true),
-            audioRecorderManager = mockk(relaxed = true),
-            audioPlayerManager = audioPlayerManager,
-            userPreferencesManager = userPreferencesManager,
-            speechToTextEngine = mockk(relaxed = true),
-            generateTranscriptUseCase = mockk(relaxed = true),
-            ioDispatcher = testDispatcher
-        )
+        val noteDetailViewModel = createNoteDetailViewModel()
 
         val nonExistentTrack = AudioTrack(id = "missing_track", path = "/non/existent/track.m4a")
         noteDetailViewModel.togglePlaybackForTrack(nonExistentTrack)
@@ -151,18 +183,9 @@ class PlaybackErrorHandlingTest {
                 )
             )
 
-            val noteDetailViewModel = NoteDetailViewModel(
-                context = mockContext,
+            val noteDetailViewModel = createNoteDetailViewModel(
                 getEntryByIdUseCase = mockGetEntryByIdUseCase,
-                saveEntryUseCase = mockk(relaxed = true),
-                deleteEntryUseCase = mockk(relaxed = true),
-                getAllTagsUseCase = mockk(relaxed = true),
-                audioRecorderManager = mockk(relaxed = true),
-                audioPlayerManager = mockPlayerManager,
-                userPreferencesManager = userPreferencesManager,
-                speechToTextEngine = mockk(relaxed = true),
-                generateTranscriptUseCase = mockk(relaxed = true),
-                ioDispatcher = testDispatcher
+                playerManager = mockPlayerManager
             )
 
             noteDetailViewModel.loadEntry(1L)
@@ -199,19 +222,7 @@ class PlaybackErrorHandlingTest {
         }
         every { mockContext.contentResolver } returns mockResolver
 
-        val noteDetailViewModel = NoteDetailViewModel(
-            context = mockContext,
-            getEntryByIdUseCase = mockk(relaxed = true),
-            saveEntryUseCase = mockk(relaxed = true),
-            deleteEntryUseCase = mockk(relaxed = true),
-            getAllTagsUseCase = mockk(relaxed = true),
-            audioRecorderManager = mockk(relaxed = true),
-            audioPlayerManager = audioPlayerManager,
-            userPreferencesManager = userPreferencesManager,
-            speechToTextEngine = mockk(relaxed = true),
-            generateTranscriptUseCase = mockk(relaxed = true),
-            ioDispatcher = testDispatcher
-        )
+        val noteDetailViewModel = createNoteDetailViewModel()
 
         noteDetailViewModel.addImage("content://media/external/images/media/9999")
         testDispatcher.scheduler.advanceUntilIdle()
