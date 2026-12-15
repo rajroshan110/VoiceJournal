@@ -60,11 +60,9 @@ private fun getPauseIcon(tintColor: Color): ImageVector {
 }
 
 /**
- * Single centralized Unified Audio Player Bar component for all screens:
+ * Single centralized Unified Audio Player Bar component for:
  * - Journal tab entry cards
- * - Calendar tab mini cards
  * - Note Detail screen
- * - Global Audio Player bar
  */
 @Composable
 fun UnifiedAudioPlayerBar(

@@ -1,128 +1,206 @@
 package dev.voicejournal.ui.journal.components
 
-import androidx.compose.animation.core.*
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-
+import dev.voicejournal.ui.designsystem.motion.MotionSpecs
+import dev.voicejournal.ui.designsystem.motion.NavigationMotion
+import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.tokens.Radius
 import dev.voicejournal.ui.designsystem.tokens.Spacing
-import dev.voicejournal.ui.designsystem.theme.AppTheme
 
 @Composable
-fun ShimmerSkeletonCard(modifier: Modifier = Modifier) {
+fun JournalFeedSkeleton(modifier: Modifier = Modifier) {
     val colors = AppTheme.colors
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val isReducedMotion = androidx.compose.runtime.remember(context) {
-        dev.voicejournal.ui.designsystem.motion.NavigationMotion.isReducedMotion(context)
-    }
+    val context = LocalContext.current
+    val isReducedMotion = remember(context) { NavigationMotion.isReducedMotion(context) }
 
     val brush = if (isReducedMotion) {
-        androidx.compose.ui.graphics.SolidColor(colors.surfaceVariant.copy(alpha = 0.6f))
+        SolidColor(colors.surfaceVariant.copy(alpha = 0.6f))
+    } else {
+        val transition = rememberInfiniteTransition(label = "journalShimmer")
+        val translateAnim by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1000f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = MotionSpecs.DurationShimmer, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "journalShimmerTranslate"
+        )
+        Brush.linearGradient(
+            colors = listOf(
+                colors.surfaceVariant.copy(alpha = 0.6f),
+                colors.divider.copy(alpha = 0.8f),
+                colors.surfaceVariant.copy(alpha = 0.6f)
+            ),
+            start = Offset(translateAnim - 200f, translateAnim - 200f),
+            end = Offset(translateAnim, translateAnim)
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(top = Spacing.SpaceXs)
+    ) {
+        // Section header placeholder + rule
+        Box(
+            modifier = Modifier
+                .padding(horizontal = Spacing.SpaceLg, vertical = Spacing.SpaceXs)
+                .width(72.dp)
+                .height(14.dp)
+                .clip(RoundedCornerShape(Radius.RadiusXs))
+                .background(brush)
+        )
+        HorizontalDivider(
+            color = colors.sectionDivider,
+            modifier = Modifier.padding(horizontal = Spacing.SpaceLg)
+        )
+
+        repeat(4) { index ->
+            ShimmerSkeletonCard(showAudio = index % 2 == 0, sharedBrush = brush)
+            if (index < 3) {
+                HorizontalDivider(
+                    color = colors.divider,
+                    modifier = Modifier.padding(horizontal = Spacing.SpaceLg)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ShimmerSkeletonCard(
+    modifier: Modifier = Modifier,
+    showAudio: Boolean = true,
+    sharedBrush: Brush? = null
+) {
+    val colors = AppTheme.colors
+    val context = LocalContext.current
+    val isReducedMotion = remember(context) { NavigationMotion.isReducedMotion(context) }
+
+    val brush = sharedBrush ?: if (isReducedMotion) {
+        SolidColor(colors.surfaceVariant.copy(alpha = 0.6f))
     } else {
         val transition = rememberInfiniteTransition(label = "shimmer")
         val translateAnim by transition.animateFloat(
             initialValue = 0f,
             targetValue = 1000f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1200, easing = LinearEasing),
+                animation = tween(durationMillis = MotionSpecs.DurationShimmer, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "shimmerTranslate"
         )
-        val shimmerColors = listOf(
-            colors.surfaceVariant.copy(alpha = 0.6f),
-            colors.divider.copy(alpha = 0.8f),
-            colors.surfaceVariant.copy(alpha = 0.6f)
-        )
         Brush.linearGradient(
-            colors = shimmerColors,
+            colors = listOf(
+                colors.surfaceVariant.copy(alpha = 0.6f),
+                colors.divider.copy(alpha = 0.8f),
+                colors.surfaceVariant.copy(alpha = 0.6f)
+            ),
             start = Offset(translateAnim - 200f, translateAnim - 200f),
             end = Offset(translateAnim, translateAnim)
         )
     }
 
-    Card(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = Spacing.SpaceLg, vertical = Spacing.SpaceX2s),
-        shape = RoundedCornerShape(Radius.RadiusMd),
-        colors = CardDefaults.cardColors(containerColor = colors.surface)
+            .padding(horizontal = Spacing.SpaceLg, vertical = Spacing.SpaceMd)
     ) {
-        Column(modifier = Modifier.padding(Spacing.SpaceLg)) {
-            // Header Shimmer (Date & Emoji placeholder)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(140.dp)
-                        .height(16.dp)
-                        .clip(RoundedCornerShape(Radius.RadiusXs))
-                        .background(brush)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(RoundedCornerShape(Radius.RadiusXs))
-                        .background(brush)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(Spacing.SpaceMd))
-
-            // Body Text Preview Shimmer (3 lines)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.9f)
-                    .height(14.dp)
+                    .width(116.dp)
+                    .height(12.dp)
                     .clip(RoundedCornerShape(Radius.RadiusXs))
                     .background(brush)
             )
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(RoundedCornerShape(Radius.RadiusXs))
+                    .background(brush)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(Spacing.SpaceXs))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.55f)
+                .height(16.dp)
+                .clip(RoundedCornerShape(Radius.RadiusXs))
+                .background(brush)
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.88f)
+                .height(13.dp)
+                .clip(RoundedCornerShape(Radius.RadiusXs))
+                .background(brush)
+        )
+
+        if (showAudio) {
             Spacer(modifier = Modifier.height(Spacing.SpaceXs))
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.75f)
-                    .height(14.dp)
+                    .fillMaxWidth()
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(Radius.RadiusPill))
+                    .background(brush)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(Spacing.SpaceXs))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)) {
+            Box(
+                modifier = Modifier
+                    .width(52.dp)
+                    .height(12.dp)
                     .clip(RoundedCornerShape(Radius.RadiusXs))
                     .background(brush)
             )
-
-            Spacer(modifier = Modifier.height(Spacing.SpaceLg))
-
-            // Waveform Shimmer Row
-            Row(
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(Radius.RadiusSm))
+                    .width(58.dp)
+                    .height(12.dp)
+                    .clip(RoundedCornerShape(Radius.RadiusXs))
                     .background(brush)
-            ) {}
-
-            Spacer(modifier = Modifier.height(Spacing.SpaceMd))
-
-            // Tags Shimmer Row
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)) {
-                repeat(3) {
-                    Box(
-                        modifier = Modifier
-                            .width(60.dp)
-                            .height(24.dp)
-                            .clip(RoundedCornerShape(Radius.RadiusMd))
-                            .background(brush)
-                    )
-                }
-            }
+            )
         }
     }
 }

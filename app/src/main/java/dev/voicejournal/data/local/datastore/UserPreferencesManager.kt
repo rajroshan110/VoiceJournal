@@ -12,6 +12,7 @@ import dev.voicejournal.domain.model.AppLockMode
 import dev.voicejournal.domain.model.AppLockTimeout
 import dev.voicejournal.domain.model.AudioFormat
 import dev.voicejournal.domain.model.InsightDateRangeMode
+import dev.voicejournal.domain.model.JournalFeedStyle
 import dev.voicejournal.domain.model.NavigationBarConfig
 import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
@@ -59,6 +60,7 @@ class UserPreferencesManager @Inject constructor(
         val FOLDER_IS_GRID_VIEW = booleanPreferencesKey("folder_is_grid_view")
         val TAG_IS_GRID_VIEW = booleanPreferencesKey("tag_is_grid_view")
         val INSIGHT_DATE_RANGE_MODE = stringPreferencesKey("insight_date_range_mode")
+        val JOURNAL_FEED_STYLE = stringPreferencesKey("journal_feed_style")
         
         // New preference keys specified in redesign matrix
         val IS_MARKDOWN_ENABLED = booleanPreferencesKey("is_markdown_enabled")
@@ -109,6 +111,15 @@ class UserPreferencesManager @Inject constructor(
             InsightDateRangeMode.valueOf(modeStr)
         } catch (e: Exception) {
             InsightDateRangeMode.LAST_DAYS
+        }
+    }
+
+    val journalFeedStyle: Flow<JournalFeedStyle> = dataStore.data.map { prefs ->
+        val styleStr = prefs[JOURNAL_FEED_STYLE] ?: JournalFeedStyle.EDITORIAL.name
+        try {
+            JournalFeedStyle.valueOf(styleStr)
+        } catch (e: Exception) {
+            JournalFeedStyle.EDITORIAL
         }
     }
 
@@ -394,6 +405,12 @@ class UserPreferencesManager @Inject constructor(
     suspend fun setTimeFormat(format: TimeFormat) {
         dataStore.edit { prefs ->
             prefs[TIME_FORMAT] = format.name
+        }
+    }
+
+    suspend fun setJournalFeedStyle(style: JournalFeedStyle) {
+        dataStore.edit { prefs ->
+            prefs[JOURNAL_FEED_STYLE] = style.name
         }
     }
 

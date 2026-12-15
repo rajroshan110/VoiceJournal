@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.voicejournal.ui.designsystem.components.SearchBar
 import dev.voicejournal.ui.designsystem.components.menus.AppDropdownMenu
 import dev.voicejournal.ui.designsystem.components.menus.AppDropdownMenuItem
@@ -39,6 +40,7 @@ import dev.voicejournal.ui.designsystem.tokens.Radius
 import dev.voicejournal.ui.designsystem.tokens.Spacing
 import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
 import dev.voicejournal.ui.designsystem.theme.AppTheme
+import dev.voicejournal.ui.designsystem.theme.tabularNumbers
 
 enum class SortOption(val label: String) {
     CREATED_DESC("Created Date (Newest First)"),
@@ -218,10 +220,11 @@ fun JournalHeader(
             .fillMaxWidth()
             .statusBarsPadding()
     ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = Spacing.SpaceXs, vertical = Spacing.SpaceX3s),
+                .padding(horizontal = Spacing.SpaceXs, vertical = Spacing.SpaceX2s),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -257,9 +260,13 @@ fun JournalHeader(
 
                     Text(
                         text = if (isSelectionMode) "$selectedCount selected" else "Voice",
-                        style = if (isSelectionMode) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                        style = if (isSelectionMode) {
+                            MaterialTheme.typography.titleMedium.tabularNumbers()
+                        } else {
+                            MaterialTheme.typography.headlineSmall.copy(letterSpacing = (-0.3).sp)
+                        },
                         color = if (isSelectionMode) colors.primary else colors.textPrimary,
-                        fontWeight = if (isSelectionMode) FontWeight.Bold else FontWeight.Normal,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -435,6 +442,10 @@ fun JournalHeader(
                     }
                 }
             }
+        }
+        if (isSearchActive || isSelectionMode) {
+            HorizontalDivider(color = colors.divider)
+        }
         }
     }
 }

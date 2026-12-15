@@ -1,12 +1,9 @@
 package dev.voicejournal.ui.tags.components
 
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -17,10 +14,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.voicejournal.domain.model.TagType
-import dev.voicejournal.ui.designsystem.components.menus.AppDropdownMenu
-import dev.voicejournal.ui.designsystem.components.menus.AppDropdownMenuItem
+import dev.voicejournal.ui.components.CardOverflowMenu
 import dev.voicejournal.ui.designsystem.theme.AppTheme
-import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
 import dev.voicejournal.ui.tags.TagItem
 
 @Composable
@@ -105,10 +100,10 @@ fun TagCardGrid(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onRename: (() -> Unit)? = null,
-    onMerge: (() -> Unit)? = null
+    onMerge: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null
 ) {
     val colors = AppTheme.colors
-    var menuExpanded by rememberSaveable { mutableStateOf(false) }
     val iconEmoji = when (tagItem.tag.type) {
         TagType.TOPIC -> "🏷️"
         TagType.PERSON -> "👤"
@@ -159,45 +154,12 @@ fun TagCardGrid(
                         )
                     }
 
-                    if (onRename != null || onMerge != null) {
-                        Box {
-                            IconButton(
-                                onClick = { menuExpanded = true },
-                                modifier = Modifier.physicalMinTouchTarget()
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.MoreVert,
-                                    contentDescription = "Options",
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-
-                            AppDropdownMenu(
-                                expanded = menuExpanded,
-                                onDismissRequest = { menuExpanded = false }
-                            ) {
-                                if (onRename != null) {
-                                    AppDropdownMenuItem(
-                                        text = "Rename Tag",
-                                        onClick = {
-                                            menuExpanded = false
-                                            onRename()
-                                        }
-                                    )
-                                }
-                                if (onMerge != null) {
-                                    AppDropdownMenuItem(
-                                        text = "Merge Tag",
-                                        onClick = {
-                                            menuExpanded = false
-                                            onMerge()
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    CardOverflowMenu(
+                        itemLabel = "Tag",
+                        onRename = onRename,
+                        onMerge = onMerge,
+                        onDelete = onDelete
+                    )
                 }
             }
 
@@ -239,10 +201,10 @@ fun TagCardList(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onRename: (() -> Unit)? = null,
-    onMerge: (() -> Unit)? = null
+    onMerge: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null
 ) {
     val colors = AppTheme.colors
-    var menuExpanded by rememberSaveable { mutableStateOf(false) }
     val iconEmoji = when (tagItem.tag.type) {
         TagType.TOPIC -> "🏷️"
         TagType.PERSON -> "👤"
@@ -311,45 +273,12 @@ fun TagCardList(
                     )
                 }
 
-                if (onRename != null || onMerge != null) {
-                    Box {
-                        IconButton(
-                            onClick = { menuExpanded = true },
-                            modifier = Modifier.physicalMinTouchTarget()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = "Options",
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        AppDropdownMenu(
-                            expanded = menuExpanded,
-                            onDismissRequest = { menuExpanded = false }
-                        ) {
-                            if (onRename != null) {
-                                AppDropdownMenuItem(
-                                    text = "Rename Tag",
-                                    onClick = {
-                                        menuExpanded = false
-                                        onRename()
-                                    }
-                                )
-                            }
-                            if (onMerge != null) {
-                                AppDropdownMenuItem(
-                                    text = "Merge Tag",
-                                    onClick = {
-                                        menuExpanded = false
-                                        onMerge()
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
+                CardOverflowMenu(
+                    itemLabel = "Tag",
+                    onRename = onRename,
+                    onMerge = onMerge,
+                    onDelete = onDelete
+                )
             }
         }
     }

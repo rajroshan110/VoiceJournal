@@ -7,6 +7,7 @@ import dev.voicejournal.audio.PlayerState
 import dev.voicejournal.data.backup.ImportManager
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
 import dev.voicejournal.domain.model.JournalEntry
+import dev.voicejournal.domain.model.JournalFeedStyle
 import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.domain.repository.JournalRepository
 import dev.voicejournal.domain.usecase.DeleteEntryUseCase
@@ -69,6 +70,7 @@ class JournalViewModelFilterTest {
             every { isTopicsEnabled } returns flowOf(true)
             every { isPeopleEnabled } returns flowOf(true)
             every { isMoodEnabled } returns flowOf(true)
+            every { journalFeedStyle } returns flowOf(JournalFeedStyle.EDITORIAL)
             every { sortOption } returns flowOf(SortOption.MODIFIED_DESC)
         }
         getAllEntriesUseCase = mockk(relaxed = true) {

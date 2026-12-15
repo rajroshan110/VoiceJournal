@@ -16,6 +16,8 @@ import dev.voicejournal.data.backup.v1.dto.TagOrganiserPreferences
 import dev.voicejournal.data.backup.v1.dto.TranscriptionPreferences
 import dev.voicejournal.data.local.db.relation.EntryWithTagsAndImages
 import dev.voicejournal.data.local.db.entity.TagEntity
+import dev.voicejournal.domain.model.Tag
+import dev.voicejournal.domain.model.TagType
 import org.json.JSONArray
 import java.util.Locale
 
@@ -73,10 +75,16 @@ class BackupSerializer {
     fun serializeTags(tags: List<TagEntity>): String {
         val jsonArray = JSONArray()
         tags.forEach { t ->
+            val tagType = try {
+                TagType.valueOf(t.type.uppercase(Locale.ROOT))
+            } catch (_: Exception) {
+                TagType.TOPIC
+            }
+            val canonicalName = Tag.canonicalName(t.name, tagType).ifEmpty { t.name }
             val backupTag = BackupTag(
                 uuid = t.uuid,
-                name = t.name,
-                type = t.type.lowercase(Locale.ROOT)
+                name = canonicalName,
+                type = tagType.name.lowercase(Locale.ROOT)
             )
             jsonArray.put(backupTag.toJson())
         }
@@ -115,7 +123,8 @@ class BackupSerializer {
         isPeopleEnabled: Boolean = true,
         isMoodEnabled: Boolean = true,
         indicVariantCode: String = "hi",
-        navigationBar: NavigationBarPreferences? = NavigationBarPreferences()
+        navigationBar: NavigationBarPreferences? = NavigationBarPreferences(),
+        journalFeedStyle: String = "editorial"
     ): String {
         val prefs = BackupPreferences(
             schemaVersion = 1,
@@ -136,6 +145,7 @@ class BackupSerializer {
                 timeFormat = timeFormat.lowercase(Locale.ROOT),
                 startOfWeek = startOfWeek.lowercase(Locale.ROOT),
                 insightDateRangeMode = insightDateRangeMode.lowercase(Locale.ROOT),
+                journalFeedStyle = journalFeedStyle.lowercase(Locale.ROOT),
                 sortOption = sortOption.lowercase(Locale.ROOT),
                 folderGridView = folderGridView,
                 tagGridView = tagGridView

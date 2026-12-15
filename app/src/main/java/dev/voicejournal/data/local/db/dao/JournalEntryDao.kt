@@ -120,4 +120,11 @@ interface JournalEntryDao {
 
     @Query("DELETE FROM entry_tag_cross_ref")
     suspend fun deleteAllCrossRefs()
+
+    @Query("""
+        SELECT DISTINCT e.id FROM journal_entries e
+        INNER JOIN entry_tag_cross_ref ref ON e.id = ref.entryId
+        WHERE ref.tagId IN (:tagIds) AND e.deletedAt IS NULL
+    """)
+    suspend fun getNonTrashedEntryIdsForTagIds(tagIds: List<Long>): List<Long>
 }

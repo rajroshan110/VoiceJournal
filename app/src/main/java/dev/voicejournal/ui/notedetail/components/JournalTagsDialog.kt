@@ -94,12 +94,9 @@ fun JournalTagsDialog(
             allAvailableTags.filter { tag ->
                 if (!isTopicsEnabled && tag.type == TagType.TOPIC) return@filter false
                 if (!isPeopleEnabled && tag.type == TagType.PERSON) return@filter false
-                if (!isFolderEnabled && (tag.type == TagType.FOLDER || tag.type == TagType.THING)) return@filter false
+                if (!isFolderEnabled && tag.type == TagType.FOLDER) return@filter false
 
-                val isCategoryMatch = when (activeCategory) {
-                    TagType.FOLDER -> tag.type == TagType.FOLDER || tag.type == TagType.THING
-                    else -> tag.type == activeCategory
-                }
+                val isCategoryMatch = tag.type == activeCategory
                 val isQueryMatch = query.isEmpty() || tag.name.contains(query, ignoreCase = true)
                 val isNotAlreadyAdded = tags.none { it.name.equals(tag.name, ignoreCase = true) }
                 isCategoryMatch && isQueryMatch && isNotAlreadyAdded
@@ -335,7 +332,7 @@ fun JournalTagsDialog(
                 if (isFolderEnabled) {
                     TagCategoryCard(
                         title = "Folders",
-                        tags = tags.filter { it.type == TagType.FOLDER || it.type == TagType.THING },
+                        tags = tags.filter { it.type == TagType.FOLDER },
                         onRemoveTag = { tag -> onTagsChanged(tags - tag) }
                     )
                 }

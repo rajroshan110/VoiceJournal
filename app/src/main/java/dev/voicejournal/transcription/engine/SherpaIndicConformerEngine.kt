@@ -41,11 +41,17 @@ import kotlin.math.sqrt
 @Singleton
 class SherpaIndicConformerEngine private constructor(
     private val context: Context,
+    private val neuralPunctuationRestorer: NeuralPunctuationRestorer,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : SpeechToTextEngine {
 
     @Inject
-    constructor(@ApplicationContext context: Context) : this(context, Dispatchers.IO)
+    constructor(
+        @ApplicationContext context: Context,
+        neuralPunctuationRestorer: NeuralPunctuationRestorer
+    ) : this(context, neuralPunctuationRestorer, Dispatchers.IO)
+
+    internal constructor(context: Context) : this(context, NeuralPunctuationRestorer(), Dispatchers.IO)
 
     companion object {
         private const val TAG = "SherpaIndicConformerEngine"
@@ -59,21 +65,6 @@ class SherpaIndicConformerEngine private constructor(
         private const val MIN_SILENCE_FRAMES = 18 // 360 ms (>= 350 ms pause)
         private const val MIN_CHUNK_SAMPLES = SAMPLE_RATE * 3 // 3 s min chunk
         private const val HARD_MAX_CHUNK_SAMPLES = SAMPLE_RATE * 22 // 22 s max chunk
-
-        private val TERMINAL_PUNCTUATION = setOf('।', '॥', '.', '?', '!', '؟')
-
-        private val DEVANAGARI_INTERROGATIVE_WORDS = setOf(
-            "क्या", "क्यों", "कब", "कहाँ", "कहां", "कैसे", "कौन",
-            "किसने", "किसको", "किसका", "किसकी", "कितना", "कितनी", "कितने",
-            "किधर", "किसलिए"
-        )
-
-        private val PERSO_ARABIC_INTERROGATIVE_WORDS = setOf(
-            "کیا", "کیوں", "کب", "کہاں", "کیسے", "کون",
-            "کتنا", "کتنی", "کتنے", "کدھر"
-        )
-
-        private val PERSO_ARABIC_VARIANT_CODES = setOf("ur", "ks")
 
         fun resolveRedirectUrl(currentUrl: String, redirectLocation: String): String {
             val resolvedUrl = URL(URL(currentUrl), redirectLocation)
@@ -131,49 +122,6 @@ class SherpaIndicConformerEngine private constructor(
                 segments.add(chunkStart until samples.size)
             }
             return segments
-        }
-
-        internal fun formatIndicUtterance(rawText: String, variantCode: String): String {
-            val trimmed = rawText.trim()
-            if (trimmed.isEmpty()) return ""
-
-            val lastChar = trimmed.last()
-            if (lastChar in TERMINAL_PUNCTUATION) {
-                return trimmed
-            }
-
-            val normalizedCode = variantCode.trim().lowercase()
-            val words = trimmed.split(Regex("\\s+"))
-                .map { it.trim(',', '।', '॥', '.', '?', '!', '؟', '"', '\'') }
-                .filter { it.isNotEmpty() }
-
-            if (normalizedCode in PERSO_ARABIC_VARIANT_CODES) {
-                val isQuestion = words.any { it in PERSO_ARABIC_INTERROGATIVE_WORDS }
-                return if (isQuestion) "$trimmed؟" else "$trimmed."
-            }
-
-            val hasInterrogativeWord = words.any { it in DEVANAGARI_INTERROGATIVE_WORDS }
-            val hasTagQuestion = trimmed.endsWith(" है न") ||
-                trimmed.endsWith(" है ना") ||
-                trimmed.endsWith(" हैं न") ||
-                trimmed.endsWith(" हैं ना") ||
-                trimmed.endsWith(" ना") ||
-                trimmed == "है न" ||
-                trimmed == "है ना" ||
-                trimmed == "ना"
-
-            return if (hasInterrogativeWord || hasTagQuestion) {
-                "$trimmed?"
-            } else {
-                "$trimmed।"
-            }
-        }
-
-        internal fun joinUtterances(segments: List<String>, variantCode: String): String {
-            return segments
-                .map { formatIndicUtterance(it, variantCode) }
-                .filter { it.isNotEmpty() }
-                .joinToString(" ")
         }
     }
 
@@ -271,10 +219,22 @@ class SherpaIndicConformerEngine private constructor(
         }
     }
 
+    private fun fileTargetsFor(variant: IndicConformerVariant): List<Pair<ModelFileSpec, File>> {
+        val base = listOf(
+            variant.modelFileSpec to variant.modelFile(modelDir),
+            IndicConformerVariant.TOKENS_FILE_SPEC to variant.tokensFile(modelDir)
+        )
+        return if (variant.includesNeuralPunctuation) {
+            base + variant.punctFiles(modelDir)
+        } else {
+            base
+        }
+    }
+
     private fun isVariantFilesValid(variant: IndicConformerVariant): Boolean {
-        val tokensValid = isFileValid(variant.tokensFile(modelDir), IndicConformerVariant.TOKENS_FILE_SPEC)
-        val modelValid = isFileValid(variant.modelFile(modelDir), variant.modelFileSpec)
-        return tokensValid && modelValid
+        return fileTargetsFor(variant).all { (fileSpec, file) ->
+            isFileValid(file, fileSpec)
+        }
     }
 
     private fun refreshModelStates() {
@@ -384,6 +344,7 @@ class SherpaIndicConformerEngine private constructor(
             val langsDir = File(modelDir, IndicConformerVariant.LANGS_SUBDIR)
             val remainingLangs = langsDir.listFiles { file -> file.extension == "onnx" }.orEmpty()
             if (remainingLangs.isEmpty() && modelDir.exists()) {
+                neuralPunctuationRestorer.release()
                 modelDir.deleteRecursively()
             }
             refreshModelStates()
@@ -445,15 +406,15 @@ class SherpaIndicConformerEngine private constructor(
 
                     val langsDir = File(modelDir, IndicConformerVariant.LANGS_SUBDIR)
                     langsDir.mkdirs()
+                    if (variant.includesNeuralPunctuation) {
+                        variant.punctDir(modelDir).mkdirs()
+                    }
 
                     _downloadingModel.value = SttModelSpec.INDIC_CONFORMER
                     _downloadingIndicVariant.value = variant
                     _downloadProgress.value = 0f
 
-                    val fileTargets = listOf(
-                        variant.modelFileSpec to variant.modelFile(modelDir),
-                        IndicConformerVariant.TOKENS_FILE_SPEC to variant.tokensFile(modelDir)
-                    )
+                    val fileTargets = fileTargetsFor(variant)
                     val totalExpectedBytes = variant.totalSizeBytes.coerceAtLeast(1L)
                     var completedBytes = 0L
 
@@ -658,6 +619,7 @@ class SherpaIndicConformerEngine private constructor(
             cachedRecognizer = null
         }
         cachedVariantCode = null
+        neuralPunctuationRestorer.release()
     }
 
     override fun releaseContext() {
@@ -724,7 +686,7 @@ class SherpaIndicConformerEngine private constructor(
                 val inferStart = System.currentTimeMillis()
 
                 val segments = segmentAudioByPauses(floatArray)
-                val formattedSegments = mutableListOf<String>()
+                val rawChunks = mutableListOf<String>()
 
                 for (range in segments) {
                     coroutineContext.ensureActive()
@@ -745,8 +707,8 @@ class SherpaIndicConformerEngine private constructor(
                     }
 
                     if (chunkText.isNotEmpty()) {
-                        formattedSegments.add(chunkText)
-                        val partial = joinUtterances(formattedSegments, variant.code)
+                        rawChunks.add(chunkText)
+                        val partial = rawChunks.joinToString(" ")
                         if (partial.isNotEmpty()) {
                             onPartialResult?.invoke(partial)
                         }
@@ -756,12 +718,18 @@ class SherpaIndicConformerEngine private constructor(
                 val inferDuration = System.currentTimeMillis() - inferStart
                 logPerf("[Pipeline Profiler] IndicConformer (${variant.code}) Inference Time: ${inferDuration}ms")
 
+                val rawText = rawChunks.joinToString(" ")
+                val punctDir = variant.punctDir(modelDir)
+                val punctuatedText = if (rawText.isNotBlank() && neuralPunctuationRestorer.isModelReady(punctDir)) {
+                    neuralPunctuationRestorer.restorePunctuation(rawText, punctDir)
+                } else {
+                    rawText
+                }
+
                 val totalDuration = System.currentTimeMillis() - totalStart
                 logPerf("[Pipeline Profiler] === TOTAL INDICCONFORMER TRANSCRIPTION TIME: ${totalDuration}ms ===")
 
-                val cleanText = SttFailureGuidance.sanitizeRecognizedText(
-                    joinUtterances(formattedSegments, variant.code)
-                )
+                val cleanText = SttFailureGuidance.sanitizeRecognizedText(punctuatedText)
                 if (!SttFailureGuidance.isMeaningfulSpeechOutput(cleanText)) {
                     return@withContext Result.failure(
                         SttFailureGuidance.TranscriptionModelException(

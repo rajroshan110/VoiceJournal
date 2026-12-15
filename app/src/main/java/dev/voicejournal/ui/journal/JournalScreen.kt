@@ -6,10 +6,13 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,6 +31,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -50,6 +56,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.Share
+import dev.voicejournal.domain.model.JournalFeedStyle
 import dev.voicejournal.domain.model.Tag
 import dev.voicejournal.domain.model.TagType
 import dev.voicejournal.ui.designsystem.motion.NavigationMotion
@@ -61,41 +68,13 @@ import dev.voicejournal.ui.designsystem.components.buttons.AppPrimaryButton
 import dev.voicejournal.ui.designsystem.components.buttons.AppSecondaryOutlinedButton
 import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
 import dev.voicejournal.ui.designsystem.theme.AppTheme
+import dev.voicejournal.ui.designsystem.theme.tabularNumbers
+import dev.voicejournal.ui.designsystem.tokens.Border
 import dev.voicejournal.ui.designsystem.tokens.IconSize
 import dev.voicejournal.ui.designsystem.tokens.Radius
 import dev.voicejournal.ui.designsystem.tokens.Spacing
 import dev.voicejournal.ui.util.findActivity
 import kotlinx.coroutines.launch
-
-private val MicIcon: ImageVector = ImageVector.Builder(
-        name = "Mic",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f
-    ).apply {
-        path(fill = SolidColor(Color.White)) {
-            moveTo(12f, 14f)
-            curveToRelative(1.66f, 0f, 3f, -1.34f, 3f, -3f)
-            verticalLineTo(5f)
-            curveToRelative(0f, -1.66f, -1.34f, -3f, -3f, -3f)
-            reflectiveCurveTo(9f, 3.34f, 9f, 5f)
-            verticalLineToRelative(6f)
-            curveToRelative(0f, 1.66f, 1.34f, 3f, 3f, 3f)
-            close()
-            moveTo(17f, 11f)
-            curveToRelative(0f, 2.76f, -2.24f, 5f, -5f, 5f)
-            reflectiveCurveToRelative(-5f, -2.24f, -5f, -5f)
-            horizontalLineTo(5f)
-            curveToRelative(0f, 3.53f, 2.61f, 6.43f, 6f, 6.92f)
-            verticalLineTo(21f)
-            horizontalLineToRelative(2f)
-            verticalLineToRelative(-3.08f)
-            curveToRelative(3.39f, -0.49f, 6f, -3.39f, 6f, -6.92f)
-            horizontalLineToRelative(-2f)
-            close()
-        }
-    }.build()
 
 private val FilterOffIcon: ImageVector = ImageVector.Builder(
         name = "FilterOff",
@@ -311,6 +290,13 @@ fun JournalScreen(
         (if (uiState.isTopicsEnabled) uiState.filterState.selectedTags.size else 0) +
         (if (uiState.isPeopleEnabled) uiState.filterState.selectedPeople.size else 0) +
         (if (uiState.isMoodEnabled) uiState.filterState.selectedMoods.size else 0)
+
+    LaunchedEffect(activeFilterCount) {
+        if (activeFilterCount > 0) {
+            isFilterBarVisible = true
+        }
+    }
+
     val isFilterCollapsible = !isCompactLandscape &&
         hasFilterBar &&
         isFilterBarVisible &&
@@ -487,11 +473,20 @@ fun JournalScreen(
             // Render State Matrix
             when (val state = uiState.feedState) {
                 is FeedState.Loading -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(AppTheme.colors.background)
-                    )
+                    if (uiState.journalFeedStyle == JournalFeedStyle.CLASSIC) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(AppTheme.colors.background)
+                        )
+                    } else {
+                        JournalFeedSkeleton(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(AppTheme.colors.background)
+                                .padding(bottom = bottomContentClearance)
+                        )
+                    }
                 }
                 is FeedState.Error -> {
                     Column(
@@ -569,6 +564,7 @@ fun JournalScreen(
                     }
                 }
                 is FeedState.EmptyGlobal -> {
+                    val colors = AppTheme.colors
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -578,24 +574,41 @@ fun JournalScreen(
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            imageVector = MicIcon,
-                            contentDescription = "No journal entries",
-                            tint = AppTheme.colors.textSecondary.copy(alpha = 0.6f),
-                            modifier = Modifier.size(IconSize.IconHero)
-                        )
+                        val barColor = colors.primary.copy(alpha = 0.35f)
+                        val centerBarColor = colors.primary.copy(alpha = 0.8f)
+                        Canvas(
+                            modifier = Modifier
+                                .width(104.dp)
+                                .height(40.dp)
+                        ) {
+                            val heights = listOf(0.30f, 0.56f, 0.84f, 1.0f, 0.72f, 0.46f, 0.26f)
+                            val count = heights.size
+                            val barWidth = 4.dp.toPx()
+                            val gap = (size.width - (count * barWidth)) / (count - 1).coerceAtLeast(1)
+                            heights.forEachIndexed { idx, fraction ->
+                                val h = size.height * fraction
+                                val x = idx * (barWidth + gap)
+                                val y = (size.height - h) / 2f
+                                drawRoundRect(
+                                    color = if (idx == 3) centerBarColor else barColor,
+                                    topLeft = Offset(x, y),
+                                    size = Size(barWidth, h),
+                                    cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(Spacing.SpaceLg))
                         Text(
                             text = "No journal entries yet",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = AppTheme.colors.textPrimary,
-                            fontWeight = FontWeight.Bold
+                            style = MaterialTheme.typography.titleLarge,
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.SemiBold
                         )
                         Spacer(modifier = Modifier.height(Spacing.SpaceXs))
                         Text(
-                            text = "Capture your thoughts and voice notes to start your journal.",
+                            text = "Capture your thoughts and voice notes to start your timeline.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = AppTheme.colors.textSecondary,
+                            color = colors.textSecondary,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(Spacing.SpaceXl))
@@ -686,6 +699,12 @@ fun JournalScreen(
                     }
                 }
                 is FeedState.Success -> {
+                    val colors = AppTheme.colors
+                    val isClassicStyle = uiState.journalFeedStyle == JournalFeedStyle.CLASSIC
+                    val feedItems = remember(state.entries, uiState.sortOption, isClassicStyle) {
+                        if (isClassicStyle) emptyList()
+                        else JournalTimelineGrouper.groupEntries(state.entries, uiState.sortOption)
+                    }
                     LazyColumn(
                         state = listState,
                         overscrollEffect = null,
@@ -693,10 +712,11 @@ fun JournalScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         if (!uiState.permissionGranted) {
-                            item {
+                            item(key = "permission_banner") {
                                 Surface(
                                     shape = RoundedCornerShape(Radius.RadiusMd),
-                                    color = Color(0xFF2B2618),
+                                    color = colors.primaryContainer,
+                                    border = BorderStroke(Border.WidthThin, colors.primary.copy(alpha = 0.35f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = Spacing.SpaceLg, vertical = Spacing.SpaceXs)
@@ -709,12 +729,12 @@ fun JournalScreen(
                                             Text(
                                                 text = "Storage permission required to play voice notes and view media previews",
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = Color(0xFFFFD54F)
+                                                color = colors.textPrimary
                                             )
                                             AppCompactPillButton(
                                                 onClick = { viewModel.setPermissionGranted(true) },
-                                                containerColor = Color(0xFFFFD54F),
-                                                contentColor = Color.Black,
+                                                containerColor = colors.primary,
+                                                contentColor = colors.onPrimary,
                                                 modifier = Modifier.align(Alignment.End)
                                             ) {
                                                 Text(
@@ -734,13 +754,13 @@ fun JournalScreen(
                                             Text(
                                                 text = "Storage permission required to play voice notes and view media previews",
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = Color(0xFFFFD54F),
+                                                color = colors.textPrimary,
                                                 modifier = Modifier.weight(1f)
                                             )
                                             AppCompactPillButton(
                                                 onClick = { viewModel.setPermissionGranted(true) },
-                                                containerColor = Color(0xFFFFD54F),
-                                                contentColor = Color.Black
+                                                containerColor = colors.primary,
+                                                contentColor = colors.onPrimary
                                             ) {
                                                 Text(
                                                     text = "Grant Permission",
@@ -755,82 +775,225 @@ fun JournalScreen(
                             }
                         }
 
-                        items(
-                            items = state.entries,
-                            key = { it.id },
-                            contentType = { "journal_entry" }
-                        ) { entry ->
-                            val isPlaying by remember(entry.id) {
-                                derivedStateOf {
-                                    cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Playing
+                        if (isClassicStyle) {
+                            items(
+                                items = state.entries,
+                                key = { it.id },
+                                contentType = { "journal_entry" }
+                            ) { entry ->
+                                val isPlaying by remember(entry.id) {
+                                    derivedStateOf {
+                                        cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Playing
+                                    }
                                 }
-                            }
-                            val isBuffering by remember(entry.id) {
-                                derivedStateOf {
-                                    cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Buffering
+                                val isBuffering by remember(entry.id) {
+                                    derivedStateOf {
+                                        cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Buffering
+                                    }
                                 }
-                            }
-                            val isAudioError by remember(entry.id) {
-                                derivedStateOf {
-                                    cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Error
+                                val isAudioError by remember(entry.id) {
+                                    derivedStateOf {
+                                        cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Error
+                                    }
                                 }
-                            }
-                            val currentPos by remember(entry.id) {
-                                derivedStateOf {
-                                    if (cardPlaybackState.activeEntryId == entry.id) cardPlaybackState.currentPositionMs else 0L
+                                val currentPos by remember(entry.id) {
+                                    derivedStateOf {
+                                        if (cardPlaybackState.activeEntryId == entry.id) cardPlaybackState.currentPositionMs else 0L
+                                    }
                                 }
-                            }
+                                val isSelected = entry.id in selectionState.selectedEntryIds
 
-                            val isSelected = entry.id in selectionState.selectedEntryIds
-
-                            EntryCard(
-                                entry = entry,
-                                activeTrackId = cardPlaybackState.activeTrackId,
-                                isPlaying = isPlaying,
-                                isBuffering = isBuffering,
-                                isAudioError = isAudioError,
-                                currentPositionMs = currentPos,
-                                timeFormat = uiState.timeFormat,
-                                isMoodEnabled = uiState.isMoodEnabled,
-                                onPlayPauseTrackClick = { track ->
-                                    if (selectionState.isSelectionMode) {
-                                        viewModel.toggleEntrySelection(entry.id)
-                                    } else {
-                                        viewModel.playTrack(entry, track)
-                                    }
-                                },
-                                onSeekTrackFraction = { track, fraction -> viewModel.seekTrackToFraction(entry, track, fraction) },
-                                onCardClick = {
-                                    if (selectionState.isSelectionMode) {
-                                        viewModel.toggleEntrySelection(entry.id)
-                                    } else {
-                                        pendingNavEntryId = entry.id
-                                        navController.navigate(Screen.NoteDetail.createRoute(entry.id))
-                                    }
-                                },
-                                onImageClick = { imgUri ->
-                                    if (selectionState.isSelectionMode) {
-                                        viewModel.toggleEntrySelection(entry.id)
-                                    } else {
-                                        selectedLightboxImage = imgUri
-                                    }
-                                },
-                                onTagClick = { tag ->
-                                    if (selectionState.isSelectionMode) {
-                                        viewModel.toggleEntrySelection(entry.id)
-                                    } else {
-                                        if (tag.type == TagType.PERSON) {
-                                            viewModel.togglePersonFilter(tag.name)
+                                EntryCard(
+                                    entry = entry,
+                                    activeTrackId = cardPlaybackState.activeTrackId,
+                                    isPlaying = isPlaying,
+                                    isBuffering = isBuffering,
+                                    isAudioError = isAudioError,
+                                    currentPositionMs = currentPos,
+                                    timeFormat = uiState.timeFormat,
+                                    isMoodEnabled = uiState.isMoodEnabled,
+                                    isClassicCardStyle = true,
+                                    onPlayPauseTrackClick = { track ->
+                                        if (selectionState.isSelectionMode) {
+                                            viewModel.toggleEntrySelection(entry.id)
                                         } else {
-                                            viewModel.toggleTagFilter(tag.name)
+                                            viewModel.playTrack(entry, track)
+                                        }
+                                    },
+                                    onSeekTrackFraction = { track, fraction -> viewModel.seekTrackToFraction(entry, track, fraction) },
+                                    onCardClick = {
+                                        if (selectionState.isSelectionMode) {
+                                            viewModel.toggleEntrySelection(entry.id)
+                                        } else {
+                                            pendingNavEntryId = entry.id
+                                            navController.navigate(Screen.NoteDetail.createRoute(entry.id))
+                                        }
+                                    },
+                                    onImageClick = { imgUri ->
+                                        if (selectionState.isSelectionMode) {
+                                            viewModel.toggleEntrySelection(entry.id)
+                                        } else {
+                                            selectedLightboxImage = imgUri
+                                        }
+                                    },
+                                    onTagClick = { tag ->
+                                        if (selectionState.isSelectionMode) {
+                                            viewModel.toggleEntrySelection(entry.id)
+                                        } else {
+                                            if (tag.type == TagType.PERSON) {
+                                                viewModel.togglePersonFilter(tag.name)
+                                            } else {
+                                                viewModel.toggleTagFilter(tag.name)
+                                            }
+                                        }
+                                    },
+                                    isSelected = isSelected,
+                                    isSelectionMode = selectionState.isSelectionMode,
+                                    onLongClick = { viewModel.toggleEntrySelection(entry.id) },
+                                    modifier = Modifier.animateItem(placementSpec = null)
+                                )
+                            }
+                        } else {
+                            itemsIndexed(
+                                items = feedItems,
+                                key = { _, item -> item.key },
+                                contentType = { _, item ->
+                                    when (item) {
+                                        is JournalFeedItem.SectionHeader -> "section_header"
+                                        is JournalFeedItem.EntryItem -> "journal_entry"
+                                    }
+                                }
+                            ) { index, feedItem ->
+                                when (feedItem) {
+                                    is JournalFeedItem.SectionHeader -> {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(
+                                                    start = Spacing.SpaceLg,
+                                                    end = Spacing.SpaceLg,
+                                                    top = if (index == 0) Spacing.SpaceXs else Spacing.SpaceLg,
+                                                    bottom = Spacing.SpaceX2s
+                                                )
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = feedItem.title,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (feedItem.title == "Pinned") colors.primary else colors.textSecondary
+                                                )
+                                                Text(
+                                                    text = "${feedItem.count}",
+                                                    style = MaterialTheme.typography.labelMedium.tabularNumbers(),
+                                                    color = colors.textSecondary.copy(alpha = 0.8f)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(Spacing.SpaceXs))
+                                            HorizontalDivider(color = colors.sectionDivider)
                                         }
                                     }
-                                },
-                                isSelected = isSelected,
-                                isSelectionMode = selectionState.isSelectionMode,
-                                onLongClick = { viewModel.toggleEntrySelection(entry.id) },
-                                modifier = Modifier.animateItem(placementSpec = null)
-                            )
+
+                                    is JournalFeedItem.EntryItem -> {
+                                        val entry = feedItem.entry
+                                        val isPlaying by remember(entry.id) {
+                                            derivedStateOf {
+                                                cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Playing
+                                            }
+                                        }
+                                        val isBuffering by remember(entry.id) {
+                                            derivedStateOf {
+                                                cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Buffering
+                                            }
+                                        }
+                                        val isAudioError by remember(entry.id) {
+                                            derivedStateOf {
+                                                cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Error
+                                            }
+                                        }
+                                        val isActiveEntry by remember(entry.id) {
+                                            derivedStateOf {
+                                                cardPlaybackState.activeEntryId == entry.id &&
+                                                    (cardPlaybackState.status == PlaybackStatus.Playing ||
+                                                        cardPlaybackState.status == PlaybackStatus.Buffering)
+                                            }
+                                        }
+                                        val currentPos by remember(entry.id) {
+                                            derivedStateOf {
+                                                if (cardPlaybackState.activeEntryId == entry.id) cardPlaybackState.currentPositionMs else 0L
+                                            }
+                                        }
+
+                                        val isSelected = entry.id in selectionState.selectedEntryIds
+                                        val showBottomDivider = feedItems.getOrNull(index + 1) is JournalFeedItem.EntryItem
+
+                                        Column(modifier = Modifier.fillMaxWidth().animateItem(placementSpec = null)) {
+                                            EntryCard(
+                                                entry = entry,
+                                                activeTrackId = cardPlaybackState.activeTrackId,
+                                                isPlaying = isPlaying,
+                                                isBuffering = isBuffering,
+                                                isAudioError = isAudioError,
+                                                currentPositionMs = currentPos,
+                                                timeFormat = uiState.timeFormat,
+                                                isMoodEnabled = uiState.isMoodEnabled,
+                                                isTopicsEnabled = uiState.isTopicsEnabled,
+                                                isPeopleEnabled = uiState.isPeopleEnabled,
+                                                isFolderEnabled = uiState.isFolderEnabled,
+                                                isActiveEntry = isActiveEntry,
+                                                isClassicCardStyle = false,
+                                                onPlayPauseTrackClick = { track ->
+                                                    if (selectionState.isSelectionMode) {
+                                                        viewModel.toggleEntrySelection(entry.id)
+                                                    } else {
+                                                        viewModel.playTrack(entry, track)
+                                                    }
+                                                },
+                                                onSeekTrackFraction = { track, fraction -> viewModel.seekTrackToFraction(entry, track, fraction) },
+                                                onCardClick = {
+                                                    if (selectionState.isSelectionMode) {
+                                                        viewModel.toggleEntrySelection(entry.id)
+                                                    } else {
+                                                        pendingNavEntryId = entry.id
+                                                        navController.navigate(Screen.NoteDetail.createRoute(entry.id))
+                                                    }
+                                                },
+                                                onImageClick = { imgUri ->
+                                                    if (selectionState.isSelectionMode) {
+                                                        viewModel.toggleEntrySelection(entry.id)
+                                                    } else {
+                                                        selectedLightboxImage = imgUri
+                                                    }
+                                                },
+                                                onTagClick = { tag ->
+                                                    if (selectionState.isSelectionMode) {
+                                                        viewModel.toggleEntrySelection(entry.id)
+                                                    } else {
+                                                        if (tag.type == TagType.PERSON) {
+                                                            viewModel.togglePersonFilter(tag.name)
+                                                        } else {
+                                                            viewModel.toggleTagFilter(tag.name)
+                                                        }
+                                                    }
+                                                },
+                                                isSelected = isSelected,
+                                                isSelectionMode = selectionState.isSelectionMode,
+                                                onLongClick = { viewModel.toggleEntrySelection(entry.id) }
+                                            )
+                                            if (showBottomDivider) {
+                                                HorizontalDivider(
+                                                    color = colors.divider,
+                                                    modifier = Modifier.padding(horizontal = Spacing.SpaceLg)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -865,19 +1028,19 @@ fun JournalScreen(
                 val appliedFolder = remember(selectedEntries) {
                     if (selectedEntries.isNotEmpty()) {
                         val firstFolders = selectedEntries.first().tags
-                            .filter { it.type == TagType.FOLDER || it.type == TagType.THING }
+                            .filter { it.type == TagType.FOLDER }
                             .map { it.name.trim().trimStart('#', '@').trim() }
                             .filter { it.isNotBlank() }
                             .distinctBy { it.lowercase() }
                         val commonFolders = selectedEntries.drop(1).fold(firstFolders) { acc, entry ->
                             val entryFolders = entry.tags
-                                .filter { it.type == TagType.FOLDER || it.type == TagType.THING }
+                                .filter { it.type == TagType.FOLDER }
                                 .map { it.name.trim().trimStart('#', '@').trim() }
                             acc.filter { folder -> entryFolders.any { it.equals(folder, ignoreCase = true) } }
                         }
                         commonFolders.firstOrNull()
                             ?: selectedEntries.flatMap { it.tags }
-                                .firstOrNull { it.type == TagType.FOLDER || it.type == TagType.THING }
+                                .firstOrNull { it.type == TagType.FOLDER }
                                 ?.name?.trim()?.trimStart('#', '@')?.trim()
                     } else null
                 }
@@ -901,7 +1064,7 @@ fun JournalScreen(
                     isFolderEnabled = uiState.isFolderEnabled,
                     isTopicsEnabled = uiState.isTopicsEnabled,
                     isPeopleEnabled = uiState.isPeopleEnabled,
-                    availableFolders = uiState.availableTags.filter { it.type == TagType.FOLDER || it.type == TagType.THING }.map { it.name.trim().trimStart('#', '@').trim() }.filter { it.isNotBlank() }.distinctBy { it.lowercase() },
+                    availableFolders = uiState.availableTags.filter { it.type == TagType.FOLDER }.map { it.name.trim().trimStart('#', '@').trim() }.filter { it.isNotBlank() }.distinctBy { it.lowercase() },
                     availableTags = uiState.availableTags.filter { it.type == TagType.TOPIC },
                     availablePeople = uiState.availablePeople,
                     appliedFolder = appliedFolder,

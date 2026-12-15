@@ -495,7 +495,7 @@ fun NoteDetailScreen(
                             when (tag.type) {
                                 TagType.TOPIC -> uiState.isTopicsEnabled
                                 TagType.PERSON -> uiState.isPeopleEnabled
-                                TagType.FOLDER, TagType.THING -> uiState.isFolderEnabled
+                                TagType.FOLDER -> uiState.isFolderEnabled
                                 TagType.MOOD -> uiState.isMoodEnabled
                             }
                         }
@@ -744,7 +744,16 @@ fun NoteDetailScreen(
                                     } else {
                                         viewModel.regenerateTranscriptForTrack(track)
                                     }
-                                }
+                                },
+                                onCancelClick = if (isTrackTranscribing) {
+                                    {
+                                        if (trackSelectionState.isSelectionMode) {
+                                            viewModel.toggleTrackSelection(track.id)
+                                        } else {
+                                            viewModel.cancelTranscriptionForTrack(track.id)
+                                        }
+                                    }
+                                } else null
                             )
                         }
                     }
@@ -1032,7 +1041,7 @@ fun NoteDetailScreen(
             targetSpec.displayName
         }
         val sizeBytes = if (targetSpec == SttModelSpec.INDIC_CONFORMER && targetVariant != null) {
-            targetVariant.modelFileSpec.expectedSizeBytes + IndicConformerVariant.TOKENS_FILE_SPEC.expectedSizeBytes
+            targetVariant.totalSizeBytes
         } else {
             targetSpec.sizeBytes
         }

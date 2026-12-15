@@ -2,6 +2,7 @@ package dev.voicejournal.domain.usecase
 
 import dev.voicejournal.domain.model.InsightDateRangeMode
 import dev.voicejournal.domain.model.JournalEntry
+import dev.voicejournal.domain.model.TagType
 import dev.voicejournal.domain.repository.JournalRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -19,7 +20,8 @@ enum class TimePeriod { WEEK, MONTH }
 data class DailyActivityCount(
     val date: LocalDate,
     val count: Int,
-    val dayLabel: String
+    val dayLabel: String,
+    val totalDurationMs: Long = 0L
 )
 
 data class DailyMoodPoint(
@@ -69,7 +71,10 @@ data class InsightsSummary(
     val topPeople: List<PersonMetric> = emptyList(),
     val timeOfDayDistribution: List<TimeOfDayMetric> = emptyList(),
     val peakDay: String = "",
-    val peakCount: Int = 0
+    val peakCount: Int = 0,
+    val totalDurationMs: Long = 0L,
+    val averageDurationMs: Long = 0L,
+    val dateRangeLabel: String = ""
 )
 
 class GetInsightsSummaryUseCase @Inject constructor(
@@ -123,8 +128,9 @@ class GetInsightsSummaryUseCase @Inject constructor(
         while (!currentDate.isAfter(today)) {
             val dateEntries = entriesByDate[currentDate] ?: emptyList()
             val count = dateEntries.size
+            val dayDurationMs = dateEntries.sumOf { it.duration.coerceAtLeast(0L) }
             val label = currentDate.format(dayFormatter)
-            dailyCounts.add(DailyActivityCount(currentDate, count, label))
+            dailyCounts.add(DailyActivityCount(currentDate, count, label, dayDurationMs))
 
             val emojis = dateEntries.mapNotNull { it.moodEmoji }.ifEmpty {
                 dateEntries.map { "😊" } // Default emoji if none set
@@ -194,31 +200,44 @@ class GetInsightsSummaryUseCase @Inject constructor(
 
         val nonArchivedPeriodEntries = periodEntries.filter { !it.isArchived }
 
-        // 4. Top Tags (limited to top 3, plain text without '#') - Excluding Archived Entries
+        // 4. Top Tags (TOPIC tags + #hashtags only, plain text without '#') - Excluding Archived Entries
         val tagCounts = nonArchivedPeriodEntries.flatMap { entry ->
-            val textContent = "${entry.title ?: ""} ${entry.userText ?: ""} ${entry.transcript ?: ""}"
-            val regexTags = Regex("#\\w+").findAll(textContent).map { it.value.removePrefix("#") }.toList()
-            (entry.tags.map { it.name.removePrefix("#") } + regexTags).distinct()
-        }.filter { it.isNotBlank() }.groupingBy { it }.eachCount()
+            val textContent = "${entry.title ?: ""} ${entry.plainUserText ?: ""} ${entry.transcript ?: ""}"
+            val regexTags = Regex("#\\w+").findAll(textContent).map { it.value.removePrefix("#").trim() }.toList()
+            val topicTags = entry.tags
+                .filter { it.type == TagType.TOPIC }
+                .map { it.name.trim().trimStart('#', '@').trim() }
+            (topicTags + regexTags)
+                .filter { it.isNotBlank() }
+                .distinctBy { it.lowercase() }
+        }.groupingBy { it.lowercase() }.fold(
+            initialValueSelector = { _, element -> element to 0 },
+            operation = { _, acc, _ -> acc.first to (acc.second + 1) }
+        ).values
 
-        val totalTagOccurrences = tagCounts.values.sum().coerceAtLeast(1)
-        val topTags = tagCounts.map { (tagName, count) ->
+        val totalTagOccurrences = tagCounts.sumOf { it.second }.coerceAtLeast(1)
+        val topTags = tagCounts.map { (displayName, count) ->
             TagMetric(
-                name = tagName.removePrefix("#"),
+                name = displayName,
                 count = count,
                 percentage = (count.toFloat() / totalTagOccurrences.toFloat()) * 100f
             )
         }.sortedByDescending { it.count }.take(3)
 
-        // 5. Top People Mentioned (limited to top 10 values) - Excluding Archived Entries
+        // 5. Top People Mentioned (PERSON tags + @mentions, limited to top 10) - Excluding Archived Entries
         val peopleCounts = nonArchivedPeriodEntries.flatMap { entry ->
-            val textContent = "${entry.title ?: ""} ${entry.userText ?: ""} ${entry.transcript ?: ""}"
-            val mentions = Regex("@\\w+").findAll(textContent).map { it.value.removePrefix("@") }.toList()
-            (entry.people.map { it.removePrefix("@") } + mentions).distinct()
-        }.filter { it.isNotBlank() }.groupingBy { it }.eachCount()
+            val textContent = "${entry.title ?: ""} ${entry.plainUserText ?: ""} ${entry.transcript ?: ""}"
+            val mentions = Regex("@\\w+").findAll(textContent).map { it.value.removePrefix("@").trim() }.toList()
+            (entry.people.map { it.trim().trimStart('#', '@').trim() } + mentions)
+                .filter { it.isNotBlank() }
+                .distinctBy { it.lowercase() }
+        }.groupingBy { it.lowercase() }.fold(
+            initialValueSelector = { _, element -> element to 0 },
+            operation = { _, acc, _ -> acc.first to (acc.second + 1) }
+        ).values
 
-        val topPeople = peopleCounts.map { (name, count) ->
-            PersonMetric(name = name.removePrefix("@"), count = count)
+        val topPeople = peopleCounts.map { (displayName, count) ->
+            PersonMetric(name = displayName, count = count)
         }.sortedByDescending { it.count }.take(10)
 
         // 6. Time of Day Recording Distribution (Peak Reflection Hours)
@@ -246,6 +265,15 @@ class GetInsightsSummaryUseCase @Inject constructor(
             TimeOfDayMetric("Night", "🌙", nightCount, (nightCount / totalTimeEntries) * 100f)
         )
 
+        val totalDurationMs = periodEntries.sumOf { it.duration.coerceAtLeast(0L) }
+        val averageDurationMs = if (totalEntries > 0) totalDurationMs / totalEntries else 0L
+        val rangeFormatter = DateTimeFormatter.ofPattern("MMM d")
+        val dateRangeLabel = if (startDate == today) {
+            today.format(rangeFormatter)
+        } else {
+            "${startDate.format(rangeFormatter)} – ${today.format(rangeFormatter)}"
+        }
+
         return InsightsSummary(
             period = period,
             dateRangeMode = dateRangeMode,
@@ -260,7 +288,10 @@ class GetInsightsSummaryUseCase @Inject constructor(
             topPeople = topPeople,
             timeOfDayDistribution = timeOfDayDistribution,
             peakDay = peakDay,
-            peakCount = peakCount
+            peakCount = peakCount,
+            totalDurationMs = totalDurationMs,
+            averageDurationMs = averageDurationMs,
+            dateRangeLabel = dateRangeLabel
         )
     }
 }

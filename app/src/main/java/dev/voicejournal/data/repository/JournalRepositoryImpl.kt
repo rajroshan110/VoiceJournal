@@ -85,12 +85,8 @@ class JournalRepositoryImpl @Inject constructor(
             // 2. Process Tag Removals
             if (tagsToRemove.isNotEmpty()) {
                 tagsToRemove.forEach { tag ->
-                    val cleanName = tag.name.trim().removePrefix("#").removePrefix("@")
-                    val normalizedName = when (tag.type) {
-                        TagType.TOPIC -> "#$cleanName"
-                        TagType.PERSON -> "@$cleanName"
-                        else -> cleanName
-                    }
+                    val cleanName = Tag.sanitizeName(tag.name)
+                    val normalizedName = Tag.canonicalName(tag.name, tag.type)
                     val existingTags = tagDao.getTagsByNameAndType(normalizedName, cleanName, tag.type.name)
                     existingTags.forEach { existingTag ->
                         journalEntryDao.deleteSpecificTagCrossRefs(ids, existingTag.id)
@@ -284,12 +280,8 @@ class JournalRepositoryImpl @Inject constructor(
 
     override suspend fun getOrCreateTag(name: String, type: TagType): Tag {
         return appDatabase.withTransaction {
-            val cleanName = name.trim().removePrefix("#").removePrefix("@")
-            val normalizedName = when (type) {
-                TagType.TOPIC -> "#$cleanName"
-                TagType.PERSON -> "@$cleanName"
-                else -> cleanName
-            }
+            val cleanName = Tag.sanitizeName(name)
+            val normalizedName = Tag.canonicalName(name, type)
             val existing = tagDao.getTagByNameAndType(normalizedName, type.name)
                 ?: tagDao.getTagByNameAndType(cleanName, type.name)
             if (existing != null) {
@@ -309,13 +301,9 @@ class JournalRepositoryImpl @Inject constructor(
     }
 
     override suspend fun renameTag(tagId: Long, newName: String, type: TagType) {
-        val cleanName = newName.trim().removePrefix("#").removePrefix("@")
+        val cleanName = Tag.sanitizeName(newName)
         if (cleanName.isBlank()) return
-        val normalizedName = when (type) {
-            TagType.TOPIC -> "#$cleanName"
-            TagType.PERSON -> "@$cleanName"
-            else -> cleanName
-        }
+        val normalizedName = Tag.canonicalName(newName, type)
 
         appDatabase.withTransaction {
             val existing = tagDao.getTagByNameAndType(normalizedName, type.name)
@@ -340,6 +328,42 @@ class JournalRepositoryImpl @Inject constructor(
         appDatabase.withTransaction {
             tagDao.deleteTagCrossRefsByTagId(id)
             tagDao.deleteTagInternal(id)
+        }
+    }
+
+    private suspend fun resolveMatchingTagIds(tag: Tag): List<Long> {
+        val cleanTarget = Tag.sanitizeName(tag.name)
+        val matchingIds = if (cleanTarget.isNotEmpty()) {
+            tagDao.getTagsByTypesSync(listOf(tag.type.name))
+                .filter { Tag.sanitizeName(it.name).equals(cleanTarget, ignoreCase = true) }
+                .map { it.id }
+        } else {
+            emptyList()
+        }
+        return (matchingIds + tag.id).filter { it > 0L }.distinct()
+    }
+
+    override suspend fun deleteTagEverywhere(tag: Tag) {
+        appDatabase.withTransaction {
+            val tagIds = resolveMatchingTagIds(tag)
+            if (tagIds.isNotEmpty()) {
+                tagDao.deleteTagCrossRefsByTagIds(tagIds)
+                tagDao.deleteTagsByIds(tagIds)
+            }
+        }
+    }
+
+    override suspend fun deleteTagAndNotes(tag: Tag) {
+        appDatabase.withTransaction {
+            val tagIds = resolveMatchingTagIds(tag)
+            if (tagIds.isNotEmpty()) {
+                val entryIds = journalEntryDao.getNonTrashedEntryIdsForTagIds(tagIds)
+                if (entryIds.isNotEmpty()) {
+                    journalEntryDao.softDeleteEntries(entryIds, System.currentTimeMillis())
+                }
+                tagDao.deleteTagCrossRefsByTagIds(tagIds)
+                tagDao.deleteTagsByIds(tagIds)
+            }
         }
     }
 

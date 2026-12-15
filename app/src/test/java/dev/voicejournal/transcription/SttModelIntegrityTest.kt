@@ -1,7 +1,8 @@
 package dev.voicejournal.transcription
 
+import dev.voicejournal.transcription.engine.NeuralPunctuationRestorer
+import dev.voicejournal.transcription.engine.SentencePieceBpeTokenizer
 import dev.voicejournal.transcription.engine.SherpaHinglishEngine
-import dev.voicejournal.transcription.engine.SherpaIndicConformerEngine
 import dev.voicejournal.transcription.engine.SherpaParakeetEngine
 import dev.voicejournal.transcription.engine.SherpaSenseVoiceEngine
 import dev.voicejournal.transcription.engine.SttFailureGuidance
@@ -16,7 +17,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.security.MessageDigest
 
 class SttModelIntegrityTest {
@@ -121,6 +125,26 @@ class SttModelIntegrityTest {
             tokensSpec.sha256
         )
 
+        val punctSpecs = IndicConformerVariant.PUNCT_FILE_SPECS
+        assertEquals(3, punctSpecs.size)
+        assertEquals(
+            151_249_812L,
+            punctSpecs.sumOf { it.expectedSizeBytes }
+        )
+        assertEquals(348_995_253L, IndicConformerVariant.HI.totalSizeBytes)
+        assertEquals(5, IndicConformerVariant.HI.files.size)
+        assertTrue(IndicConformerVariant.HI.includesNeuralPunctuation)
+
+        val allSha256s = mutableListOf<String>()
+        allSha256s.add(tokensSpec.sha256!!)
+        punctSpecs.forEach { pSpec ->
+            val sha = pSpec.sha256
+            assertNotNull("Expected SHA-256 for ${pSpec.fileName}", sha)
+            assertTrue("Expected 64-char hex SHA-256 for ${pSpec.fileName}", sha256Regex.matches(sha!!))
+            assertTrue("Expected HTTPS url for ${pSpec.fileName}", pSpec.downloadUrl.startsWith("https://"))
+            allSha256s.add(sha)
+        }
+
         variants.forEach { variant ->
             assertTrue("Expected non-blank code", variant.code.isNotBlank())
             assertTrue("Expected non-blank displayName for ${variant.code}", variant.displayName.isNotBlank())
@@ -131,29 +155,28 @@ class SttModelIntegrityTest {
             assertNotNull("Expected SHA-256 for ${variant.code}", sha)
             assertTrue("Expected 64-char hex SHA-256 for ${variant.code}", sha256Regex.matches(sha!!))
             assertTrue("Expected HTTPS url for ${variant.code}", spec.downloadUrl.startsWith("https://"))
+            allSha256s.add(sha)
+
+            assertTrue(variant.includesNeuralPunctuation)
+            assertEquals(5, variant.files.size)
+            assertEquals(
+                spec.expectedSizeBytes + tokensSpec.expectedSizeBytes + punctSpecs.sumOf { it.expectedSizeBytes },
+                variant.totalSizeBytes
+            )
+            assertEquals(variant.files.sumOf { it.expectedSizeBytes }, variant.totalSizeBytes)
         }
+
+        assertEquals(
+            "Expected all SHA-256 hashes (22 models + tokens + 3 punct files) to be distinct",
+            26,
+            allSha256s.toSet().size
+        )
 
         assertEquals(IndicConformerVariant.HI, IndicConformerVariant.fromCode("hi"))
         assertEquals(IndicConformerVariant.TA, IndicConformerVariant.fromCode("ta"))
         assertEquals(IndicConformerVariant.MR, IndicConformerVariant.fromCode("  MR "))
         assertEquals(IndicConformerVariant.HI, IndicConformerVariant.fromCode(null))
         assertEquals(IndicConformerVariant.HI, IndicConformerVariant.fromCode("xx-unknown"))
-    }
-
-    @Test
-    fun testSherpaIndicConformerDevanagariPunctuation() {
-        assertEquals(
-            "क्या हाल है?",
-            SherpaIndicConformerEngine.formatIndicUtterance("क्या हाल है", "hi")
-        )
-        assertEquals(
-            "आप कब आ रहे हैं?",
-            SherpaIndicConformerEngine.formatIndicUtterance("आप कब आ रहे हैं", "hi")
-        )
-        assertEquals(
-            "आज मौसम अच्छा है।",
-            SherpaIndicConformerEngine.formatIndicUtterance("आज मौसम अच्छा है", "hi")
-        )
     }
 
     @Test
@@ -320,5 +343,137 @@ class SttModelIntegrityTest {
         assertTrue(contextReleased)
         assertTrue(linkErrorResult.isFailure)
         assertTrue(linkErrorResult.exceptionOrNull()?.message?.contains("Parakeet Ultra") == true)
+    }
+
+    @Test
+    fun testSentencePieceBpeTokenizerProtobufAndByteFallback() {
+        val modelBytes = buildSyntheticSentencePieceModelProto(
+            pieces = listOf(
+                Triple("<unk>", 0f, 2),
+                Triple("</s>", 0f, 3),
+                Triple("<s>", 0f, 3),
+                Triple("\u2581", -1.0f, 1),
+                Triple("a", -2.0f, 1),
+                Triple("b", -2.0f, 1),
+                Triple("ab", -0.5f, 1),
+                Triple("\u2581ab", -0.1f, 1),
+                Triple("<0xE0>", 0f, 6),
+                Triple("<0xA4>", 0f, 6),
+                Triple("<0x85>", 0f, 6)
+            ),
+            unkId = 0,
+            bosId = 2,
+            eosId = 1
+        )
+
+        val modelFile = tempFolder.newFile("punct-test.model")
+        modelFile.writeBytes(modelBytes)
+
+        val tokenizer = SentencePieceBpeTokenizer(modelFile)
+        assertEquals(0, tokenizer.unkId)
+        assertEquals(2, tokenizer.bosId)
+        assertEquals(1, tokenizer.eosId)
+
+        val merged = tokenizer.tokenize("ab ab")
+        assertTrue(merged.ids.contentEquals(intArrayOf(6, 7)))
+        assertTrue(merged.endOffsets.contentEquals(intArrayOf(2, 5)))
+
+        // 'अ' (U+0905) is not in normal vocab -> falls back to UTF-8 <0xE0><0xA4><0x85>
+        val byteFallback = tokenizer.tokenize("अ")
+        assertTrue(byteFallback.ids.contentEquals(intArrayOf(8, 9, 10)))
+        assertTrue(byteFallback.endOffsets.contentEquals(intArrayOf(1, 1, 1)))
+    }
+
+    @Test
+    fun testNeuralPunctuationRestorerScriptAwareAndFallback() {
+        val restorer = NeuralPunctuationRestorer()
+
+        assertEquals(
+            "pi is 3.14 time is 10:30 क्या हाल है",
+            restorer.stripMarksForTest("pi is 3.14, time is 10:30! क्या हाल है।")
+        )
+        assertEquals("।", restorer.scriptAwareMarkForTest(1, 'ह'))
+        assertEquals(".", restorer.scriptAwareMarkForTest(1, 'a'))
+        assertEquals(",", restorer.scriptAwareMarkForTest(2, 'a'))
+        assertEquals("?", restorer.scriptAwareMarkForTest(3, 'ह'))
+
+        val clean = "आज है क्या है"
+        val punctuated = restorer.applyLabelsToText(
+            cleanText = clean,
+            endOffsets = intArrayOf(1, 2, 5, 10, 13),
+            labels = intArrayOf(1, 2, 1, 0, 3) // index 1 is mid-word -> ignored
+        )
+        assertEquals("आज, है। क्या है?", punctuated)
+
+        val missingDir = File(tempFolder.root, "missing_punct_dir")
+        assertFalse(restorer.isModelReady(missingDir))
+        assertEquals(
+            "pi is 3.14 क्या हाल है",
+            restorer.restorePunctuation("pi is 3.14, क्या हाल है।", missingDir)
+        )
+
+        val invalidDir = tempFolder.newFolder("invalid_punct_dir")
+        IndicConformerVariant.PUNCT_FILE_SPECS.forEach { spec ->
+            File(invalidDir, spec.fileName).writeBytes(byteArrayOf(1, 2, 3))
+        }
+        assertFalse(restorer.isModelReady(invalidDir))
+        assertEquals(
+            "आज मौसम अच्छा है",
+            restorer.restorePunctuation("आज मौसम अच्छा है।", invalidDir)
+        )
+    }
+
+    private fun buildSyntheticSentencePieceModelProto(
+        pieces: List<Triple<String, Float, Int>>,
+        unkId: Int,
+        bosId: Int,
+        eosId: Int
+    ): ByteArray {
+        fun ByteArrayOutputStream.writeVarint(value: Int) {
+            var v = value
+            while ((v and 0x7F.inv()) != 0) {
+                write((v and 0x7F) or 0x80)
+                v = v ushr 7
+            }
+            write(v and 0x7F)
+        }
+
+        fun ByteArrayOutputStream.writeTag(fieldNumber: Int, wireType: Int) {
+            writeVarint((fieldNumber shl 3) or wireType)
+        }
+
+        val out = ByteArrayOutputStream()
+        for ((piece, score, type) in pieces) {
+            val spOut = ByteArrayOutputStream()
+            val pieceBytes = piece.toByteArray(Charsets.UTF_8)
+            spOut.writeTag(1, 2)
+            spOut.writeVarint(pieceBytes.size)
+            spOut.write(pieceBytes)
+
+            spOut.writeTag(2, 5)
+            spOut.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putFloat(score).array())
+
+            spOut.writeTag(3, 0)
+            spOut.writeVarint(type)
+
+            val spBytes = spOut.toByteArray()
+            out.writeTag(1, 2)
+            out.writeVarint(spBytes.size)
+            out.write(spBytes)
+        }
+
+        val trainerOut = ByteArrayOutputStream()
+        trainerOut.writeTag(40, 0)
+        trainerOut.writeVarint(unkId)
+        trainerOut.writeTag(41, 0)
+        trainerOut.writeVarint(bosId)
+        trainerOut.writeTag(42, 0)
+        trainerOut.writeVarint(eosId)
+        val trainerBytes = trainerOut.toByteArray()
+        out.writeTag(2, 2)
+        out.writeVarint(trainerBytes.size)
+        out.write(trainerBytes)
+
+        return out.toByteArray()
     }
 }

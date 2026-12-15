@@ -1,9 +1,24 @@
 package dev.voicejournal.ui.insight.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,18 +39,24 @@ import dev.voicejournal.ui.designsystem.tokens.Spacing
 fun TopTagsCard(
     topTags: List<TagMetric>,
     onTagClick: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    useCardSurface: Boolean = false
 ) {
     val colors = AppTheme.colors
     val displayedTags = topTags.take(3)
 
-    Column(
-        modifier = modifier
+    val containerModifier = if (useCardSurface) {
+        modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(Radius.RadiusLg))
             .background(colors.surface)
+            .border(1.dp, colors.border.copy(alpha = 0.5f), RoundedCornerShape(Radius.RadiusLg))
             .padding(Spacing.SpaceLg)
-    ) {
+    } else {
+        modifier.fillMaxWidth()
+    }
+
+    Column(modifier = containerModifier) {
         Text(
             text = "Top Tags",
             color = colors.textPrimary,
@@ -43,75 +64,83 @@ fun TopTagsCard(
             fontWeight = FontWeight.Bold
         )
 
-        Spacer(modifier = Modifier.height(Spacing.SpaceMd))
+        Spacer(modifier = Modifier.height(Spacing.SpaceX2s))
 
-        if (displayedTags.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(80.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "No tags recorded yet",
-                    color = colors.textSecondary,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-        } else {
+        Text(
+            text = if (displayedTags.isEmpty()) "No tags recorded in this period" else "Tap a tag to filter journal entries",
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
+        )
+
+        if (displayedTags.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(Spacing.SpaceMd))
+
             Column(
-                verticalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)
+                verticalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)
             ) {
                 displayedTags.forEach { tag ->
                     val plainName = tag.name.removePrefix("#")
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(Radius.RadiusSm))
                             .clickable { onTagClick(plainName) }
-                            .padding(vertical = 6.dp, horizontal = Spacing.SpaceX2s),
+                            .padding(vertical = Spacing.SpaceXs, horizontal = Spacing.SpaceX2s),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = plainName,
-                            color = colors.textPrimary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(0.35f, fill = false)
-                                .widthIn(max = 108.dp)
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "#$plainName",
+                                    color = colors.textPrimary,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(modifier = Modifier.width(Spacing.SpaceXs))
+                                Text(
+                                    text = formatEntryCount(tag.count),
+                                    color = colors.textSecondary,
+                                    style = MaterialTheme.typography.labelMedium.tabularNumbers(),
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            // Thin editorial progress hairline
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(Radius.RadiusPill))
+                                    .background(colors.divider)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(fraction = (tag.percentage / 100f).coerceIn(0.05f, 1f))
+                                        .clip(RoundedCornerShape(Radius.RadiusPill))
+                                        .background(colors.primary)
+                                )
+                            }
+                        }
 
                         Spacer(modifier = Modifier.width(Spacing.SpaceXs))
 
-                        // Progress fill bar
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(Spacing.SpaceXs)
-                                .clip(RoundedCornerShape(Radius.RadiusXs))
-                                .background(colors.surfaceVariant)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(fraction = (tag.percentage / 100f).coerceIn(0.05f, 1f))
-                                    .clip(RoundedCornerShape(Radius.RadiusXs))
-                                    .background(colors.primary)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(Spacing.SpaceMd))
-
-                        Text(
-                            text = "${tag.count} ${if (tag.count == 1) "entry" else "entries"}",
-                            color = colors.textSecondary,
-                            style = MaterialTheme.typography.bodySmall.tabularNumbers().copy(fontSize = 13.sp),
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }

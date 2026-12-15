@@ -10,6 +10,7 @@ import dev.voicejournal.domain.model.AppLockMode
 import dev.voicejournal.domain.model.AppLockTimeout
 import dev.voicejournal.domain.model.AudioFormat
 import dev.voicejournal.domain.model.InsightDateRangeMode
+import dev.voicejournal.domain.model.JournalFeedStyle
 import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.ui.notedetail.components.isAllowedExternalUrl
@@ -73,6 +74,8 @@ class UserPreferencesManagerTest {
         assertEquals("LIGHT_PREMIUM", AppThemeMode.LIGHT_PREMIUM.name)
         assertEquals("LAST_DAYS", InsightDateRangeMode.LAST_DAYS.name)
         assertEquals("CURRENT_CALENDAR", InsightDateRangeMode.CURRENT_CALENDAR.name)
+        assertEquals("EDITORIAL", JournalFeedStyle.EDITORIAL.name)
+        assertEquals("CLASSIC", JournalFeedStyle.CLASSIC.name)
         assertEquals("NONE", AppLockMode.NONE.name)
         assertEquals("BIOMETRIC", AppLockMode.BIOMETRIC.name)
         assertEquals("CUSTOM_PIN", AppLockMode.CUSTOM_PIN.name)

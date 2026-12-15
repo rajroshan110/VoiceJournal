@@ -225,6 +225,7 @@ class BackupDeserializer {
                 timeFormat = dispObj.optString("time_format", "system_default"),
                 startOfWeek = dispObj.optString("start_of_week", "system_default"),
                 insightDateRangeMode = dispObj.optString("insight_date_range_mode", "last_days"),
+                journalFeedStyle = dispObj.optString("journal_feed_style", "editorial"),
                 sortOption = dispObj.optString("sort_option", "modified_desc"),
                 folderGridView = dispObj.optBoolean("folder_grid_view", true),
                 tagGridView = dispObj.optBoolean("tag_grid_view", true)

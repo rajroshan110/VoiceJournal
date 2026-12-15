@@ -252,6 +252,7 @@ data class DisplayPreferences(
     val timeFormat: String = "system_default",
     val startOfWeek: String = "system_default",
     val insightDateRangeMode: String = "last_days",
+    val journalFeedStyle: String = "editorial",
     val sortOption: String = "modified_desc",
     val folderGridView: Boolean = true,
     val tagGridView: Boolean = true
@@ -260,6 +261,7 @@ data class DisplayPreferences(
         put("time_format", timeFormat)
         put("start_of_week", startOfWeek)
         put("insight_date_range_mode", insightDateRangeMode)
+        put("journal_feed_style", journalFeedStyle)
         put("sort_option", sortOption)
         put("folder_grid_view", folderGridView)
         put("tag_grid_view", tagGridView)

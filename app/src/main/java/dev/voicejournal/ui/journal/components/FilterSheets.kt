@@ -93,6 +93,8 @@ fun TopicFilterBottomSheet(
                 }
             }
 
+            Spacer(modifier = Modifier.height(Spacing.SpaceXs))
+            HorizontalDivider(color = colors.divider)
             Spacer(modifier = Modifier.height(Spacing.SpaceMd))
 
             // Search field for fast filtering when topic count > 4
@@ -223,6 +225,8 @@ fun PeopleFilterBottomSheet(
                 }
             }
 
+            Spacer(modifier = Modifier.height(Spacing.SpaceXs))
+            HorizontalDivider(color = colors.divider)
             Spacer(modifier = Modifier.height(Spacing.SpaceMd))
 
             // Search field for fast filtering when people count > 4
@@ -292,8 +296,8 @@ private fun FilterOptionPill(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(Radius.RadiusPill),
-        color = if (isSelected) colors.primary.copy(alpha = 0.2f) else colors.surfaceVariant,
-        border = if (isSelected) BorderStroke(Border.WidthThin, colors.primary) else null,
+        color = if (isSelected) colors.primaryContainer else colors.surfaceVariant,
+        border = BorderStroke(Border.WidthThin, if (isSelected) colors.primary else colors.divider),
         modifier = Modifier.defaultMinSize(minHeight = ComponentDimens.ChipMinHeight)
     ) {
         Row(
@@ -361,6 +365,8 @@ fun MoodFilterBottomSheet(
                 }
             }
 
+            Spacer(modifier = Modifier.height(Spacing.SpaceXs))
+            HorizontalDivider(color = colors.divider)
             Spacer(modifier = Modifier.height(Spacing.SpaceLg))
 
             Row(
@@ -374,8 +380,8 @@ fun MoodFilterBottomSheet(
                     Surface(
                         onClick = { onMoodToggle(mood) },
                         shape = RoundedCornerShape(Radius.RadiusMd),
-                        color = if (isSelected) colors.primary.copy(alpha = 0.3f) else colors.surfaceVariant,
-                        border = if (isSelected) BorderStroke(Border.WidthThin, colors.primary) else null,
+                        color = if (isSelected) colors.primaryContainer else colors.surfaceVariant,
+                        border = BorderStroke(Border.WidthThin, if (isSelected) colors.primary else colors.divider),
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = ComponentDimens.ButtonMinHeight)

@@ -18,8 +18,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -28,9 +26,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
-import dev.voicejournal.domain.model.LocalNavigationBarConfig
 import dev.voicejournal.ui.components.getFolderIcon
-import dev.voicejournal.ui.designsystem.motion.NavigationMotion
 import dev.voicejournal.ui.components.getGridViewIcon
 import dev.voicejournal.ui.designsystem.components.SearchBar
 import dev.voicejournal.ui.designsystem.components.buttons.AppFab
@@ -41,9 +37,7 @@ import dev.voicejournal.ui.folders.components.FolderCardGrid
 import dev.voicejournal.ui.folders.components.FolderCardList
 import dev.voicejournal.ui.components.getListViewIcon
 import dev.voicejournal.ui.journal.components.LightboxDialog
-import dev.voicejournal.ui.navigation.BottomNavHostOverlay
 import dev.voicejournal.ui.navigation.Screen
-import dev.voicejournal.ui.navigation.rememberBottomNavScrollState
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -69,37 +63,32 @@ fun FoldersScreen(
         }
     }
 
-    val context = LocalContext.current
-    val navConfig = LocalNavigationBarConfig.current
-    val isReducedMotion = remember(context) { NavigationMotion.isReducedMotion(context) }
-    val bottomNavScrollState = rememberBottomNavScrollState(
-        disableAutoHide = navConfig.disableAutoHide || isSearchVisible,
-        isReducedMotion = isReducedMotion
-    )
+    val bottomContentClearance = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 88.dp
 
-    BottomNavHostOverlay(
-        navController = navController,
-        scrollState = bottomNavScrollState,
+    Scaffold(
+        containerColor = colors.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
             val selectedFolder = uiState.selectedFolder
-            AppFab(
-                onClick = {
-                    if (selectedFolder == null) {
-                        viewModel.setCreateFolderDialogOpen(true)
-                    } else {
-                        navController.navigate(Screen.NoteDetail.createRoute(-1L, initialFolder = selectedFolder.name))
+            Box(modifier = Modifier.navigationBarsPadding()) {
+                AppFab(
+                    onClick = {
+                        if (selectedFolder == null) {
+                            viewModel.setCreateFolderDialogOpen(true)
+                        } else {
+                            navController.navigate(Screen.NoteDetail.createRoute(-1L, initialFolder = selectedFolder.name))
+                        }
                     }
+                ) {
+                    Icon(imageVector = Icons.Default.Add, contentDescription = if (selectedFolder == null) "New Folder" else "New Note")
                 }
-            ) {
-                Icon(imageVector = Icons.Default.Add, contentDescription = if (selectedFolder == null) "New Folder" else "New Note")
             }
         }
-    ) { bottomContentClearance ->
+    ) { _ ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(colors.background)
-                .nestedScroll(bottomNavScrollState.nestedScrollConnection)
         ) {
             Surface(
                 color = colors.background,
@@ -326,7 +315,8 @@ fun FoldersScreen(
                                 folderItem = item,
                                 onClick = { viewModel.selectFolder(item.tag) },
                                 onRename = { viewModel.setFolderToRename(item.tag) },
-                                onMerge = { viewModel.setFolderToMerge(item.tag) }
+                                onMerge = { viewModel.setFolderToMerge(item.tag) },
+                                onDelete = { viewModel.setFolderToDelete(item) }
                             )
                         }
                     }
@@ -341,7 +331,8 @@ fun FoldersScreen(
                                 folderItem = item,
                                 onClick = { viewModel.selectFolder(item.tag) },
                                 onRename = { viewModel.setFolderToRename(item.tag) },
-                                onMerge = { viewModel.setFolderToMerge(item.tag) }
+                                onMerge = { viewModel.setFolderToMerge(item.tag) },
+                                onDelete = { viewModel.setFolderToDelete(item) }
                             )
                         }
                     }
@@ -418,6 +409,19 @@ fun FoldersScreen(
             targetCandidates = targetCandidates,
             onDismiss = { viewModel.setFolderToMerge(null) },
             onConfirm = { targetTag -> viewModel.mergeFolder(folderToMerge, targetTag) }
+        )
+    }
+
+    // Delete Folder Dialog
+    val folderToDelete = uiState.folderToDelete
+    if (folderToDelete != null) {
+        dev.voicejournal.ui.components.DeleteTagOrFolderDialog(
+            itemLabel = "Folder",
+            itemName = folderToDelete.tag.name,
+            noteCount = folderToDelete.noteCount,
+            onDeleteTagOnly = { viewModel.deleteFolderOnly(folderToDelete.tag) },
+            onDeleteTagAndNotes = { viewModel.deleteFolderAndNotes(folderToDelete.tag) },
+            onDismiss = { viewModel.setFolderToDelete(null) }
         )
     }
 

@@ -19,8 +19,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,12 +32,8 @@ import dev.voicejournal.ui.designsystem.components.SearchBar
 import dev.voicejournal.ui.designsystem.components.buttons.AppPrimaryButton
 import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
 import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
-import dev.voicejournal.domain.model.LocalNavigationBarConfig
-import dev.voicejournal.ui.designsystem.motion.NavigationMotion
 import dev.voicejournal.ui.folders.components.FolderNoteCard
-import dev.voicejournal.ui.navigation.BottomNavHostOverlay
 import dev.voicejournal.ui.navigation.Screen
-import dev.voicejournal.ui.navigation.rememberBottomNavScrollState
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -65,23 +59,16 @@ fun ArchiveScreen(
         }
     }
 
-    val context = LocalContext.current
-    val navConfig = LocalNavigationBarConfig.current
-    val isReducedMotion = remember(context) { NavigationMotion.isReducedMotion(context) }
-    val bottomNavScrollState = rememberBottomNavScrollState(
-        disableAutoHide = navConfig.disableAutoHide || selectionState.isSelectionMode || isSearchVisible,
-        isReducedMotion = isReducedMotion
-    )
+    val bottomContentClearance = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp
 
-    BottomNavHostOverlay(
-        navController = navController,
-        scrollState = bottomNavScrollState
-    ) { bottomContentClearance ->
+    Scaffold(
+        containerColor = colors.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0)
+    ) { _ ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(colors.background)
-                .nestedScroll(bottomNavScrollState.nestedScrollConnection)
         ) {
             Surface(
                 color = colors.background,

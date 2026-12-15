@@ -17,6 +17,7 @@ data class AppColors(
     val textPrimary: Color,
     val textSecondary: Color,
     val divider: Color,
+    val sectionDivider: Color = divider,
     val border: Color,
     val error: Color = Color(0xFFCF6679),
     val isLight: Boolean
@@ -35,7 +36,8 @@ val DarkColors = AppColors(
     onPrimary = Color(0xFF121212),
     textPrimary = Color(0xFFFFFFFF),
     textSecondary = Color(0xFFA0A0A0),
-    divider = Color(0xFF2E2E2E),
+    divider = Color(0xFF343434),
+    sectionDivider = Color(0xFF3F3F3F),
     border = Color(0xFF333333),
     error = Color(0xFFCF6679),
     isLight = false
@@ -54,7 +56,8 @@ val LightPremiumColors = AppColors(
     onPrimary = Color(0xFFFFFFFF),
     textPrimary = Color(0xFF1C1B1F),
     textSecondary = Color(0xFF796E65),
-    divider = Color(0xFFE8DED2),
+    divider = Color(0xFFD5CDBC),
+    sectionDivider = Color(0xFFC8BCAE),
     border = Color(0xFFEFE7DD),
     error = Color(0xFFD32F2F),
     isLight = true

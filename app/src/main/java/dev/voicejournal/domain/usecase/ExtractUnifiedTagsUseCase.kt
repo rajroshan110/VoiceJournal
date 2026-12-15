@@ -52,10 +52,10 @@ class ExtractUnifiedTagsUseCase @Inject constructor() {
             match?.copy(name = name) ?: Tag(i.toLong() + 20000, name, TagType.TOPIC)
         }
 
-        // Folders/Things
-        val folderTagNames = rawTags.filter { it.type == TagType.FOLDER || it.type == TagType.THING }.map { it.name.sanitize() }
+        // Folders
+        val folderTagNames = rawTags.filter { it.type == TagType.FOLDER }.map { it.name.sanitize() }
         val entryFolderTags = rawEntries.flatMap { entry ->
-            entry.tags.filter { it.type == TagType.FOLDER || it.type == TagType.THING }.map { it.name.sanitize() }
+            entry.tags.filter { it.type == TagType.FOLDER }.map { it.name.sanitize() }
         }
         val allFolderNames = (folderTagNames + entryFolderTags)
             .filter { it.isNotBlank() }
@@ -63,7 +63,7 @@ class ExtractUnifiedTagsUseCase @Inject constructor() {
             .sortedWith(String.CASE_INSENSITIVE_ORDER)
             
         val allFolders = allFolderNames.mapIndexed { i, name ->
-            val match = rawTags.find { (it.type == TagType.FOLDER || it.type == TagType.THING) && it.name.sanitize().equals(name, ignoreCase = true) }
+            val match = rawTags.find { it.type == TagType.FOLDER && it.name.sanitize().equals(name, ignoreCase = true) }
             match?.copy(name = name) ?: Tag(i.toLong() + 10000, name, TagType.FOLDER)
         }
 

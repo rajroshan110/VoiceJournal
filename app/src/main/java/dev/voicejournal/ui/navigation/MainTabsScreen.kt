@@ -285,6 +285,15 @@ fun MainTabsScreen(
                                         pagerState.animateScrollToPage(0)
                                     }
                                 }
+                            },
+                            onNavigateToJournal = {
+                                scope.launch {
+                                    if (isReducedMotion) {
+                                        pagerState.scrollToPage(0)
+                                    } else {
+                                        pagerState.animateScrollToPage(0)
+                                    }
+                                }
                             }
                         )
                     }
