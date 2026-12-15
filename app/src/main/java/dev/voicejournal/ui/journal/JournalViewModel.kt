@@ -10,6 +10,7 @@ import dev.voicejournal.audio.PlayerState
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
 import dev.voicejournal.domain.model.AudioTrack
 import dev.voicejournal.domain.model.JournalEntry
+import dev.voicejournal.domain.model.JournalFeedStyle
 import dev.voicejournal.domain.model.Tag
 import dev.voicejournal.domain.model.TagType
 import dev.voicejournal.domain.model.TimeFormat
@@ -95,6 +96,7 @@ data class JournalUiState(
     val isTopicsEnabled: Boolean = true,
     val isPeopleEnabled: Boolean = true,
     val isMoodEnabled: Boolean = true,
+    val journalFeedStyle: JournalFeedStyle = JournalFeedStyle.EDITORIAL,
     val isImporting: Boolean = false,
     val backupProgressText: String? = null,
     val backupResultDialog: BackupResultDialog? = null
@@ -106,7 +108,8 @@ private data class JournalPrefConfig(
     val isNotesOrganisationEnabled: Boolean = false,
     val isTopicsEnabled: Boolean = true,
     val isPeopleEnabled: Boolean = true,
-    val isMoodEnabled: Boolean = true
+    val isMoodEnabled: Boolean = true,
+    val journalFeedStyle: JournalFeedStyle = JournalFeedStyle.EDITORIAL
 )
 
 private data class JournalStatusState(
@@ -275,15 +278,17 @@ class JournalViewModel internal constructor(
                     userPreferencesManager.isTopicsEnabled,
                     userPreferencesManager.isPeopleEnabled,
                     userPreferencesManager.isMoodEnabled
-                ) { te, pe, me -> Triple(te, pe, me) }
-            ) { p1, p2 ->
+                ) { te, pe, me -> Triple(te, pe, me) },
+                userPreferencesManager.journalFeedStyle
+            ) { p1, p2, feedStyle ->
                 JournalPrefConfig(
                     timeFormat = p1.first,
                     isFolderEnabled = p1.second,
                     isNotesOrganisationEnabled = p1.third,
                     isTopicsEnabled = p2.first,
                     isPeopleEnabled = p2.second,
-                    isMoodEnabled = p2.third
+                    isMoodEnabled = p2.third,
+                    journalFeedStyle = feedStyle
                 )
             }
 
@@ -357,7 +362,8 @@ class JournalViewModel internal constructor(
                     isNotesOrganisationEnabled = prefs.isNotesOrganisationEnabled,
                     isTopicsEnabled = prefs.isTopicsEnabled,
                     isPeopleEnabled = prefs.isPeopleEnabled,
-                    isMoodEnabled = prefs.isMoodEnabled
+                    isMoodEnabled = prefs.isMoodEnabled,
+                    journalFeedStyle = prefs.journalFeedStyle
                 )
             }.distinctUntilChanged().flowOn(defaultDispatcher)
 

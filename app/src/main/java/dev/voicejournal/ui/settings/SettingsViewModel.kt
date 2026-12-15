@@ -48,6 +48,7 @@ data class SettingsUiState(
     val navigationBarConfig: NavigationBarConfig = NavigationBarConfig(),
     val audioFormat: AudioFormat = AudioFormat.M4A_AAC_128KBPS,
     val appThemeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val journalFeedStyle: dev.voicejournal.domain.model.JournalFeedStyle = dev.voicejournal.domain.model.JournalFeedStyle.EDITORIAL,
     val insightDateRangeMode: InsightDateRangeMode = InsightDateRangeMode.LAST_DAYS,
     val selectedModelSpec: SttModelSpec = SttModelSpec.PARAKEET_ULTRA,
     val downloadedModels: Set<SttModelSpec> = emptySet(),
@@ -113,6 +114,11 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             userPreferencesManager.insightDateRangeMode.collect { mode ->
                 _uiState.update { it.copy(insightDateRangeMode = mode) }
+            }
+        }
+        viewModelScope.launch {
+            userPreferencesManager.journalFeedStyle.collect { style ->
+                _uiState.update { it.copy(journalFeedStyle = style) }
             }
         }
         viewModelScope.launch {
@@ -405,6 +411,12 @@ class SettingsViewModel @Inject constructor(
     fun setAppThemeMode(mode: AppThemeMode) {
         viewModelScope.launch {
             userPreferencesManager.setAppThemeMode(mode)
+        }
+    }
+
+    fun setJournalFeedStyle(style: dev.voicejournal.domain.model.JournalFeedStyle) {
+        viewModelScope.launch {
+            userPreferencesManager.setJournalFeedStyle(style)
         }
     }
 

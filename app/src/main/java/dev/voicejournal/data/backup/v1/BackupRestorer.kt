@@ -28,6 +28,7 @@ import dev.voicejournal.domain.model.AppLockTimeout
 import dev.voicejournal.domain.model.AudioFormat
 import dev.voicejournal.domain.model.AudioTrack
 import dev.voicejournal.domain.model.InsightDateRangeMode
+import dev.voicejournal.domain.model.JournalFeedStyle
 import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.Tag
 import dev.voicejournal.domain.model.TagType
@@ -429,6 +430,11 @@ class BackupRestorer(
             InsightDateRangeMode.valueOf(p.display.insightDateRangeMode.uppercase(Locale.ROOT))
         } catch (e: Exception) { InsightDateRangeMode.LAST_DAYS }
         prefsManager.setInsightDateRangeMode(insightMode)
+
+        val journalFeedStyle = try {
+            JournalFeedStyle.valueOf(p.display.journalFeedStyle.uppercase(Locale.ROOT))
+        } catch (e: Exception) { JournalFeedStyle.EDITORIAL }
+        prefsManager.setJournalFeedStyle(journalFeedStyle)
 
         val sortOpt = try {
             SortOption.valueOf(p.display.sortOption.uppercase(Locale.ROOT))

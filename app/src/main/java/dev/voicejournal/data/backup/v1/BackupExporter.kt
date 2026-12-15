@@ -74,6 +74,7 @@ class BackupExporter @Inject constructor(
             val appLockMode = prefsManager.appLockMode.first().name
             val appLockTimeout = prefsManager.appLockTimeout.first().name
             val insightDateRangeMode = prefsManager.insightDateRangeMode.first().name
+            val journalFeedStyle = prefsManager.journalFeedStyle.first().name
             val sortOption = prefsManager.sortOption.first().name
             val folderGridView = prefsManager.folderIsGridView.first()
             val tagGridView = prefsManager.tagIsGridView.first()
@@ -105,6 +106,7 @@ class BackupExporter @Inject constructor(
                 appLockMode = appLockMode,
                 appLockTimeout = appLockTimeout,
                 insightDateRangeMode = insightDateRangeMode,
+                journalFeedStyle = journalFeedStyle,
                 autoTranscribe = autoTranscribe,
                 trashRetentionDays = trashRetentionDays,
                 sortOption = sortOption,

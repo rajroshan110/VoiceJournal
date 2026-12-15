@@ -1,6 +1,7 @@
 package dev.voicejournal.ui.journal.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -142,11 +144,15 @@ fun BatchCategorizeSheet(
             // Segmented Category Tabs (Folders / Topics / People)
             if (enabledTabs.isNotEmpty()) {
                 val selectedTabIndex = enabledTabs.indexOfFirst { it.first == activeTab }.coerceAtLeast(0)
+                val tabShape = RoundedCornerShape(Radius.RadiusMd)
                 TabRow(
                     selectedTabIndex = selectedTabIndex,
                     containerColor = colors.surfaceVariant,
                     contentColor = colors.primary,
-                    modifier = Modifier.padding(bottom = Spacing.SpaceLg)
+                    modifier = Modifier
+                        .padding(bottom = Spacing.SpaceLg)
+                        .clip(tabShape)
+                        .border(Border.WidthThin, colors.divider, tabShape)
                 ) {
                     enabledTabs.forEach { (tabIndex, title) ->
                         val isSelected = activeTab == tabIndex

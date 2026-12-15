@@ -31,6 +31,15 @@ object SettingRegistry {
             keywords = listOf("theme", "dark", "light", "system", "appearance", "palette", "color")
         ),
         SearchResultItem(
+            id = "journal_feed_style",
+            title = "Journal Feed Layout",
+            subtitle = "Switch between Editorial timeline and Classic bordered cards",
+            parentCategory = "General Settings > Appearance",
+            targetPreferenceKey = "journal_feed_style",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("journal", "feed", "layout", "editorial", "classic", "cards", "timeline", "style")
+        ),
+        SearchResultItem(
             id = "audio_format",
             title = "Audio Recording Quality",
             subtitle = "WAV (16kHz uncompressed) vs M4A (AAC 128kbps compressed)",

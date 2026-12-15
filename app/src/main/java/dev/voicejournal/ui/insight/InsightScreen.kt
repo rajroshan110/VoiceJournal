@@ -370,7 +370,7 @@ fun InsightScreen(
                                 sections[index]()
                                 if (index < sections.lastIndex) {
                                     Spacer(modifier = Modifier.height(Spacing.SpaceXl))
-                                    HorizontalDivider(color = colors.divider)
+                                    HorizontalDivider(color = colors.sectionDivider)
                                 }
                             }
                         }

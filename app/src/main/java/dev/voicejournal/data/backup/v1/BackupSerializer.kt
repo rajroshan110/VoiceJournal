@@ -123,7 +123,8 @@ class BackupSerializer {
         isPeopleEnabled: Boolean = true,
         isMoodEnabled: Boolean = true,
         indicVariantCode: String = "hi",
-        navigationBar: NavigationBarPreferences? = NavigationBarPreferences()
+        navigationBar: NavigationBarPreferences? = NavigationBarPreferences(),
+        journalFeedStyle: String = "editorial"
     ): String {
         val prefs = BackupPreferences(
             schemaVersion = 1,
@@ -144,6 +145,7 @@ class BackupSerializer {
                 timeFormat = timeFormat.lowercase(Locale.ROOT),
                 startOfWeek = startOfWeek.lowercase(Locale.ROOT),
                 insightDateRangeMode = insightDateRangeMode.lowercase(Locale.ROOT),
+                journalFeedStyle = journalFeedStyle.lowercase(Locale.ROOT),
                 sortOption = sortOption.lowercase(Locale.ROOT),
                 folderGridView = folderGridView,
                 tagGridView = tagGridView

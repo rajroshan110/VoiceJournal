@@ -20,6 +20,7 @@ import dev.voicejournal.data.local.db.dao.JournalEntryDao
 import dev.voicejournal.data.local.db.dao.TagDao
 import dev.voicejournal.domain.model.AudioFormat
 import dev.voicejournal.domain.model.InsightDateRangeMode
+import dev.voicejournal.domain.model.JournalFeedStyle
 import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.ui.journal.components.SortOption
@@ -407,10 +408,12 @@ class BackupSecurityRestoreTest {
             trashRetentionDays = 7,
             speechToTextEnabled = false,
             indicVariantCode = "mr",
-            navigationBar = customNavPrefs
+            navigationBar = customNavPrefs,
+            journalFeedStyle = "CLASSIC"
         )
 
         assertTrue(serializedJson.contains("\"stt_model\""))
+        assertTrue(serializedJson.contains("\"journal_feed_style\""))
         assertTrue(serializedJson.contains("\"indic_variant_code\""))
         assertFalse(serializedJson.contains("\"whisper_model\""))
         assertFalse(serializedJson.contains("\"transcription_language\""))
@@ -419,6 +422,7 @@ class BackupSecurityRestoreTest {
         restorer.restorePreferences(parsed)
 
         coVerify(exactly = 1) { mockPrefsManager.setSttModel("indicconformer") }
+        coVerify(exactly = 1) { mockPrefsManager.setJournalFeedStyle(JournalFeedStyle.CLASSIC) }
         coVerify(exactly = 1) { mockPrefsManager.setIndicVariantCode("mr") }
         coVerify(exactly = 1) { mockPrefsManager.setSpeechToTextEnabled(false) }
         coVerify(exactly = 1) { mockPrefsManager.setNavBarGlassEnabled(false) }

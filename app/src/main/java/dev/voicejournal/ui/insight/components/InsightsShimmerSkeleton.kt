@@ -83,7 +83,7 @@ fun InsightsShimmerSkeleton(modifier: Modifier = Modifier) {
             )
         }
 
-        HorizontalDivider(color = colors.divider)
+        HorizontalDivider(color = colors.sectionDivider)
 
         // Recording Cadence chart skeleton
         Box(
@@ -94,7 +94,7 @@ fun InsightsShimmerSkeleton(modifier: Modifier = Modifier) {
                 .background(brush)
         )
 
-        HorizontalDivider(color = colors.divider)
+        HorizontalDivider(color = colors.sectionDivider)
 
         // Mood Journey chart skeleton
         Box(
@@ -105,7 +105,7 @@ fun InsightsShimmerSkeleton(modifier: Modifier = Modifier) {
                 .background(brush)
         )
 
-        HorizontalDivider(color = colors.divider)
+        HorizontalDivider(color = colors.sectionDivider)
 
         // Reflection Rhythm strip skeleton
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)) {

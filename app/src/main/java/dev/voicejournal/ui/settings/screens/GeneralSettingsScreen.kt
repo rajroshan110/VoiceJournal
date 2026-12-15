@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.voicejournal.domain.model.AudioFormat
 import dev.voicejournal.domain.model.InsightDateRangeMode
+import dev.voicejournal.domain.model.JournalFeedStyle
 import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.ui.designsystem.theme.AppTheme
@@ -78,6 +79,27 @@ fun GeneralSettingsScreen(
                 }
             },
             modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "app_theme")
+        )
+
+        // Journal Feed Layout
+        val feedStyleSubtitle = when (uiState.journalFeedStyle) {
+            JournalFeedStyle.EDITORIAL -> "Timeline sections with clean dividers"
+            JournalFeedStyle.CLASSIC -> "Classic bordered cards without date sections"
+        }
+        SettingSegmentedRow(
+            title = "Journal feed layout",
+            subtitle = feedStyleSubtitle,
+            icon = Icons.Default.Menu,
+            options = listOf(JournalFeedStyle.EDITORIAL, JournalFeedStyle.CLASSIC),
+            selectedOption = uiState.journalFeedStyle,
+            onOptionSelected = { viewModel.setJournalFeedStyle(it) },
+            optionLabel = { style ->
+                when (style) {
+                    JournalFeedStyle.EDITORIAL -> "Editorial"
+                    JournalFeedStyle.CLASSIC -> "Classic"
+                }
+            },
+            modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "journal_feed_style")
         )
 
         // Navigation Bar

@@ -17,6 +17,9 @@ class SettingsViewModelTest {
         val themeResults = SettingRegistry.search("Theme")
         assertTrue(themeResults.any { it.id == "app_theme" })
 
+        val layoutResults = SettingRegistry.search("Classic")
+        assertTrue(layoutResults.any { it.id == "journal_feed_style" })
+
         val formatResults = SettingRegistry.search("WAV")
         assertTrue(formatResults.any { it.id == "audio_format" })
 
