@@ -29,6 +29,8 @@ import dev.voicejournal.domain.model.AudioFormat
 import dev.voicejournal.domain.model.AudioTrack
 import dev.voicejournal.domain.model.InsightDateRangeMode
 import dev.voicejournal.domain.model.StartOfWeek
+import dev.voicejournal.domain.model.Tag
+import dev.voicejournal.domain.model.TagType
 import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.transcription.model.IndicConformerVariant
 import dev.voicejournal.transcription.model.SttModelSpec
@@ -155,12 +157,25 @@ class BackupRestorer(
                 database.journalEntryDao().deleteAllCrossRefs()
 
                 val tagIdMap = mutableMapOf<String, Long>()
+                val canonicalTagIdMap = mutableMapOf<Pair<String, String>, Long>()
                 tags.forEach { bTag ->
-                    val tagTypeStr = bTag.type.uppercase(Locale.ROOT)
-                    val newEntity = TagEntity(name = bTag.name, type = tagTypeStr, uuid = bTag.uuid)
-                    val tagId = database.tagDao().insertTag(newEntity)
-                    tagIdMap[bTag.uuid] = tagId
-                    tagsCount++
+                    val tagType = try {
+                        TagType.valueOf(bTag.type.uppercase(Locale.ROOT))
+                    } catch (_: Exception) {
+                        TagType.TOPIC
+                    }
+                    val canonicalName = Tag.canonicalName(bTag.name, tagType).ifEmpty { bTag.name.trim() }
+                    val key = canonicalName.lowercase(Locale.ROOT) to tagType.name
+                    val existingId = canonicalTagIdMap[key]
+                    if (existingId != null) {
+                        tagIdMap[bTag.uuid] = existingId
+                    } else {
+                        val newEntity = TagEntity(name = canonicalName, type = tagType.name, uuid = bTag.uuid)
+                        val tagId = database.tagDao().insertTag(newEntity)
+                        tagIdMap[bTag.uuid] = tagId
+                        canonicalTagIdMap[key] = tagId
+                        tagsCount++
+                    }
                 }
 
                 entries.forEach { bEntry ->

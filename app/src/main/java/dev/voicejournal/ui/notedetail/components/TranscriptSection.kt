@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -115,7 +116,8 @@ fun TranscriptSection(
     isExpanded: Boolean,
     isTranscribing: Boolean,
     isTranscriptionFailed: Boolean,
-    onRegenerateClick: (() -> Unit)? = null
+    onRegenerateClick: (() -> Unit)? = null,
+    onCancelClick: (() -> Unit)? = null
 ) {
     val colors = AppTheme.colors
 
@@ -136,8 +138,8 @@ fun TranscriptSection(
                 .background(colors.surfaceVariant, RoundedCornerShape(Radius.RadiusLg))
                 .padding(Spacing.SpaceLg)
         ) {
-            // Top action bar: "Failed in between" (left) & "Regenerate transcript" (right)
-            if (onRegenerateClick != null || isTranscriptionFailed) {
+            // Top action bar: "Failed in between" (left) & "Cancel" / "Regenerate transcript" (right)
+            if (onRegenerateClick != null || isTranscriptionFailed || (isTranscribing && onCancelClick != null)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -145,37 +147,64 @@ fun TranscriptSection(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isTranscribing) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    } else if (isTranscriptionFailed) {
+                    if (!isTranscribing && isTranscriptionFailed) {
                         Text(
                             text = if (transcript.isNullOrEmpty()) "Unable to transcribe with active model" else "Failed in between",
                             color = colors.error,
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                     } else {
                         Spacer(modifier = Modifier.weight(1f))
                     }
 
-                    if (onRegenerateClick != null) {
-                        TextButton(
-                            onClick = onRegenerateClick,
-                            contentPadding = PaddingValues(horizontal = Spacing.SpaceX2s, vertical = Spacing.SpaceX3s)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Regenerate",
-                                tint = colors.primary,
-                                modifier = Modifier.size(IconSize.IconXs)
-                            )
-                            Spacer(modifier = Modifier.width(Spacing.SpaceX2s))
-                            Text(
-                                text = "Regenerate transcript",
-                                color = colors.primary,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)
+                    ) {
+                        if (isTranscribing && onCancelClick != null) {
+                            TextButton(
+                                onClick = onCancelClick,
+                                contentPadding = PaddingValues(horizontal = Spacing.SpaceX2s, vertical = Spacing.SpaceX3s)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Cancel transcription",
+                                    tint = colors.error,
+                                    modifier = Modifier.size(IconSize.IconXs)
+                                )
+                                Spacer(modifier = Modifier.width(Spacing.SpaceX2s))
+                                Text(
+                                    text = "Cancel",
+                                    color = colors.error,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        if (onRegenerateClick != null) {
+                            val actionColor = if (isTranscribing) colors.primary.copy(alpha = 0.45f) else colors.primary
+                            TextButton(
+                                onClick = onRegenerateClick,
+                                enabled = !isTranscribing,
+                                contentPadding = PaddingValues(horizontal = Spacing.SpaceX2s, vertical = Spacing.SpaceX3s)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Regenerate",
+                                    tint = actionColor,
+                                    modifier = Modifier.size(IconSize.IconXs)
+                                )
+                                Spacer(modifier = Modifier.width(Spacing.SpaceX2s))
+                                Text(
+                                    text = "Regenerate transcript",
+                                    color = actionColor,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 }

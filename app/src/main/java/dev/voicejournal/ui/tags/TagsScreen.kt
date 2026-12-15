@@ -18,8 +18,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -28,9 +26,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
-import dev.voicejournal.domain.model.LocalNavigationBarConfig
 import dev.voicejournal.domain.model.TagType
-import dev.voicejournal.ui.designsystem.motion.NavigationMotion
 import dev.voicejournal.ui.components.getGridViewIcon
 import dev.voicejournal.ui.components.getListViewIcon
 import dev.voicejournal.ui.designsystem.components.SearchBar
@@ -40,9 +36,7 @@ import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
 import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
 import dev.voicejournal.ui.folders.components.FolderNoteCard
 import dev.voicejournal.ui.journal.components.LightboxDialog
-import dev.voicejournal.ui.navigation.BottomNavHostOverlay
 import dev.voicejournal.ui.navigation.Screen
-import dev.voicejournal.ui.navigation.rememberBottomNavScrollState
 import dev.voicejournal.ui.tags.components.CategoryFolderCard
 import dev.voicejournal.ui.tags.components.TagCardGrid
 import dev.voicejournal.ui.tags.components.TagCardList
@@ -75,47 +69,43 @@ fun TagsScreen(
 
     val selectedCategory = uiState.selectedCategory
     val selectedTag = uiState.selectedTag
-    val context = LocalContext.current
-    val navConfig = LocalNavigationBarConfig.current
-    val isReducedMotion = remember(context) { NavigationMotion.isReducedMotion(context) }
-    val bottomNavScrollState = rememberBottomNavScrollState(
-        disableAutoHide = navConfig.disableAutoHide || isSearchVisible,
-        isReducedMotion = isReducedMotion
-    )
+    val bottomContentClearance = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+        if (selectedCategory != null) 88.dp else 16.dp
 
-    BottomNavHostOverlay(
-        navController = navController,
-        scrollState = bottomNavScrollState,
+    Scaffold(
+        containerColor = colors.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
             if (selectedCategory != null) {
-                AppFab(
-                    onClick = {
-                        if (selectedTag != null) {
-                            navController.navigate(
-                                Screen.NoteDetail.createRoute(
-                                    entryId = -1L,
-                                    initialTag = selectedTag.name,
-                                    initialTagType = selectedTag.type.name
+                Box(modifier = Modifier.navigationBarsPadding()) {
+                    AppFab(
+                        onClick = {
+                            if (selectedTag != null) {
+                                navController.navigate(
+                                    Screen.NoteDetail.createRoute(
+                                        entryId = -1L,
+                                        initialTag = selectedTag.name,
+                                        initialTagType = selectedTag.type.name
+                                    )
                                 )
-                            )
-                        } else {
-                            viewModel.setCreateTagDialogOpen(true)
+                            } else {
+                                viewModel.setCreateTagDialogOpen(true)
+                            }
                         }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = if (selectedTag == null) "New Tag" else "New Note"
+                        )
                     }
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = if (selectedTag == null) "New Tag" else "New Note"
-                    )
                 }
             }
         }
-    ) { bottomContentClearance ->
+    ) { _ ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(colors.background)
-                .nestedScroll(bottomNavScrollState.nestedScrollConnection)
         ) {
             Surface(
                 color = colors.background,
@@ -359,7 +349,8 @@ fun TagsScreen(
                                     tagItem = item,
                                     onClick = { viewModel.selectTag(item.tag) },
                                     onRename = { viewModel.setTagToRename(item.tag) },
-                                    onMerge = { viewModel.setTagToMerge(item.tag) }
+                                    onMerge = { viewModel.setTagToMerge(item.tag) },
+                                    onDelete = { viewModel.setTagToDelete(item) }
                                 )
                             }
                         }
@@ -374,7 +365,8 @@ fun TagsScreen(
                                     tagItem = item,
                                     onClick = { viewModel.selectTag(item.tag) },
                                     onRename = { viewModel.setTagToRename(item.tag) },
-                                    onMerge = { viewModel.setTagToMerge(item.tag) }
+                                    onMerge = { viewModel.setTagToMerge(item.tag) },
+                                    onDelete = { viewModel.setTagToDelete(item) }
                                 )
                             }
                         }
@@ -503,6 +495,20 @@ fun TagsScreen(
             targetCandidates = targetCandidates,
             onDismiss = { viewModel.setTagToMerge(null) },
             onConfirm = { targetTag -> viewModel.mergeTags(tagToMerge, targetTag) }
+        )
+    }
+
+    // Delete Tag Dialog
+    val tagToDelete = uiState.tagToDelete
+    if (tagToDelete != null) {
+        val itemLabel = if (tagToDelete.tag.type == TagType.PERSON) "Person" else "Topic"
+        dev.voicejournal.ui.components.DeleteTagOrFolderDialog(
+            itemLabel = itemLabel,
+            itemName = tagToDelete.tag.name,
+            noteCount = tagToDelete.noteCount,
+            onDeleteTagOnly = { viewModel.deleteTagOnly(tagToDelete.tag) },
+            onDeleteTagAndNotes = { viewModel.deleteTagAndNotes(tagToDelete.tag) },
+            onDismiss = { viewModel.setTagToDelete(null) }
         )
     }
 

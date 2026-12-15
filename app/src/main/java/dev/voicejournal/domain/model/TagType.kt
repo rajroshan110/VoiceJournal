@@ -4,6 +4,5 @@ enum class TagType {
     TOPIC,
     PERSON,
     MOOD,
-    THING,
     FOLDER
 }

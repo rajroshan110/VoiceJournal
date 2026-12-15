@@ -26,6 +26,7 @@ data class TagsUiState(
     val isCreateTagDialogOpen: Boolean = false,
     val tagToRename: Tag? = null,
     val tagToMerge: Tag? = null,
+    val tagToDelete: TagItem? = null,
     val timeFormat: TimeFormat = TimeFormat.SYSTEM_DEFAULT,
     val isTopicsEnabled: Boolean = true,
     val isPeopleEnabled: Boolean = true
@@ -247,6 +248,30 @@ class TagsViewModel @Inject constructor(
 
     fun setTagToMerge(tag: Tag?) {
         _uiState.update { it.copy(tagToMerge = tag) }
+    }
+
+    fun setTagToDelete(tagItem: TagItem?) {
+        _uiState.update { it.copy(tagToDelete = tagItem) }
+    }
+
+    fun deleteTagOnly(tag: Tag) {
+        viewModelScope.launch {
+            repository.deleteTagEverywhere(tag)
+            if (_uiState.value.selectedTag?.id == tag.id) {
+                _uiState.update { it.copy(selectedTag = null, notesInSelectedTag = emptyList()) }
+            }
+            setTagToDelete(null)
+        }
+    }
+
+    fun deleteTagAndNotes(tag: Tag) {
+        viewModelScope.launch {
+            repository.deleteTagAndNotes(tag)
+            if (_uiState.value.selectedTag?.id == tag.id) {
+                _uiState.update { it.copy(selectedTag = null, notesInSelectedTag = emptyList()) }
+            }
+            setTagToDelete(null)
+        }
     }
 
     fun renameTag(tag: Tag, newName: String) {

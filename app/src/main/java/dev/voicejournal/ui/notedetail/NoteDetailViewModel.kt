@@ -230,6 +230,9 @@ class NoteDetailViewModel internal constructor(
     private var loadedEntryId: Long? = null
     private var loadJob: Job? = null
     private var playbackPrepJob: Job? = null
+    private var transcriptionJob: Job? = null
+    private var activeTranscriptionSessionId: Long = 0L
+    private var latestPartialTranscriptInSession: String? = null
 
     init {
         viewModelScope.launch {
@@ -1072,11 +1075,69 @@ class NoteDetailViewModel internal constructor(
         )
     }
 
+    fun cancelTranscriptionForTrack(trackId: String) {
+        val state = _uiState.value
+        if (!state.isTranscribing || state.transcribingTrackId != trackId) return
+
+        val partialText = latestPartialTranscriptInSession?.trim()?.takeIf { it.isNotEmpty() }
+        activeTranscriptionSessionId++
+        latestPartialTranscriptInSession = null
+        transcriptionJob?.cancel()
+        transcriptionJob = null
+
+        val activeModel = state.selectedModelSpec
+        val activeVariant = if (activeModel == SttModelSpec.INDIC_CONFORMER) {
+            state.selectedIndicVariant
+        } else {
+            null
+        }
+        val modelLabel = if (activeVariant != null) {
+            "${activeModel.displayName} (${activeVariant.displayName})"
+        } else {
+            activeModel.displayName
+        }
+        val langCode = activeVariant?.code ?: if (activeModel == SttModelSpec.HINGLISH_SWIFT) "hi" else "auto"
+
+        val updatedTracks = state.audioTracks.map { t ->
+            if (t.id != trackId) {
+                t
+            } else if (partialText != null) {
+                t.copy(
+                    transcript = partialText,
+                    transcriptCreatedAt = System.currentTimeMillis(),
+                    transcriptModel = modelLabel,
+                    transcriptLanguage = langCode,
+                    transcriptVersion = activeModel.version,
+                    isTranscriptionFailed = false
+                )
+            } else {
+                t.copy(isTranscriptionFailed = false)
+            }
+        }
+        val finalTrackTranscript = updatedTracks.firstOrNull { it.id == trackId }?.transcript
+        _uiState.value = state.copy(
+            audioTracks = updatedTracks,
+            isTranscribing = false,
+            transcribingTrackId = null,
+            expandedTrackId = if (!finalTrackTranscript.isNullOrEmpty()) trackId else null
+        )
+        if (partialText != null) {
+            updateUnsavedChangesState()
+            if (_uiState.value.entryId > 0) {
+                saveCurrentEntryStateSilently()
+            }
+        }
+    }
+
     private fun startTranscriptionForTrack(track: AudioTrack) {
         val totalPipelineStart = System.currentTimeMillis()
         Log.i("SttProfile", "=== [Pipeline Profiler] Starting Transcription User Request ===")
 
-        viewModelScope.launch {
+        transcriptionJob?.cancel()
+        val sessionId = ++activeTranscriptionSessionId
+        latestPartialTranscriptInSession = null
+
+        transcriptionJob = viewModelScope.launch {
             val initialTracks = _uiState.value.audioTracks.map { t ->
                 if (t.id == track.id) t.copy(isTranscriptionFailed = false) else t
             }
@@ -1092,12 +1153,14 @@ class NoteDetailViewModel internal constructor(
                 val resolvedFile = AudioFileResolver.resolveAudioFile(context, rawPath)
 
                 if (resolvedFile == null || !resolvedFile.exists() || resolvedFile.length() == 0L) {
-                    _uiState.value = _uiState.value.copy(
-                        isTranscribing = false,
-                        transcribingTrackId = null,
-                        errorTitle = "Transcription Failed",
-                        errorMessage = "Audio file could not be accessed or contains no data."
-                    )
+                    if (sessionId == activeTranscriptionSessionId) {
+                        _uiState.value = _uiState.value.copy(
+                            isTranscribing = false,
+                            transcribingTrackId = null,
+                            errorTitle = "Transcription Failed",
+                            errorMessage = "Audio file could not be accessed or contains no data."
+                        )
+                    }
                     return@launch
                 }
 
@@ -1105,6 +1168,10 @@ class NoteDetailViewModel internal constructor(
                     audioFile = resolvedFile,
                     language = "auto",
                     onPartialResult = { liveText ->
+                        if (sessionId != activeTranscriptionSessionId || _uiState.value.transcribingTrackId != track.id) {
+                            return@generateTranscriptUseCase
+                        }
+                        latestPartialTranscriptInSession = liveText
                         val updatedTracks = _uiState.value.audioTracks.map { t ->
                             if (t.id == track.id) {
                                 t.copy(transcript = liveText, isTranscriptionFailed = false)
@@ -1113,7 +1180,9 @@ class NoteDetailViewModel internal constructor(
                         _uiState.value = _uiState.value.copy(audioTracks = updatedTracks)
                     }
                 )
+                if (sessionId != activeTranscriptionSessionId) return@launch
                 result.onSuccess { transcriptRes ->
+                    latestPartialTranscriptInSession = null
                     val updatedTracks = _uiState.value.audioTracks.map { t ->
                         if (t.id == track.id) {
                             t.copy(
@@ -1142,12 +1211,16 @@ class NoteDetailViewModel internal constructor(
                         saveCurrentEntryStateSilently()
                     }
                 }.onFailure { err ->
-                    handleTrackTranscriptionFailure(track.id, err)
+                    if (sessionId == activeTranscriptionSessionId) {
+                        handleTrackTranscriptionFailure(track.id, err)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                handleTrackTranscriptionFailure(track.id, t)
+                if (sessionId == activeTranscriptionSessionId) {
+                    handleTrackTranscriptionFailure(track.id, t)
+                }
             }
         }
     }

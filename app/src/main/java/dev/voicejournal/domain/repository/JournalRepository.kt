@@ -42,6 +42,8 @@ interface JournalRepository {
     suspend fun renameTag(tagId: Long, newName: String, type: TagType)
     suspend fun mergeTags(sourceTagId: Long, targetTagId: Long)
     suspend fun deleteTag(id: Long)
+    suspend fun deleteTagEverywhere(tag: Tag)
+    suspend fun deleteTagAndNotes(tag: Tag)
     
     val audioFormat: Flow<AudioFormat>
     val sttModel: Flow<String>

@@ -40,7 +40,7 @@ fun TagChip(
         TagType.TOPIC -> "🏷️ "
         TagType.PERSON -> "👤 "
         TagType.MOOD -> "😌 "
-        TagType.THING, TagType.FOLDER -> "📁 "
+        TagType.FOLDER -> "📁 "
     }
     val chipShape = RoundedCornerShape(Radius.RadiusPill)
 

@@ -495,7 +495,7 @@ fun NoteDetailScreen(
                             when (tag.type) {
                                 TagType.TOPIC -> uiState.isTopicsEnabled
                                 TagType.PERSON -> uiState.isPeopleEnabled
-                                TagType.FOLDER, TagType.THING -> uiState.isFolderEnabled
+                                TagType.FOLDER -> uiState.isFolderEnabled
                                 TagType.MOOD -> uiState.isMoodEnabled
                             }
                         }
@@ -744,7 +744,16 @@ fun NoteDetailScreen(
                                     } else {
                                         viewModel.regenerateTranscriptForTrack(track)
                                     }
-                                }
+                                },
+                                onCancelClick = if (isTrackTranscribing) {
+                                    {
+                                        if (trackSelectionState.isSelectionMode) {
+                                            viewModel.toggleTrackSelection(track.id)
+                                        } else {
+                                            viewModel.cancelTranscriptionForTrack(track.id)
+                                        }
+                                    }
+                                } else null
                             )
                         }
                     }

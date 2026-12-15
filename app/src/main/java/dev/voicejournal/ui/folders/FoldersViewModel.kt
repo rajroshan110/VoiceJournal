@@ -31,6 +31,7 @@ data class FoldersUiState(
     val isCreateFolderDialogOpen: Boolean = false,
     val folderToRename: Tag? = null,
     val folderToMerge: Tag? = null,
+    val folderToDelete: FolderItem? = null,
     val timeFormat: TimeFormat = TimeFormat.SYSTEM_DEFAULT
 )
 
@@ -90,7 +91,7 @@ class FoldersViewModel @Inject constructor(
         val folderItems = allFolderTagsByName.map { folderTag ->
             val matchingEntries = allEntries.filter { entry ->
                 entry.tags.any {
-                    (it.type == TagType.FOLDER || it.type == TagType.THING) &&
+                    it.type == TagType.FOLDER &&
                             it.name.equals(folderTag.name, ignoreCase = true)
                 }
             }
@@ -120,7 +121,7 @@ class FoldersViewModel @Inject constructor(
         val updatedNotesInSelected = if (currentSelected != null) {
             allEntries.filter { entry ->
                 entry.tags.any {
-                    (it.type == TagType.FOLDER || it.type == TagType.THING) &&
+                    it.type == TagType.FOLDER &&
                             it.name.equals(currentSelected.name, ignoreCase = true)
                 }
             }
@@ -141,7 +142,7 @@ class FoldersViewModel @Inject constructor(
         val notes = if (folderTag != null) {
             allEntries.filter { entry ->
                 entry.tags.any {
-                    (it.type == TagType.FOLDER || it.type == TagType.THING) &&
+                    it.type == TagType.FOLDER &&
                             it.name.equals(folderTag.name, ignoreCase = true)
                 }
             }
@@ -184,6 +185,30 @@ class FoldersViewModel @Inject constructor(
 
     fun setFolderToMerge(tag: Tag?) {
         _uiState.update { it.copy(folderToMerge = tag) }
+    }
+
+    fun setFolderToDelete(folderItem: FolderItem?) {
+        _uiState.update { it.copy(folderToDelete = folderItem) }
+    }
+
+    fun deleteFolderOnly(tag: Tag) {
+        viewModelScope.launch {
+            repository.deleteTagEverywhere(tag)
+            if (_uiState.value.selectedFolder?.id == tag.id) {
+                _uiState.update { it.copy(selectedFolder = null, notesInSelectedFolder = emptyList()) }
+            }
+            setFolderToDelete(null)
+        }
+    }
+
+    fun deleteFolderAndNotes(tag: Tag) {
+        viewModelScope.launch {
+            repository.deleteTagAndNotes(tag)
+            if (_uiState.value.selectedFolder?.id == tag.id) {
+                _uiState.update { it.copy(selectedFolder = null, notesInSelectedFolder = emptyList()) }
+            }
+            setFolderToDelete(null)
+        }
     }
 
     fun renameFolder(tag: Tag, newName: String) {

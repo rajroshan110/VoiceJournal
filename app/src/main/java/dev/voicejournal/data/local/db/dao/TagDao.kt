@@ -25,8 +25,14 @@ interface TagDao {
     @Query("SELECT * FROM tags WHERE (LOWER(name) = LOWER(:name) OR LOWER(name) = LOWER(:cleanName)) AND type = :type")
     suspend fun getTagsByNameAndType(name: String, cleanName: String, type: String): List<TagEntity>
 
+    @Query("SELECT * FROM tags WHERE type IN (:types)")
+    suspend fun getTagsByTypesSync(types: List<String>): List<TagEntity>
+
     @Query("DELETE FROM tags WHERE id = :id")
     suspend fun deleteTagInternal(id: Long)
+
+    @Query("DELETE FROM tags WHERE id IN (:ids)")
+    suspend fun deleteTagsByIds(ids: List<Long>)
 
     @Query("DELETE FROM tags")
     suspend fun deleteAllTags()
@@ -39,6 +45,9 @@ interface TagDao {
 
     @Query("DELETE FROM entry_tag_cross_ref WHERE tagId = :sourceTagId")
     suspend fun deleteTagCrossRefsByTagId(sourceTagId: Long)
+
+    @Query("DELETE FROM entry_tag_cross_ref WHERE tagId IN (:tagIds)")
+    suspend fun deleteTagCrossRefsByTagIds(tagIds: List<Long>)
 
     @Transaction
     suspend fun mergeTags(sourceTagId: Long, targetTagId: Long) {

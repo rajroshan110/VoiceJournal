@@ -865,19 +865,19 @@ fun JournalScreen(
                 val appliedFolder = remember(selectedEntries) {
                     if (selectedEntries.isNotEmpty()) {
                         val firstFolders = selectedEntries.first().tags
-                            .filter { it.type == TagType.FOLDER || it.type == TagType.THING }
+                            .filter { it.type == TagType.FOLDER }
                             .map { it.name.trim().trimStart('#', '@').trim() }
                             .filter { it.isNotBlank() }
                             .distinctBy { it.lowercase() }
                         val commonFolders = selectedEntries.drop(1).fold(firstFolders) { acc, entry ->
                             val entryFolders = entry.tags
-                                .filter { it.type == TagType.FOLDER || it.type == TagType.THING }
+                                .filter { it.type == TagType.FOLDER }
                                 .map { it.name.trim().trimStart('#', '@').trim() }
                             acc.filter { folder -> entryFolders.any { it.equals(folder, ignoreCase = true) } }
                         }
                         commonFolders.firstOrNull()
                             ?: selectedEntries.flatMap { it.tags }
-                                .firstOrNull { it.type == TagType.FOLDER || it.type == TagType.THING }
+                                .firstOrNull { it.type == TagType.FOLDER }
                                 ?.name?.trim()?.trimStart('#', '@')?.trim()
                     } else null
                 }
@@ -901,7 +901,7 @@ fun JournalScreen(
                     isFolderEnabled = uiState.isFolderEnabled,
                     isTopicsEnabled = uiState.isTopicsEnabled,
                     isPeopleEnabled = uiState.isPeopleEnabled,
-                    availableFolders = uiState.availableTags.filter { it.type == TagType.FOLDER || it.type == TagType.THING }.map { it.name.trim().trimStart('#', '@').trim() }.filter { it.isNotBlank() }.distinctBy { it.lowercase() },
+                    availableFolders = uiState.availableTags.filter { it.type == TagType.FOLDER }.map { it.name.trim().trimStart('#', '@').trim() }.filter { it.isNotBlank() }.distinctBy { it.lowercase() },
                     availableTags = uiState.availableTags.filter { it.type == TagType.TOPIC },
                     availablePeople = uiState.availablePeople,
                     appliedFolder = appliedFolder,
