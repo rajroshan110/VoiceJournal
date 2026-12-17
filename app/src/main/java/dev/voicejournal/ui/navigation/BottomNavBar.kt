@@ -354,7 +354,7 @@ fun BottomNavBar(
     val glassTintBase = if (colors.isLight) {
         lerp(Color.White, colors.secondaryBackground, 0.30f)
     } else {
-        Color(0xFF161618)
+        colors.secondaryBackground
     }
     val hazeState = LocalHazeState.current
     val useRealBlur = hazeState != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S

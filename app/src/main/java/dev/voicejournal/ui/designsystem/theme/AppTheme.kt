@@ -46,6 +46,8 @@ fun VoiceTheme(
         AppThemeMode.SYSTEM -> if (isSystemDark) DarkColors else LightPremiumColors
         AppThemeMode.DARK -> DarkColors
         AppThemeMode.LIGHT_PREMIUM -> LightPremiumColors
+        AppThemeMode.NOCTURNE_STUDIO -> NocturneStudioColors
+        AppThemeMode.MORNING_ALABASTER -> MorningAlabasterColors
     }
 
     val colorScheme = if (appColors.isLight) {

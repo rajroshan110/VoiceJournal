@@ -32,8 +32,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.voicejournal.ui.designsystem.components.SearchBar
-import dev.voicejournal.ui.designsystem.components.menus.AppDropdownMenu
-import dev.voicejournal.ui.designsystem.components.menus.AppDropdownMenuItem
 import dev.voicejournal.ui.designsystem.tokens.ComponentDimens
 import dev.voicejournal.ui.designsystem.tokens.IconSize
 import dev.voicejournal.ui.designsystem.tokens.Radius
@@ -42,42 +40,25 @@ import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.theme.tabularNumbers
 
-enum class SortOption(val label: String) {
-    CREATED_DESC("Created Date (Newest First)"),
-    CREATED_ASC("Created Date (Oldest First)"),
-    MODIFIED_DESC("Modified Date (Newest First)"),
-    MODIFIED_ASC("Modified Date (Oldest First)")
+enum class SortGroup(val label: String) {
+    DATE("Date"),
+    RECORDING("Recording"),
+    TITLE("Title")
 }
 
-private fun getSortIcon(tintColor: Color): ImageVector {
-    return ImageVector.Builder(
-        name = "Sort",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f
-    ).apply {
-        path(fill = SolidColor(tintColor)) {
-            moveTo(3f, 18f)
-            horizontalLineToRelative(6f)
-            verticalLineToRelative(-2f)
-            horizontalLineTo(3f)
-            verticalLineToRelative(2f)
-            close()
-            moveTo(3f, 6f)
-            verticalLineToRelative(2f)
-            horizontalLineToRelative(18f)
-            verticalLineTo(6f)
-            horizontalLineTo(3f)
-            close()
-            moveTo(3f, 13f)
-            horizontalLineToRelative(12f)
-            verticalLineToRelative(-2f)
-            horizontalLineTo(3f)
-            verticalLineToRelative(2f)
-            close()
-        }
-    }.build()
+enum class SortOption(
+    val label: String,
+    val shortLabel: String,
+    val group: SortGroup
+) {
+    MODIFIED_DESC("Modified Date (Newest First)", "Modified ↓", SortGroup.DATE),
+    MODIFIED_ASC("Modified Date (Oldest First)", "Modified ↑", SortGroup.DATE),
+    CREATED_DESC("Created Date (Newest First)", "Created ↓", SortGroup.DATE),
+    CREATED_ASC("Created Date (Oldest First)", "Created ↑", SortGroup.DATE),
+    DURATION_DESC("Duration (Longest First)", "Longest", SortGroup.RECORDING),
+    DURATION_ASC("Duration (Shortest First)", "Shortest", SortGroup.RECORDING),
+    TITLE_ASC("Title (A → Z)", "A–Z", SortGroup.TITLE),
+    TITLE_DESC("Title (Z → A)", "Z–A", SortGroup.TITLE)
 }
 
 internal fun getPinIcon(tintColor: Color, filled: Boolean = true): ImageVector {
@@ -187,10 +168,8 @@ private fun getFilterListIcon(tintColor: Color): ImageVector {
 fun JournalHeader(
     isSearchActive: Boolean,
     searchQuery: String,
-    currentSortOption: SortOption,
     onSearchToggle: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
-    onSortOptionSelect: (SortOption) -> Unit,
     onSettingsClick: () -> Unit,
     onMenuClick: () -> Unit = {},
     hasFilterBar: Boolean = false,
@@ -212,7 +191,6 @@ fun JournalHeader(
     modifier: Modifier = Modifier
 ) {
     val colors = AppTheme.colors
-    var sortMenuExpanded by rememberSaveable { mutableStateOf(false) }
 
     Surface(
         color = colors.background,
@@ -220,11 +198,12 @@ fun JournalHeader(
             .fillMaxWidth()
             .statusBarsPadding()
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = Spacing.SpaceXs, vertical = Spacing.SpaceX2s),
+                .height(ComponentDimens.JournalTopBarHeight)
+                .padding(horizontal = Spacing.SpaceXs),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -386,36 +365,6 @@ fun JournalHeader(
                             }
                         }
 
-                        // Sort Button
-                        Box {
-                            IconButton(
-                                onClick = { sortMenuExpanded = true },
-                                modifier = Modifier.physicalMinTouchTarget()
-                            ) {
-                                Icon(
-                                    imageVector = getSortIcon(colors.primary),
-                                    contentDescription = "Sort notes",
-                                    tint = colors.primary
-                                )
-                            }
-
-                            AppDropdownMenu(
-                                expanded = sortMenuExpanded,
-                                onDismissRequest = { sortMenuExpanded = false }
-                            ) {
-                                SortOption.values().forEach { option ->
-                                    AppDropdownMenuItem(
-                                        text = option.label,
-                                        isSelected = option == currentSortOption,
-                                        onClick = {
-                                            onSortOptionSelect(option)
-                                            sortMenuExpanded = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
                         // Search Button (next to Settings for easy reach)
                         IconButton(
                             onClick = onSearchToggle,
@@ -444,7 +393,10 @@ fun JournalHeader(
             }
         }
         if (isSearchActive || isSelectionMode) {
-            HorizontalDivider(color = colors.divider)
+            HorizontalDivider(
+                color = colors.divider,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
         }
     }

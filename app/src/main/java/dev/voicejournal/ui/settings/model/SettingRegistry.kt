@@ -24,16 +24,16 @@ object SettingRegistry {
         SearchResultItem(
             id = "app_theme",
             title = "App UI Theme",
-            subtitle = "Switch between Dark Theme and Premium Light Journal palette",
+            subtitle = "Choose System, Light Paper, Dark Charcoal, Morning Alabaster, or Nocturne Studio",
             parentCategory = "General Settings > Appearance",
             targetPreferenceKey = "app_theme",
             targetSubScreen = SettingsSubScreen.GENERAL,
-            keywords = listOf("theme", "dark", "light", "system", "appearance", "palette", "color")
+            keywords = listOf("theme", "dark", "light", "system", "appearance", "palette", "color", "nocturne", "alabaster", "studio", "paper", "charcoal")
         ),
         SearchResultItem(
             id = "journal_feed_style",
             title = "Journal Feed Layout",
-            subtitle = "Switch between Editorial timeline and Classic bordered cards",
+            subtitle = "Switch between Editorial rows and Classic bordered cards",
             parentCategory = "General Settings > Appearance",
             targetPreferenceKey = "journal_feed_style",
             targetSubScreen = SettingsSubScreen.GENERAL,

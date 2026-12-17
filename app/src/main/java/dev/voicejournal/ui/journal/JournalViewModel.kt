@@ -328,11 +328,34 @@ class JournalViewModel internal constructor(
                     matchesQuery && matchesTags && matchesPeople && matchesMoods
                 }
 
-                val baseComparator = when (sort) {
-                    SortOption.CREATED_DESC -> compareByDescending<JournalEntry> { it.createdAt }
-                    SortOption.CREATED_ASC -> compareBy<JournalEntry> { it.createdAt }
-                    SortOption.MODIFIED_DESC -> compareByDescending<JournalEntry> { it.updatedAt }
-                    SortOption.MODIFIED_ASC -> compareBy<JournalEntry> { it.updatedAt }
+                val baseComparator: Comparator<JournalEntry> = when (sort) {
+                    SortOption.CREATED_DESC -> compareByDescending { it.createdAt }
+                    SortOption.CREATED_ASC -> compareBy { it.createdAt }
+                    SortOption.MODIFIED_DESC -> compareByDescending { it.updatedAt }
+                    SortOption.MODIFIED_ASC -> compareBy { it.updatedAt }
+                    SortOption.DURATION_DESC -> compareByDescending<JournalEntry> { it.audioDurationMs }
+                        .thenByDescending { it.updatedAt }
+                    SortOption.DURATION_ASC -> compareBy<JournalEntry> { it.audioDurationMs == 0L }
+                        .thenBy { it.audioDurationMs }
+                        .thenByDescending { it.updatedAt }
+                    SortOption.TITLE_ASC -> compareBy<JournalEntry> {
+                        val key = it.title?.trim()?.takeIf { s -> s.isNotEmpty() }
+                            ?: it.plainUserText?.trim()?.takeIf { s -> s.isNotEmpty() }
+                        key == null
+                    }.thenBy(String.CASE_INSENSITIVE_ORDER) {
+                        it.title?.trim()?.takeIf { s -> s.isNotEmpty() }
+                            ?: it.plainUserText?.trim()?.takeIf { s -> s.isNotEmpty() }
+                            ?: ""
+                    }.thenByDescending { it.createdAt }
+                    SortOption.TITLE_DESC -> compareBy<JournalEntry> {
+                        val key = it.title?.trim()?.takeIf { s -> s.isNotEmpty() }
+                            ?: it.plainUserText?.trim()?.takeIf { s -> s.isNotEmpty() }
+                        key == null
+                    }.thenByDescending(String.CASE_INSENSITIVE_ORDER) {
+                        it.title?.trim()?.takeIf { s -> s.isNotEmpty() }
+                            ?: it.plainUserText?.trim()?.takeIf { s -> s.isNotEmpty() }
+                            ?: ""
+                    }.thenByDescending { it.createdAt }
                 }
                 val sorted = filtered.sortedWith(
                     compareByDescending<JournalEntry> { it.isPinned }.then(baseComparator)

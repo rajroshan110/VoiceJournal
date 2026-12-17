@@ -160,7 +160,7 @@ fun LocalBackupScreen(
                             AppSecondaryOutlinedButton(
                                 onClick = {
                                     dev.voicejournal.ui.util.AppLockStateManager.notifySystemPickerLaunched()
-                                    importLauncher.launch(arrayOf("application/zip"))
+                                    importLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"))
                                 },
                                 modifier = Modifier.weight(1f)
                             ) {

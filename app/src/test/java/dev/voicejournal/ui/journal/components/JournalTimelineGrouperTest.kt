@@ -14,58 +14,68 @@ class JournalTimelineGrouperTest {
 
     private fun entry(
         id: Long,
-        createdDate: LocalDate,
-        updatedDate: LocalDate = createdDate,
+        createdDate: LocalDate = today,
         isPinned: Boolean = false
     ): JournalEntry {
+        val millis = createdDate.atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
         return JournalEntry(
             id = id,
-            createdAt = createdDate.atTime(10, 0).atZone(zone).toInstant().toEpochMilli(),
-            updatedAt = updatedDate.atTime(12, 0).atZone(zone).toInstant().toEpochMilli(),
+            createdAt = millis,
+            updatedAt = millis,
             isPinned = isPinned
         )
     }
 
     @Test
     fun `empty entries returns empty list`() {
-        assertTrue(JournalTimelineGrouper.groupEntries(emptyList(), SortOption.CREATED_DESC, today, zone).isEmpty())
+        assertTrue(JournalTimelineGrouper.groupEntries(emptyList()).isEmpty())
     }
 
     @Test
-    fun `groups pinned first and buckets temporal sections accurately`() {
+    fun `groups pinned entries under Pinned and unpinned entries under All`() {
         val entries = listOf(
             entry(1L, today.minusMonths(2), isPinned = true),
-            entry(2L, today),
-            entry(3L, today.minusDays(1)),
-            entry(4L, today.minusDays(4)),
-            entry(5L, today.minusDays(10)),
-            entry(6L, today.minusMonths(1))
+            entry(2L, today.minusDays(1), isPinned = true),
+            entry(3L, today),
+            entry(4L, today.minusDays(1)),
+            entry(5L, today.minusDays(10))
         )
 
-        val feed = JournalTimelineGrouper.groupEntries(entries, SortOption.CREATED_DESC, today, zone)
+        val feed = JournalTimelineGrouper.groupEntries(entries)
         val headers = feed.filterIsInstance<JournalFeedItem.SectionHeader>().map { it.title to it.count }
 
+        assertEquals(listOf("Pinned" to 2, "All" to 3), headers)
         assertEquals(
-            listOf(
-                "Pinned" to 1,
-                "Today" to 1,
-                "Yesterday" to 1,
-                "This Week" to 1,
-                "Earlier This Month" to 1,
-                "November 2026" to 1
-            ),
-            headers
+            listOf("hdr_Pinned", "entry_1", "entry_2", "hdr_All", "entry_3", "entry_4", "entry_5"),
+            feed.map { it.key }
         )
     }
 
     @Test
-    fun `uses updatedAt when SortOption is MODIFIED_DESC`() {
+    fun `all unpinned entries emit All header`() {
         val entries = listOf(
-            entry(1L, createdDate = today.minusMonths(3), updatedDate = today)
+            entry(1L, today),
+            entry(2L, today.minusDays(1))
         )
 
-        val feed = JournalTimelineGrouper.groupEntries(entries, SortOption.MODIFIED_DESC, today, zone)
-        val header = feed.filterIsInstance<JournalFeedItem.SectionHeader>().single()
-        assertEquals("Today", header.title)
+        val feed = JournalTimelineGrouper.groupEntries(entries)
+        val headers = feed.filterIsInstance<JournalFeedItem.SectionHeader>().map { it.title to it.count }
+
+        assertEquals(listOf("All" to 2), headers)
+        assertEquals(listOf("hdr_All", "entry_1", "entry_2"), feed.map { it.key })
+    }
+
+    @Test
+    fun `all pinned entries emit only Pinned header and entries`() {
+        val entries = listOf(
+            entry(1L, today, isPinned = true),
+            entry(2L, today.minusDays(2), isPinned = true)
+        )
+
+        val feed = JournalTimelineGrouper.groupEntries(entries)
+        val headers = feed.filterIsInstance<JournalFeedItem.SectionHeader>().map { it.title to it.count }
+
+        assertEquals(listOf("Pinned" to 2), headers)
+        assertEquals(listOf("hdr_Pinned", "entry_1", "entry_2"), feed.map { it.key })
     }
 }

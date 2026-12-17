@@ -82,9 +82,9 @@ class BackupDeserializer {
             val obj = array.getJSONObject(i)
 
             val moodObj = obj.optJSONObject("mood")
-            val mood = if (moodObj != null && !moodObj.isNull("emoji")) {
+            val mood = if (moodObj != null && (!moodObj.isNull("emoji") || !moodObj.isNull("level"))) {
                 BackupMood(
-                    emoji = moodObj.optString("emoji").takeIf { it.isNotEmpty() },
+                    emoji = if (moodObj.isNull("emoji")) null else moodObj.optString("emoji").takeIf { it.isNotEmpty() },
                     level = if (moodObj.has("level") && !moodObj.isNull("level")) moodObj.getInt("level") else null,
                     category = if (moodObj.has("category") && !moodObj.isNull("category")) moodObj.getString("category") else null
                 )

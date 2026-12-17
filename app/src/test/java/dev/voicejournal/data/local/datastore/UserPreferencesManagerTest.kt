@@ -72,6 +72,8 @@ class UserPreferencesManagerTest {
         assertEquals("M4A_AAC_128KBPS", AudioFormat.M4A_AAC_128KBPS.name)
         assertEquals("DARK", AppThemeMode.DARK.name)
         assertEquals("LIGHT_PREMIUM", AppThemeMode.LIGHT_PREMIUM.name)
+        assertEquals("NOCTURNE_STUDIO", AppThemeMode.NOCTURNE_STUDIO.name)
+        assertEquals("MORNING_ALABASTER", AppThemeMode.MORNING_ALABASTER.name)
         assertEquals("LAST_DAYS", InsightDateRangeMode.LAST_DAYS.name)
         assertEquals("CURRENT_CALENDAR", InsightDateRangeMode.CURRENT_CALENDAR.name)
         assertEquals("EDITORIAL", JournalFeedStyle.EDITORIAL.name)
