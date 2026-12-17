@@ -224,4 +224,34 @@ class NoteDetailPlaybackIsolationTest {
         advanceUntilIdle()
         assertEquals(0L, vm.uiState.value.displayPositionForTrack("t2"))
     }
+
+    @Test
+    fun `default skip forward and backward use 5 seconds`() = runTest(testDispatcher) {
+        val playbackStateFlow = MutableStateFlow<PlayerState>(PlayerState.Idle)
+        val audioPlayerManager = mockk<AudioPlayerManager>(relaxed = true)
+        every { audioPlayerManager.playbackState } returns playbackStateFlow
+
+        val file = File(tempFolder.root, "skip.m4a").apply { writeBytes(byteArrayOf(1, 2)) }
+        val track = AudioTrack(id = "t1", path = file.absolutePath, durationMs = 30_000L, rawWaveformAmplitudes = List(64) { 40.toByte() })
+        val entry = JournalEntry(id = 1L, audioTracks = listOf(track))
+        val getEntryByIdUseCase = mockk<GetEntryByIdUseCase>(relaxed = true)
+        every { getEntryByIdUseCase.invoke(1L) } returns flowOf(entry)
+
+        val vm = createViewModel(audioPlayerManager, getEntryByIdUseCase)
+        vm.loadEntry(1L)
+        advanceUntilIdle()
+
+        vm.togglePlaybackForTrack(track)
+        advanceUntilIdle()
+        playbackStateFlow.value = PlayerState.Playing(entryId = 1L, currentPosition = 10_000L, totalDuration = 30_000L, audioPath = file.absolutePath)
+        advanceUntilIdle()
+
+        vm.skipTrackForward(track)
+        assertEquals(15_000L, vm.uiState.value.displayPositionForTrack("t1"))
+        verify(exactly = 1) { audioPlayerManager.skipForward(5_000L, 30_000L) }
+
+        vm.skipTrackBackward(track)
+        assertEquals(10_000L, vm.uiState.value.displayPositionForTrack("t1"))
+        verify(exactly = 1) { audioPlayerManager.skipBackward(5_000L) }
+    }
 }

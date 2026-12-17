@@ -229,26 +229,119 @@ fun GeneralSettingsScreen(
             }
         }
 
-        // Journal Feed Layout
-        val feedStyleSubtitle = when (uiState.journalFeedStyle) {
-            JournalFeedStyle.EDITORIAL -> "Clean open rows with dividers"
-            JournalFeedStyle.CLASSIC -> "Classic bordered cards"
+        // Journal Feed Layout (Dropdown selector matching App UI Theme)
+        var feedStyleMenuExpanded by rememberSaveable { mutableStateOf(false) }
+
+        fun feedStyleLabel(style: JournalFeedStyle): String = when (style) {
+            JournalFeedStyle.EDITORIAL -> "Editorial"
+            JournalFeedStyle.CLASSIC -> "Classic"
+            JournalFeedStyle.COMPACT -> "Compact"
         }
-        SettingSegmentedRow(
-            title = "Journal feed layout",
-            subtitle = feedStyleSubtitle,
-            icon = Icons.Default.Menu,
-            options = listOf(JournalFeedStyle.EDITORIAL, JournalFeedStyle.CLASSIC),
-            selectedOption = uiState.journalFeedStyle,
-            onOptionSelected = { viewModel.setJournalFeedStyle(it) },
-            optionLabel = { style ->
-                when (style) {
-                    JournalFeedStyle.EDITORIAL -> "Editorial"
-                    JournalFeedStyle.CLASSIC -> "Classic"
+
+        val feedStyleSubtitle = when (uiState.journalFeedStyle) {
+            JournalFeedStyle.EDITORIAL -> "Editorial · Clean open rows with dividers"
+            JournalFeedStyle.CLASSIC -> "Classic · Bordered entry cards"
+            JournalFeedStyle.COMPACT -> "Compact · Single-line notes with modified age"
+        }
+
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = colors.surface),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .settingHighlight(uiState.highlightedSettingKey == "journal_feed_style")
+                    .clickable { feedStyleMenuExpanded = true }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(colors.secondaryBackground, shape = CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Menu,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(14.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Journal feed layout",
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = feedStyleSubtitle,
+                            color = colors.textSecondary,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = feedStyleLabel(uiState.journalFeedStyle),
+                            color = colors.primary,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Choose journal feed layout",
+                            tint = colors.textSecondary
+                        )
+                    }
                 }
-            },
-            modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "journal_feed_style")
-        )
+            }
+
+            AppDropdownMenu(
+                expanded = feedStyleMenuExpanded,
+                onDismissRequest = { feedStyleMenuExpanded = false }
+            ) {
+                listOf(
+                    JournalFeedStyle.EDITORIAL,
+                    JournalFeedStyle.CLASSIC,
+                    JournalFeedStyle.COMPACT
+                ).forEach { style ->
+                    val isSelected = style == uiState.journalFeedStyle
+                    AppDropdownMenuItem(
+                        text = feedStyleLabel(style),
+                        isSelected = isSelected,
+                        trailingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Selected",
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        } else null,
+                        onClick = {
+                            viewModel.setJournalFeedStyle(style)
+                            feedStyleMenuExpanded = false
+                        }
+                    )
+                }
+            }
+        }
 
         // Navigation Bar
         val navConfig = uiState.navigationBarConfig

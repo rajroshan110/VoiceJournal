@@ -45,6 +45,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import dev.voicejournal.domain.model.AudioTrack
 import dev.voicejournal.domain.model.JournalEntry
+import dev.voicejournal.domain.model.JournalFeedStyle
 import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.ui.designsystem.components.audio.UnifiedAudioPlayerBar
 import dev.voicejournal.ui.designsystem.motion.MotionSpecs
@@ -70,6 +71,7 @@ fun EntryCard(
     isMoodEnabled: Boolean = true,
     isActiveEntry: Boolean = false,
     isClassicCardStyle: Boolean = false,
+    feedStyle: JournalFeedStyle = if (isClassicCardStyle) JournalFeedStyle.CLASSIC else JournalFeedStyle.EDITORIAL,
     onPlayPauseTrackClick: (AudioTrack) -> Unit = {},
     onSeekTrackFraction: (AudioTrack, Float) -> Unit = { _, _ -> },
     onCardClick: () -> Unit,
@@ -91,7 +93,21 @@ fun EntryCard(
         entry.plainUserText?.trim()?.takeIf { it.isNotBlank() }
     }
 
-    if (isClassicCardStyle) {
+    if (feedStyle == JournalFeedStyle.COMPACT) {
+        CompactEntryRow(
+            cleanTitle = cleanTitle,
+            noteContent = noteContent,
+            hasAudio = entry.allAudioTracks.isNotEmpty(),
+            updatedAt = entry.updatedAt,
+            isSelected = isSelected,
+            onClick = onCardClick,
+            onLongClick = onLongClick,
+            modifier = modifier
+        )
+        return
+    }
+
+    if (feedStyle == JournalFeedStyle.CLASSIC) {
         val previewTextToShow: String? = cleanTitle ?: noteContent
         Card(
             modifier = modifier
@@ -265,6 +281,106 @@ fun EntryCard(
                     onSeekTrackFraction = onSeekTrackFraction
                 )
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CompactEntryRow(
+    cleanTitle: String?,
+    noteContent: String?,
+    hasAudio: Boolean,
+    updatedAt: Long,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = AppTheme.colors
+    val rowBgColor by animateColorAsState(
+        targetValue = if (isSelected) colors.primaryContainer.copy(alpha = 0.24f) else Color.Transparent,
+        animationSpec = tween(durationMillis = MotionSpecs.DurationFast),
+        label = "CompactEntryRowColor"
+    )
+    val modifiedAgeText = remember(updatedAt) {
+        TimeFormatter.formatCompactRelativeAge(updatedAt)
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .background(rowBgColor)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+    ) {
+        if (isSelected) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .background(colors.primary)
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = Spacing.SpaceLg, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                if (cleanTitle != null) {
+                    Text(
+                        text = cleanTitle,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (noteContent != null) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = noteContent,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else if (noteContent != null) {
+                    Text(
+                        text = noteContent,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Normal,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else {
+                    Text(
+                        text = if (hasAudio) "Voice note" else "Untitled note",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(Spacing.SpaceMd))
+
+            Text(
+                text = modifiedAgeText,
+                style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                color = colors.textSecondary,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }

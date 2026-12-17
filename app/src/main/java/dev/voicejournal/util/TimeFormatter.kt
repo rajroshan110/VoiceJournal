@@ -36,4 +36,18 @@ object TimeFormatter {
         val timeStr = formatTime(timestamp, timeFormat, context)
         return "$dateStr · $timeStr"
     }
+
+    fun formatCompactRelativeAge(timestamp: Long, nowMs: Long = System.currentTimeMillis()): String {
+        val diffMs = (nowMs - timestamp).coerceAtLeast(0L)
+        val minutes = diffMs / 60_000L
+        if (minutes < 1L) return "now"
+        if (minutes < 60L) return "${minutes}m"
+        val hours = minutes / 60L
+        if (hours < 24L) return "${hours}h"
+        val days = hours / 24L
+        if (days < 7L) return "${days}d"
+        if (days < 30L) return "${days / 7L}w"
+        if (days < 365L) return "${days / 30L}mo"
+        return "${days / 365L}yr"
+    }
 }

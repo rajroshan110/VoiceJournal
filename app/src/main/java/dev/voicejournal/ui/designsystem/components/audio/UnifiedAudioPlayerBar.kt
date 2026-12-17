@@ -53,6 +53,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.voicejournal.ui.designsystem.motion.MotionSpecs
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.theme.tabularNumbers
@@ -88,9 +89,9 @@ private fun getPauseIcon(tintColor: Color): ImageVector {
     }.build()
 }
 
-private fun getReplay10Icon(tintColor: Color): ImageVector {
+private fun getReplay5Icon(tintColor: Color): ImageVector {
     return ImageVector.Builder(
-        name = "Replay10",
+        name = "Replay5",
         defaultWidth = 24.dp,
         defaultHeight = 24.dp,
         viewportWidth = 24f,
@@ -114,9 +115,9 @@ private fun getReplay10Icon(tintColor: Color): ImageVector {
     }.build()
 }
 
-private fun getForward10Icon(tintColor: Color): ImageVector {
+private fun getForward5Icon(tintColor: Color): ImageVector {
     return ImageVector.Builder(
-        name = "Forward10",
+        name = "Forward5",
         defaultWidth = 24.dp,
         defaultHeight = 24.dp,
         viewportWidth = 24f,
@@ -379,9 +380,10 @@ fun UnifiedAudioPlayerBar(
                     ) {
                         if (onSkipBackward != null) {
                             SkipTransportButton(
-                                label = "-10s",
-                                contentDesc = "Rewind 10 seconds",
-                                icon = getReplay10Icon(colors.textPrimary),
+                                secondsLabel = "5",
+                                contentDesc = "Rewind 5 seconds",
+                                icon = getReplay5Icon(colors.textPrimary),
+                                textColor = colors.textPrimary,
                                 enabled = !isAudioError,
                                 onClick = onSkipBackward
                             )
@@ -389,9 +391,10 @@ fun UnifiedAudioPlayerBar(
 
                         if (onSkipForward != null) {
                             SkipTransportButton(
-                                label = "+10s",
-                                contentDesc = "Fast forward 10 seconds",
-                                icon = getForward10Icon(colors.textPrimary),
+                                secondsLabel = "5",
+                                contentDesc = "Fast forward 5 seconds",
+                                icon = getForward5Icon(colors.textPrimary),
+                                textColor = colors.textPrimary,
                                 enabled = !isAudioError,
                                 onClick = onSkipForward
                             )
@@ -510,9 +513,10 @@ private fun PlayPauseCircleButton(
 
 @Composable
 private fun SkipTransportButton(
-    label: String,
+    secondsLabel: String,
     contentDesc: String,
     icon: ImageVector,
+    textColor: Color,
     enabled: Boolean,
     onClick: () -> Unit
 ) {
@@ -527,11 +531,23 @@ private fun SkipTransportButton(
             },
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = Color.Unspecified,
-            modifier = Modifier.size(20.dp)
-        )
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.Unspecified,
+                modifier = Modifier.size(22.dp)
+            )
+            Text(
+                text = secondsLabel,
+                style = MaterialTheme.typography.labelSmall.tabularNumbers().copy(
+                    fontSize = 8.sp,
+                    lineHeight = 9.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = textColor,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+        }
     }
 }

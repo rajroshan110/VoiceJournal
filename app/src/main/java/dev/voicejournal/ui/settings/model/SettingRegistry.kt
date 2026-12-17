@@ -33,11 +33,11 @@ object SettingRegistry {
         SearchResultItem(
             id = "journal_feed_style",
             title = "Journal Feed Layout",
-            subtitle = "Switch between Editorial rows and Classic bordered cards",
+            subtitle = "Switch between Editorial, Classic, and Compact layouts",
             parentCategory = "General Settings > Appearance",
             targetPreferenceKey = "journal_feed_style",
             targetSubScreen = SettingsSubScreen.GENERAL,
-            keywords = listOf("journal", "feed", "layout", "editorial", "classic", "cards", "timeline", "style")
+            keywords = listOf("journal", "feed", "layout", "editorial", "classic", "compact", "cards", "timeline", "style")
         ),
         SearchResultItem(
             id = "audio_format",

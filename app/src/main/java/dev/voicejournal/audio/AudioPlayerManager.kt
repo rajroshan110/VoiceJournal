@@ -114,6 +114,10 @@ class AudioPlayerManager(private val context: Context) {
                 AudioPlaybackService.updateState(context, true, currentTitle, currentEntryId)
             } else {
                 if (player.playbackState == Player.STATE_ENDED || player.playbackState == Player.STATE_IDLE) return
+                if (player.playWhenReady && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                    // Momentary seek/skip re-buffering while playing; keep Playing UI steady
+                    return
+                }
                 _playbackState.value = PlayerState.Paused(currentEntryId, effectivePosition(player), dur, currentAudioPath)
                 progressJob?.cancel()
                 AudioPlaybackService.updateState(context, false, currentTitle, currentEntryId)
@@ -312,7 +316,7 @@ class AudioPlayerManager(private val context: Context) {
         }
     }
 
-    fun skipForward(offsetMs: Long = 10000L, fallbackDurationMs: Long = 0L) {
+    fun skipForward(offsetMs: Long = 5000L, fallbackDurationMs: Long = 0L) {
         exoPlayer?.let { player ->
             val maxDur = player.duration.takeIf { it > 0L }
                 ?: fallbackDurationMs.takeIf { it > 0L }
@@ -323,7 +327,7 @@ class AudioPlayerManager(private val context: Context) {
         }
     }
 
-    fun skipBackward(offsetMs: Long = 10000L) {
+    fun skipBackward(offsetMs: Long = 5000L) {
         exoPlayer?.let { player ->
             val base = effectivePosition(player)
             val target = (base - offsetMs).coerceAtLeast(0L)
@@ -372,7 +376,8 @@ class AudioPlayerManager(private val context: Context) {
         } catch (ignored: Exception) {}
         exoPlayer?.let { player ->
             val safeDur = player.duration.coerceAtLeast(0)
-            if (player.isPlaying) {
+            val keepPlaying = player.isPlaying || (player.playWhenReady && _playbackState.value is PlayerState.Playing)
+            if (keepPlaying) {
                 _playbackState.value = PlayerState.Playing(currentEntryId, clamped, safeDur, currentAudioPath)
             } else if (_playbackState.value !is PlayerState.Error) {
                 _playbackState.value = PlayerState.Paused(currentEntryId, clamped, safeDur, currentAudioPath)

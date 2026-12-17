@@ -867,8 +867,9 @@ fun JournalScreen(
                                         }
                                     }
 
+                                    val feedStyle = uiState.journalFeedStyle
                                     val isSelected = entry.id in selectionState.selectedEntryIds
-                                    val showBottomDivider = !isClassicStyle &&
+                                    val showBottomDivider = feedStyle != JournalFeedStyle.CLASSIC &&
                                         feedItems.getOrNull(index + 1) is JournalFeedItem.EntryItem
 
                                     val activeTrackIdForEntry = if (cardPlaybackState.activeEntryId == entry.id &&
@@ -892,6 +893,7 @@ fun JournalScreen(
                                             isMoodEnabled = uiState.isMoodEnabled,
                                             isActiveEntry = false,
                                             isClassicCardStyle = true,
+                                            feedStyle = feedStyle,
                                             onPlayPauseTrackClick = { track ->
                                                 if (selectionState.isSelectionMode) {
                                                     viewModel.toggleEntrySelection(entry.id)
@@ -932,6 +934,7 @@ fun JournalScreen(
                                                 isMoodEnabled = uiState.isMoodEnabled,
                                                 isActiveEntry = isActiveEntry,
                                                 isClassicCardStyle = false,
+                                                feedStyle = feedStyle,
                                                 onPlayPauseTrackClick = { track ->
                                                     if (selectionState.isSelectionMode) {
                                                         viewModel.toggleEntrySelection(entry.id)

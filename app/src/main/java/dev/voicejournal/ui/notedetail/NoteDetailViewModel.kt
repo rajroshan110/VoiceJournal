@@ -961,7 +961,7 @@ class NoteDetailViewModel internal constructor(
         }
     }
 
-    fun skipTrackBackward(track: AudioTrack, offsetMs: Long = 10_000L) {
+    fun skipTrackBackward(track: AudioTrack, offsetMs: Long = 5_000L) {
         if (_uiState.value.playingTrackId == track.id) {
             audioPlayerManager.skipBackward(offsetMs)
             val updatedPos = (_uiState.value.currentPositionMs - offsetMs).coerceAtLeast(0L)
@@ -974,7 +974,7 @@ class NoteDetailViewModel internal constructor(
         }
     }
 
-    fun skipTrackForward(track: AudioTrack, offsetMs: Long = 10_000L) {
+    fun skipTrackForward(track: AudioTrack, offsetMs: Long = 5_000L) {
         if (_uiState.value.playingTrackId == track.id) {
             val maxDur = track.durationMs.coerceAtLeast(0L)
             audioPlayerManager.skipForward(offsetMs, fallbackDurationMs = maxDur)
