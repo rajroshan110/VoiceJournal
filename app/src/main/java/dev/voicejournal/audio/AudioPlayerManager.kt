@@ -33,6 +33,9 @@ class AudioPlayerManager(private val context: Context) {
     private val _playbackState = MutableStateFlow<PlayerState>(PlayerState.Idle)
     val playbackState: StateFlow<PlayerState> = _playbackState
 
+    private val _playbackSpeed = MutableStateFlow(1.0f)
+    val playbackSpeed: StateFlow<Float> = _playbackSpeed
+
     private var progressJob: Job? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var currentTitle: String = "Voice Note Playback"
@@ -40,6 +43,23 @@ class AudioPlayerManager(private val context: Context) {
         private set
     var currentAudioPath: String? = null
         private set
+
+    @Volatile private var pendingSeekTargetMs: Long? = null
+    @Volatile private var pendingSeekGuardUntilNs: Long = 0L
+
+    private fun isSeekGuardActive(reportedPositionMs: Long): Boolean {
+        val target = pendingSeekTargetMs ?: return false
+        if (System.nanoTime() > pendingSeekGuardUntilNs || kotlin.math.abs(reportedPositionMs - target) <= 350L) {
+            pendingSeekTargetMs = null
+            return false
+        }
+        return true
+    }
+
+    private fun effectivePosition(player: Player): Long {
+        val raw = player.currentPosition
+        return if (isSeekGuardActive(raw)) (pendingSeekTargetMs ?: raw) else raw
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -53,7 +73,7 @@ class AudioPlayerManager(private val context: Context) {
                 Player.STATE_READY -> {
                     if (!player.playWhenReady && !player.isPlaying && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
                         val dur = player.duration.coerceAtLeast(0)
-                        _playbackState.value = PlayerState.Paused(currentEntryId, player.currentPosition, dur, currentAudioPath)
+                        _playbackState.value = PlayerState.Paused(currentEntryId, effectivePosition(player), dur, currentAudioPath)
                         progressJob?.cancel()
                         AudioPlaybackService.updateState(context, false, currentTitle, currentEntryId)
                     } else if (player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
@@ -89,15 +109,24 @@ class AudioPlayerManager(private val context: Context) {
             val player = exoPlayer ?: return
             val dur = player.duration.coerceAtLeast(0)
             if (isPlaying) {
-                _playbackState.value = PlayerState.Playing(currentEntryId, player.currentPosition, dur, currentAudioPath)
+                _playbackState.value = PlayerState.Playing(currentEntryId, effectivePosition(player), dur, currentAudioPath)
                 startProgressTracking()
                 AudioPlaybackService.updateState(context, true, currentTitle, currentEntryId)
             } else {
                 if (player.playbackState == Player.STATE_ENDED || player.playbackState == Player.STATE_IDLE) return
-                _playbackState.value = PlayerState.Paused(currentEntryId, player.currentPosition, dur, currentAudioPath)
+                _playbackState.value = PlayerState.Paused(currentEntryId, effectivePosition(player), dur, currentAudioPath)
                 progressJob?.cancel()
                 AudioPlaybackService.updateState(context, false, currentTitle, currentEntryId)
             }
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int
+        ) {
+            // Media3 fires DISCONTINUITY_REASON_SEEK synchronously before async renderer flush;
+            // keep pendingSeekTargetMs active until player.currentPosition converges or timeout expires.
         }
 
         override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
@@ -161,7 +190,13 @@ class AudioPlayerManager(private val context: Context) {
     val duration: Long
         get() = exoPlayer?.duration?.coerceAtLeast(0) ?: -1L
 
-    fun play(audioPath: String, title: String = "Voice Note Playback", entryId: Long? = null) {
+    fun play(
+        audioPath: String,
+        title: String = "Voice Note Playback",
+        entryId: Long? = null,
+        initialSeekMs: Long = 0L,
+        playbackSpeed: Float = 1.0f
+    ) {
         if (audioPath.isEmpty()) {
             _playbackState.value = PlayerState.Error("Audio path is empty")
             return
@@ -207,9 +242,22 @@ class AudioPlayerManager(private val context: Context) {
         // Start the foreground service notification first
         AudioPlaybackService.start(context, currentTitle, currentEntryId)
 
+        val clampedSpeed = playbackSpeed.coerceIn(0.5f, 3.0f)
+        _playbackSpeed.value = clampedSpeed
+        if (initialSeekMs > 0L) {
+            pendingSeekTargetMs = initialSeekMs
+            pendingSeekGuardUntilNs = System.nanoTime() + 500_000_000L
+        } else {
+            pendingSeekTargetMs = null
+        }
+
         try {
             exoPlayer?.apply {
                 setMediaItem(MediaItem.fromUri(mediaUri))
+                setPlaybackSpeed(clampedSpeed)
+                if (initialSeekMs > 0L) {
+                    seekTo(initialSeekMs)
+                }
                 prepare()
                 playWhenReady = true
             }
@@ -226,13 +274,32 @@ class AudioPlayerManager(private val context: Context) {
             while (isActive) {
                 exoPlayer?.let { player ->
                     val duration = player.duration.coerceAtLeast(0)
-                    if (player.isPlaying) {
-                        _playbackState.value = PlayerState.Playing(currentEntryId, player.currentPosition, duration, currentAudioPath)
+                    val rawPos = player.currentPosition
+                    if (player.isPlaying && !isSeekGuardActive(rawPos)) {
+                        _playbackState.value = PlayerState.Playing(currentEntryId, rawPos, duration, currentAudioPath)
                     }
                 }
-                delay(250)
+                delay(60)
             }
         }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 3.0f)
+        _playbackSpeed.value = clamped
+        try {
+            exoPlayer?.setPlaybackSpeed(clamped)
+        } catch (_: Exception) {}
+    }
+
+    fun cyclePlaybackSpeed(): Float {
+        val next = when (_playbackSpeed.value) {
+            1.0f -> 1.5f
+            1.5f -> 2.0f
+            else -> 1.0f
+        }
+        setPlaybackSpeed(next)
+        return next
     }
 
     fun togglePlayPause() {
@@ -245,16 +312,21 @@ class AudioPlayerManager(private val context: Context) {
         }
     }
 
-    fun skipForward(offsetMs: Long = 10000L) {
+    fun skipForward(offsetMs: Long = 10000L, fallbackDurationMs: Long = 0L) {
         exoPlayer?.let { player ->
-            val target = (player.currentPosition + offsetMs).coerceAtMost(player.duration)
+            val maxDur = player.duration.takeIf { it > 0L }
+                ?: fallbackDurationMs.takeIf { it > 0L }
+                ?: Long.MAX_VALUE
+            val base = effectivePosition(player)
+            val target = (base + offsetMs).coerceAtMost(maxDur)
             seekTo(target)
         }
     }
 
     fun skipBackward(offsetMs: Long = 10000L) {
         exoPlayer?.let { player ->
-            val target = (player.currentPosition - offsetMs).coerceAtLeast(0L)
+            val base = effectivePosition(player)
+            val target = (base - offsetMs).coerceAtLeast(0L)
             seekTo(target)
         }
     }
@@ -265,7 +337,7 @@ class AudioPlayerManager(private val context: Context) {
         } catch (ignored: Exception) {}
         exoPlayer?.let { player ->
             val dur = player.duration.coerceAtLeast(0)
-            _playbackState.value = PlayerState.Paused(currentEntryId, player.currentPosition, dur, currentAudioPath)
+            _playbackState.value = PlayerState.Paused(currentEntryId, effectivePosition(player), dur, currentAudioPath)
         }
         AudioPlaybackService.updateState(context, false, currentTitle, currentEntryId)
     }
@@ -284,22 +356,26 @@ class AudioPlayerManager(private val context: Context) {
                 handlePlaybackSuppression(player.playbackSuppressionReason)
             } else if (player.isPlaying) {
                 val dur = player.duration.coerceAtLeast(0)
-                _playbackState.value = PlayerState.Playing(currentEntryId, player.currentPosition, dur, currentAudioPath)
+                _playbackState.value = PlayerState.Playing(currentEntryId, effectivePosition(player), dur, currentAudioPath)
                 AudioPlaybackService.updateState(context, true, currentTitle, currentEntryId)
             }
         }
     }
 
     fun seekTo(positionMs: Long) {
+        val duration = exoPlayer?.duration?.takeIf { it > 0 } ?: Long.MAX_VALUE
+        val clamped = positionMs.coerceIn(0L, duration)
+        pendingSeekTargetMs = clamped
+        pendingSeekGuardUntilNs = System.nanoTime() + 450_000_000L
         try {
-            exoPlayer?.seekTo(positionMs)
+            exoPlayer?.seekTo(clamped)
         } catch (ignored: Exception) {}
         exoPlayer?.let { player ->
-            val duration = player.duration.coerceAtLeast(0)
+            val safeDur = player.duration.coerceAtLeast(0)
             if (player.isPlaying) {
-                _playbackState.value = PlayerState.Playing(currentEntryId, positionMs, duration, currentAudioPath)
+                _playbackState.value = PlayerState.Playing(currentEntryId, clamped, safeDur, currentAudioPath)
             } else if (_playbackState.value !is PlayerState.Error) {
-                _playbackState.value = PlayerState.Paused(currentEntryId, positionMs, duration, currentAudioPath)
+                _playbackState.value = PlayerState.Paused(currentEntryId, clamped, safeDur, currentAudioPath)
             }
         }
     }
@@ -314,6 +390,9 @@ class AudioPlayerManager(private val context: Context) {
         try {
             exoPlayer?.stop()
         } catch (ignored: Exception) {}
+        pendingSeekTargetMs = null
+        pendingSeekGuardUntilNs = 0L
+        _playbackSpeed.value = 1.0f
         currentAudioPath = null
         _playbackState.value = PlayerState.Idle
         progressJob?.cancel()
@@ -325,6 +404,9 @@ class AudioPlayerManager(private val context: Context) {
             exoPlayer?.release()
         } catch (ignored: Exception) {}
         exoPlayer = null
+        pendingSeekTargetMs = null
+        pendingSeekGuardUntilNs = 0L
+        _playbackSpeed.value = 1.0f
         currentAudioPath = null
         _playbackState.value = PlayerState.Idle
         progressJob?.cancel()

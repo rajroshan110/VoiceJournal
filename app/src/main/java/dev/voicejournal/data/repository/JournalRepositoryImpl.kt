@@ -546,6 +546,46 @@ class JournalRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun updateTrackWaveforms(entryId: Long, waveformsByTrackId: Map<String, List<Byte>>) {
+        if (waveformsByTrackId.isEmpty()) return
+        val row = journalEntryDao.getEntryByIdSync(entryId) ?: return
+        val entity = row.entry
+        val existingTracks = entity.audioTracksJson.toAudioTracks()
+        val tracksToUpdate = if (existingTracks.isNotEmpty()) {
+            existingTracks
+        } else if (entity.audioPath.isNotEmpty()) {
+            listOf(
+                dev.voicejournal.domain.model.AudioTrack(
+                    id = "legacy_${entity.id}",
+                    path = entity.audioPath,
+                    durationMs = entity.duration,
+                    transcript = entity.transcript,
+                    transcriptCreatedAt = entity.transcriptCreatedAt,
+                    transcriptModel = entity.transcriptModel,
+                    transcriptLanguage = entity.transcriptLanguage,
+                    transcriptVersion = entity.transcriptVersion
+                )
+            )
+        } else {
+            return
+        }
+
+        var changed = false
+        val updatedTracks = tracksToUpdate.map { track ->
+            val extracted = waveformsByTrackId[track.id]
+            if (extracted != null && extracted.isNotEmpty() && track.rawWaveformAmplitudes != extracted) {
+                changed = true
+                track.copy(rawWaveformAmplitudes = extracted)
+            } else {
+                track
+            }
+        }
+
+        if (changed) {
+            journalEntryDao.updateEntry(entity.copy(audioTracksJson = updatedTracks.toTracksJson()))
+        }
+    }
+
     private fun cleanupOrphanedBackupDirs(olderThanMs: Long) {
         try {
             listOf(context.filesDir, context.cacheDir).forEach { rootDir ->

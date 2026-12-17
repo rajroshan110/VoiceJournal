@@ -871,10 +871,19 @@ fun JournalScreen(
                                     val showBottomDivider = !isClassicStyle &&
                                         feedItems.getOrNull(index + 1) is JournalFeedItem.EntryItem
 
+                                    val activeTrackIdForEntry = if (cardPlaybackState.activeEntryId == entry.id &&
+                                        cardPlaybackState.status != PlaybackStatus.Idle &&
+                                        cardPlaybackState.status != PlaybackStatus.Error
+                                    ) {
+                                        cardPlaybackState.activeTrackId
+                                    } else {
+                                        null
+                                    }
+
                                     if (isClassicStyle) {
                                         EntryCard(
                                             entry = entry,
-                                            activeTrackId = cardPlaybackState.activeTrackId,
+                                            activeTrackId = activeTrackIdForEntry,
                                             isPlaying = isPlaying,
                                             isBuffering = isBuffering,
                                             isAudioError = isAudioError,
@@ -914,7 +923,7 @@ fun JournalScreen(
                                         Column(modifier = Modifier.fillMaxWidth().animateItem(placementSpec = null)) {
                                             EntryCard(
                                                 entry = entry,
-                                                activeTrackId = cardPlaybackState.activeTrackId,
+                                                activeTrackId = activeTrackIdForEntry,
                                                 isPlaying = isPlaying,
                                                 isBuffering = isBuffering,
                                                 isAudioError = isAudioError,

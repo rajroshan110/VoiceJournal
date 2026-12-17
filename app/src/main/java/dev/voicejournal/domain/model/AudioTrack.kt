@@ -18,10 +18,22 @@ data class AudioTrack(
     val uuid: String get() = id
 
     val waveformAmplitudes: List<Byte> by lazy {
-        if (rawWaveformAmplitudes.size == 32) rawWaveformAmplitudes
-        else List(32) { i ->
-            val base = kotlin.math.sin((i + id.hashCode()).toDouble() * 0.5) * 40 + 50
-            base.coerceIn(10.0, 100.0).toInt().toByte()
+        when {
+            rawWaveformAmplitudes.size == 64 -> rawWaveformAmplitudes
+            rawWaveformAmplitudes.isNotEmpty() -> {
+                val targetCount = 64
+                List(targetCount) { idx ->
+                    val srcIdx = (idx * rawWaveformAmplitudes.size) / targetCount
+                    rawWaveformAmplitudes[srcIdx]
+                }
+            }
+            else -> {
+                // Quiet neutral contour while real amplitudes are extracted lazily
+                List(64) { i ->
+                    val subtle = kotlin.math.sin((i + id.hashCode()).toDouble() * 0.45) * 6 + 22
+                    subtle.coerceIn(14.0, 32.0).toInt().toByte()
+                }
+            }
         }
     }
 }

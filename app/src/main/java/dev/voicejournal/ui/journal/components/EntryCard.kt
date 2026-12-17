@@ -402,11 +402,14 @@ private fun EntryAudioTracksColumn(
                 isPlaying = isTrackPlaying,
                 isBuffering = isTrackBuffering,
                 isAudioError = isTrackError,
+                isActive = isTrackActive,
                 currentPositionMs = trackPos,
                 durationMs = track.durationMs.coerceAtLeast(1000L),
-                waveformAmplitudes = track.rawWaveformAmplitudes,
+                waveformAmplitudes = track.waveformAmplitudes,
                 onPlayPauseClick = { onPlayPauseTrackClick(track) },
-                onSeekFraction = if (isTrackPlaying) { fraction -> onSeekTrackFraction(track, fraction) } else null
+                onSeekFraction = if (isTrackPlaying) { fraction -> onSeekTrackFraction(track, fraction) } else null,
+                compact = true,
+                trackKey = track.id
             )
         }
     }

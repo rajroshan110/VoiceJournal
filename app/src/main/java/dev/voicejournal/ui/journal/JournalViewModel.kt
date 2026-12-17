@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.voicejournal.audio.AudioPlayerManager
+import dev.voicejournal.audio.AudioWaveformExtractor
 import dev.voicejournal.audio.PlayerState
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
 import dev.voicejournal.domain.model.AudioTrack
@@ -302,6 +303,7 @@ class JournalViewModel internal constructor(
                 val rawEntries = data.first
                 val allTags = data.second
                 val extractedPeople = data.third
+                scheduleWaveformBackfill(rawEntries)
 
                 val filtered = rawEntries.filter { entry ->
                     val textContent = "${entry.title ?: ""} ${entry.plainUserText ?: ""} ${entry.transcript ?: ""}"
@@ -438,8 +440,38 @@ class JournalViewModel internal constructor(
     }
 
     private var playbackPrepJob: Job? = null
+    private val waveformBackfillAttemptedIds = java.util.Collections.synchronizedSet(HashSet<Long>())
 
-    fun playTrack(entry: JournalEntry, track: AudioTrack) {
+    private fun scheduleWaveformBackfill(entries: List<JournalEntry>) {
+        val candidates = entries.filter { entry ->
+            entry.id > 0L &&
+                entry.id !in waveformBackfillAttemptedIds &&
+                entry.allAudioTracks.any { AudioWaveformExtractor.needsDynamicReextract(it.rawWaveformAmplitudes) && it.path.isNotBlank() }
+        }
+        if (candidates.isEmpty()) return
+        candidates.forEach { waveformBackfillAttemptedIds.add(it.id) }
+
+        viewModelScope.launch(ioDispatcher) {
+            for (entry in candidates) {
+                val extractedByTrack = mutableMapOf<String, List<Byte>>()
+                for (track in entry.allAudioTracks) {
+                    if (AudioWaveformExtractor.needsDynamicReextract(track.rawWaveformAmplitudes) && track.path.isNotBlank()) {
+                        val amps = AudioWaveformExtractor.extract(track.path)
+                        if (amps.isNotEmpty()) {
+                            extractedByTrack[track.id] = amps
+                        }
+                    }
+                }
+                if (extractedByTrack.isNotEmpty()) {
+                    try {
+                        journalRepository.updateTrackWaveforms(entry.id, extractedByTrack)
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    fun playTrack(entry: JournalEntry, track: AudioTrack, initialSeekMs: Long? = null) {
         val currentPlayback = _cardPlaybackState.value
 
         if (currentPlayback.activeEntryId == entry.id && currentPlayback.activeTrackId == track.id) {
@@ -450,16 +482,16 @@ class JournalViewModel internal constructor(
                 playbackPrepJob?.cancel()
                 audioPlayerManager.resume()
             } else {
-                startPlaybackForTrack(track, entry.id)
+                startPlaybackForTrack(track, entry.id, initialSeekMs)
             }
         } else {
             playbackPrepJob?.cancel()
             audioPlayerManager.stop()
-            startPlaybackForTrack(track, entry.id)
+            startPlaybackForTrack(track, entry.id, initialSeekMs)
         }
     }
 
-    private fun startPlaybackForTrack(track: AudioTrack, parentEntryId: Long) {
+    private fun startPlaybackForTrack(track: AudioTrack, parentEntryId: Long, initialSeekMs: Long? = null) {
         playbackPrepJob?.cancel()
         playbackPrepJob = viewModelScope.launch {
             val resolvedPath = withContext(ioDispatcher) {
@@ -492,10 +524,16 @@ class JournalViewModel internal constructor(
                 activeEntryId = parentEntryId,
                 activeTrackId = track.id,
                 status = PlaybackStatus.Buffering,
-                currentPositionMs = 0L
+                currentPositionMs = initialSeekMs ?: 0L
             )
 
-            audioPlayerManager.play(resolvedPath, "Voice Note Track", parentEntryId)
+            audioPlayerManager.play(
+                audioPath = resolvedPath,
+                title = "Voice Note Track",
+                entryId = parentEntryId,
+                initialSeekMs = initialSeekMs ?: 0L,
+                playbackSpeed = 1.0f
+            )
         }
     }
 
@@ -509,10 +547,16 @@ class JournalViewModel internal constructor(
     }
 
     fun seekTrackToFraction(entry: JournalEntry, track: AudioTrack, fraction: Float) {
-        val targetPos = (track.durationMs * fraction).toLong()
-        if (_cardPlaybackState.value.activeEntryId == entry.id && _cardPlaybackState.value.activeTrackId == track.id) {
-            audioPlayerManager.seekTo(targetPos)
-        }
+        val currentPlayback = _cardPlaybackState.value
+        val isPlayingThisTrack = currentPlayback.activeEntryId == entry.id &&
+            currentPlayback.activeTrackId == track.id &&
+            currentPlayback.status == PlaybackStatus.Playing
+        if (!isPlayingThisTrack) return
+
+        val duration = track.durationMs.coerceAtLeast(1000L)
+        val targetPos = (duration * fraction.coerceIn(0f, 1f)).toLong()
+        audioPlayerManager.seekTo(targetPos)
+        _cardPlaybackState.value = currentPlayback.copy(currentPositionMs = targetPos)
     }
 
     fun toggleSearch() {
