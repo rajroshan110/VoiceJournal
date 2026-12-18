@@ -33,6 +33,7 @@ import dev.voicejournal.ui.designsystem.components.SearchBar
 import dev.voicejournal.ui.designsystem.components.buttons.AppFab
 import dev.voicejournal.ui.designsystem.components.buttons.AppPrimaryButton
 import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
+import dev.voicejournal.ui.designsystem.tokens.ComponentDimens
 import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
 import dev.voicejournal.ui.folders.components.FolderNoteCard
 import dev.voicejournal.ui.journal.components.LightboxDialog
@@ -118,7 +119,8 @@ fun TagsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .height(ComponentDimens.TopBarHeight)
+                        .padding(horizontal = 12.dp)
                 ) {
                     if (isSearchVisible && selectedCategory != null && selectedTag == null) {
                         SearchBar(

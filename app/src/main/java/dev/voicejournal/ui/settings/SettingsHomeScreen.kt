@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.voicejournal.ui.designsystem.components.SearchBar
 import dev.voicejournal.ui.designsystem.components.buttons.AppPrimaryButton
+import dev.voicejournal.ui.designsystem.tokens.ComponentDimens
 import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
 import dev.voicejournal.ui.settings.components.CategoryNavCard
 import dev.voicejournal.ui.settings.components.SettingSearchRow
@@ -166,7 +167,8 @@ fun SettingsHomeScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                                .height(ComponentDimens.TopBarHeight)
+                                .padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             SearchBar(
@@ -194,7 +196,7 @@ fun SettingsHomeScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 56.dp)
+                                .height(ComponentDimens.TopBarHeight)
                                 .padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {

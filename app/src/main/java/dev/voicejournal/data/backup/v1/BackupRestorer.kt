@@ -181,8 +181,8 @@ class BackupRestorer(
 
                 entries.forEach { bEntry ->
                     val entryAtts = attachmentsByEntryUuid[bEntry.uuid] ?: emptyList()
-                    val audioAtts = entryAtts.filter { it.type == "audio" }
-                    val imageAtts = entryAtts.filter { it.type == "image" }
+                    val audioAtts = entryAtts.filter { it.type == "audio" }.sortedBy { it.displayOrder }
+                    val imageAtts = entryAtts.filter { it.type == "image" }.sortedBy { it.displayOrder }
 
                     var legacyAudioPath = ""
                     var firstAudioMime: String? = null
@@ -239,13 +239,11 @@ class BackupRestorer(
                     val isArchived = bEntry.status == "archived"
                     val isDraft = bEntry.status == "draft"
 
-                    val inferredAudioFormat = if (
+                    val inferredAudioFormat = when {
                         firstAudioMime.equals("audio/mp4", ignoreCase = true) ||
-                        legacyAudioPath.endsWith(".m4a", ignoreCase = true)
-                    ) {
-                        AudioFormat.M4A_AAC_128KBPS.name
-                    } else {
-                        AudioFormat.WAV_16KHZ.name
+                            legacyAudioPath.endsWith(".m4a", ignoreCase = true) -> AudioFormat.M4A_AAC_128KBPS.name
+                        audioAtts.isNotEmpty() -> AudioFormat.WAV_16KHZ.name
+                        else -> AudioFormat.M4A_AAC_128KBPS.name
                     }
 
                     val entryEntity = JournalEntryEntity(
@@ -269,7 +267,7 @@ class BackupRestorer(
                         deletedAt = deletedAt,
                         isArchived = isArchived,
                         isDraft = isDraft,
-                        isPinned = (bEntry.extensions["is_pinned"] as? Boolean) ?: false,
+                        isPinned = if (isArchived || deletedAt != null) false else (bEntry.extensions["is_pinned"] as? Boolean) ?: false,
                         uuid = bEntry.uuid
                     )
 
@@ -401,8 +399,12 @@ class BackupRestorer(
         prefsManager.setAudioFormat(audioFormat)
 
         // STT model, indic variant & speech to text
-        SttModelSpec.fromId(p.transcription.sttModel)?.id?.let { resolvedModel ->
-            prefsManager.setSttModel(resolvedModel)
+        if (p.transcription.sttModel.equals("NONE", ignoreCase = true)) {
+            prefsManager.setSttModel("NONE")
+        } else {
+            SttModelSpec.fromId(p.transcription.sttModel)?.id?.let { resolvedModel ->
+                prefsManager.setSttModel(resolvedModel)
+            }
         }
         IndicConformerVariant.findByCode(p.transcription.indicVariantCode)?.code?.let { resolvedVariant ->
             prefsManager.setIndicVariantCode(resolvedVariant)

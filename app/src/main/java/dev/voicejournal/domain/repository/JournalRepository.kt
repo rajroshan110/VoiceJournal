@@ -52,4 +52,6 @@ interface JournalRepository {
     suspend fun setSttModel(model: String)
 
     suspend fun refreshAndHealData()
+
+    suspend fun updateTrackWaveforms(entryId: Long, waveformsByTrackId: Map<String, List<Byte>>) {}
 }

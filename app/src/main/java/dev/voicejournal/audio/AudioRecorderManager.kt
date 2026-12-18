@@ -41,9 +41,15 @@ class AudioRecorderManager(private val context: Context) {
     @Volatile var isPaused: Boolean = false
         private set
 
+    private val recordedAmplitudeLock = Any()
+    private val recordedAmplitudes = ArrayList<Float>(256)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun startRecording(format: AudioFormat): File {
+        synchronized(recordedAmplitudeLock) {
+            recordedAmplitudes.clear()
+        }
         activeFormat = format
         totalActiveDurationMs = 0L
         isPaused = false
@@ -100,6 +106,7 @@ class AudioRecorderManager(private val context: Context) {
                                 } else 0L
                                 val liveDur = totalActiveDurationMs + activeSegment
                                 val amplitude = calculateRms(buffer, read)
+                                recordAmplitudeSample(amplitude)
                                 _state.value = RecordingState.Recording(liveDur, amplitude)
                             } else {
                                 _state.value = RecordingState.Recording(totalActiveDurationMs, 0f)
@@ -190,7 +197,38 @@ class AudioRecorderManager(private val context: Context) {
         recordingJob?.join()
         releaseAudioRecordSafely()
         outputFile?.delete()
+        synchronized(recordedAmplitudeLock) {
+            recordedAmplitudes.clear()
+        }
         _state.value = RecordingState.Idle
+    }
+
+    fun consumeRecordedWaveform(targetCount: Int = AudioWaveformExtractor.DEFAULT_BAR_COUNT): List<Byte> {
+        val snapshot = synchronized(recordedAmplitudeLock) {
+            val copy = recordedAmplitudes.toList()
+            recordedAmplitudes.clear()
+            copy
+        }
+        return AudioWaveformExtractor.downsampleLiveSamples(snapshot, targetCount)
+    }
+
+    private fun recordAmplitudeSample(amplitude: Float) {
+        synchronized(recordedAmplitudeLock) {
+            // Bound memory for very long recordings by coalescing adjacent pairs once above 1024 samples
+            if (recordedAmplitudes.size >= 1024) {
+                val compacted = ArrayList<Float>(512)
+                var i = 0
+                while (i < recordedAmplitudes.size) {
+                    val a = recordedAmplitudes[i]
+                    val b = if (i + 1 < recordedAmplitudes.size) recordedAmplitudes[i + 1] else a
+                    compacted.add(maxOf(a, b))
+                    i += 2
+                }
+                recordedAmplitudes.clear()
+                recordedAmplitudes.addAll(compacted)
+            }
+            recordedAmplitudes.add(amplitude)
+        }
     }
 
     private fun calculateRms(buffer: ByteArray, read: Int): Float {

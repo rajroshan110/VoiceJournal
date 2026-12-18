@@ -24,7 +24,7 @@ data class AppColors(
 )
 
 /**
- * Dark Obsidian Theme Color Palette (Default)
+ * Dark Charcoal Theme Color Palette (Default)
  */
 val DarkColors = AppColors(
     background = Color(0xFF121212),
@@ -60,6 +60,46 @@ val LightPremiumColors = AppColors(
     sectionDivider = Color(0xFFC8BCAE),
     border = Color(0xFFEFE7DD),
     error = Color(0xFFD32F2F),
+    isLight = true
+)
+
+/**
+ * Nocturne Studio Dark Theme Color Palette
+ */
+val NocturneStudioColors = AppColors(
+    background = Color(0xFF0E1114),
+    secondaryBackground = Color(0xFF14181D),
+    surface = Color(0xFF191E24),
+    surfaceVariant = Color(0xFF21272F),
+    primary = Color(0xFF78C291),
+    primaryContainer = Color(0xFF1A3226),
+    onPrimary = Color(0xFF09160E),
+    textPrimary = Color(0xFFF1F4F8),
+    textSecondary = Color(0xFF96A1B0),
+    divider = Color(0xFF242B33),
+    sectionDivider = Color(0xFF303944),
+    border = Color(0xFF2B333D),
+    error = Color(0xFFF28B82),
+    isLight = false
+)
+
+/**
+ * Morning Alabaster Light Theme Color Palette
+ */
+val MorningAlabasterColors = AppColors(
+    background = Color(0xFFFAF8F5),
+    secondaryBackground = Color(0xFFF3EFE8),
+    surface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFFEFECE5),
+    primary = Color(0xFFBE4F3A),
+    primaryContainer = Color(0xFFF8E5E0),
+    onPrimary = Color(0xFFFFFFFF),
+    textPrimary = Color(0xFF1A1B1E),
+    textSecondary = Color(0xFF6E6A64),
+    divider = Color(0xFFE3DDD3),
+    sectionDivider = Color(0xFFD4CCC0),
+    border = Color(0xFFE8E2D8),
+    error = Color(0xFFC62828),
     isLight = true
 )
 

@@ -47,11 +47,11 @@ fun UserTextInput(
     val density = LocalDensity.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    val visualTransformation = remember(richTextState.document, colors.isLight) {
+    val visualTransformation = remember(richTextState.document, colors) {
         RichTextVisualTransformation(
             linkColor = colors.primary,
             quoteColor = colors.textSecondary,
-            codeBackground = if (colors.isLight) Color(0xFFE5DACB) else Color(0xFF383838),
+            codeBackground = colors.surfaceVariant,
             codeTextColor = colors.textPrimary
         ) { richTextState.document }
     }

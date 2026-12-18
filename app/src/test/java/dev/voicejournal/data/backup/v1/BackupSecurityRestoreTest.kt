@@ -436,4 +436,56 @@ class BackupSecurityRestoreTest {
         coVerify(exactly = 1) { mockPrefsManager.setNavBarDisableAutoHide(true) }
         coVerify(exactly = 1) { mockPrefsManager.setNavBarTabSwipeEnabled(false) }
     }
+
+    @Test
+    fun `restorePreferences preserves NONE sttModel and new AppThemeMode presets`() = runBlocking {
+        val noneBackup = BackupPreferences(
+            transcription = TranscriptionPreferences(sttModel = "NONE"),
+            appearance = AppearancePreferences(themeMode = "nocturne_studio")
+        )
+
+        restorer.restorePreferences(noneBackup)
+
+        coVerify(exactly = 1) { mockPrefsManager.setSttModel("NONE") }
+        coVerify(exactly = 1) { mockPrefsManager.setAppThemeMode(AppThemeMode.NOCTURNE_STUDIO) }
+
+        val alabasterBackup = BackupPreferences(
+            appearance = AppearancePreferences(themeMode = "morning_alabaster")
+        )
+        restorer.restorePreferences(alabasterBackup)
+        coVerify(exactly = 1) { mockPrefsManager.setAppThemeMode(AppThemeMode.MORNING_ALABASTER) }
+    }
+
+    @Test
+    fun `entry serializer and deserializer preserve isPinned and moodLevel without emoji`() {
+        val serializer = BackupSerializer()
+        val deserializer = BackupDeserializer()
+
+        val entryUuid = UUID.randomUUID().toString()
+        val entity = dev.voicejournal.data.local.db.entity.JournalEntryEntity(
+            id = 1L,
+            uuid = entryUuid,
+            createdAt = 1000L,
+            updatedAt = 2000L,
+            title = "Pinned Reflection",
+            audioPath = "",
+            audioFormat = "M4A_AAC_128KBPS",
+            duration = 0L,
+            moodEmoji = null,
+            moodLevel = 4,
+            isPinned = true
+        )
+        val rel = dev.voicejournal.data.local.db.relation.EntryWithTagsAndImages(
+            entry = entity,
+            tags = emptyList(),
+            images = emptyList()
+        )
+
+        val json = serializer.serializeEntries(listOf(rel), emptyMap())
+        val parsed = deserializer.parseEntries(json)
+
+        org.junit.Assert.assertEquals(1, parsed.size)
+        org.junit.Assert.assertEquals(true, parsed[0].extensions["is_pinned"])
+        org.junit.Assert.assertEquals(4, parsed[0].mood?.level)
+    }
 }

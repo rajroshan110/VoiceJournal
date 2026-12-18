@@ -1,7 +1,9 @@
 package dev.voicejournal.ui.settings.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,9 +18,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -28,8 +32,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -38,7 +47,13 @@ import dev.voicejournal.domain.model.InsightDateRangeMode
 import dev.voicejournal.domain.model.JournalFeedStyle
 import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
+import dev.voicejournal.ui.designsystem.components.menus.AppDropdownMenu
+import dev.voicejournal.ui.designsystem.components.menus.AppDropdownMenuItem
 import dev.voicejournal.ui.designsystem.theme.AppTheme
+import dev.voicejournal.ui.designsystem.theme.DarkColors
+import dev.voicejournal.ui.designsystem.theme.LightPremiumColors
+import dev.voicejournal.ui.designsystem.theme.MorningAlabasterColors
+import dev.voicejournal.ui.designsystem.theme.NocturneStudioColors
 import dev.voicejournal.ui.settings.SettingsUiState
 import dev.voicejournal.ui.settings.SettingsViewModel
 import dev.voicejournal.ui.settings.components.SettingSegmentedRow
@@ -58,52 +73,277 @@ fun GeneralSettingsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // App UI Theme
-        val themeSubtitle = when (uiState.appThemeMode) {
-            AppThemeMode.SYSTEM -> "System Default Theme"
-            AppThemeMode.DARK -> "Sleek Dark Theme"
-            AppThemeMode.LIGHT_PREMIUM -> "Warm Premium Journal Light Palette"
-        }
-        SettingSegmentedRow(
-            title = "App UI Theme",
-            subtitle = themeSubtitle,
-            icon = Icons.Default.Settings,
-            options = listOf(AppThemeMode.SYSTEM, AppThemeMode.LIGHT_PREMIUM, AppThemeMode.DARK),
-            selectedOption = uiState.appThemeMode,
-            onOptionSelected = { viewModel.setAppThemeMode(it) },
-            optionLabel = { mode ->
-                when (mode) {
-                    AppThemeMode.SYSTEM -> "System"
-                    AppThemeMode.LIGHT_PREMIUM -> "Light"
-                    AppThemeMode.DARK -> "Dark"
-                }
-            },
-            modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "app_theme")
-        )
+        // App UI Theme (Dropdown selector)
+        val colors = AppTheme.colors
+        val isSystemDark = isSystemInDarkTheme()
+        var themeMenuExpanded by rememberSaveable { mutableStateOf(false) }
 
-        // Journal Feed Layout
-        val feedStyleSubtitle = when (uiState.journalFeedStyle) {
-            JournalFeedStyle.EDITORIAL -> "Timeline sections with clean dividers"
-            JournalFeedStyle.CLASSIC -> "Classic bordered cards without date sections"
+        fun themeLabel(mode: AppThemeMode): String = when (mode) {
+            AppThemeMode.SYSTEM -> "System Default"
+            AppThemeMode.LIGHT_PREMIUM -> "Light Paper"
+            AppThemeMode.DARK -> "Dark Charcoal"
+            AppThemeMode.MORNING_ALABASTER -> "Morning Alabaster"
+            AppThemeMode.NOCTURNE_STUDIO -> "Nocturne Studio"
         }
-        SettingSegmentedRow(
-            title = "Journal feed layout",
-            subtitle = feedStyleSubtitle,
-            icon = Icons.Default.Menu,
-            options = listOf(JournalFeedStyle.EDITORIAL, JournalFeedStyle.CLASSIC),
-            selectedOption = uiState.journalFeedStyle,
-            onOptionSelected = { viewModel.setJournalFeedStyle(it) },
-            optionLabel = { style ->
-                when (style) {
-                    JournalFeedStyle.EDITORIAL -> "Editorial"
-                    JournalFeedStyle.CLASSIC -> "Classic"
+
+        fun themePalettePreview(mode: AppThemeMode) = when (mode) {
+            AppThemeMode.SYSTEM -> if (isSystemDark) DarkColors else LightPremiumColors
+            AppThemeMode.LIGHT_PREMIUM -> LightPremiumColors
+            AppThemeMode.DARK -> DarkColors
+            AppThemeMode.MORNING_ALABASTER -> MorningAlabasterColors
+            AppThemeMode.NOCTURNE_STUDIO -> NocturneStudioColors
+        }
+
+        val themeSubtitle = when (uiState.appThemeMode) {
+            AppThemeMode.SYSTEM -> "System Default · Follows device appearance"
+            AppThemeMode.DARK -> "Dark Charcoal · Classic charcoal & olive"
+            AppThemeMode.LIGHT_PREMIUM -> "Light Paper · Warm journal cream & oxblood"
+            AppThemeMode.NOCTURNE_STUDIO -> "Nocturne Studio · Deep slate & acoustic sage"
+            AppThemeMode.MORNING_ALABASTER -> "Morning Alabaster · Crisp alabaster & terracotta"
+        }
+
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = colors.surface),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .settingHighlight(uiState.highlightedSettingKey == "app_theme")
+                    .clickable { themeMenuExpanded = true }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(colors.secondaryBackground, shape = CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(14.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "App UI Theme",
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = themeSubtitle,
+                            color = colors.textSecondary,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    val activePreview = themePalettePreview(uiState.appThemeMode)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clip(CircleShape)
+                                .background(activePreview.background)
+                                .border(1.dp, colors.border, CircleShape)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clip(CircleShape)
+                                .background(activePreview.primary)
+                        )
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Choose theme",
+                            tint = colors.textSecondary
+                        )
+                    }
                 }
-            },
-            modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "journal_feed_style")
-        )
+            }
+
+            AppDropdownMenu(
+                expanded = themeMenuExpanded,
+                onDismissRequest = { themeMenuExpanded = false }
+            ) {
+                listOf(
+                    AppThemeMode.SYSTEM,
+                    AppThemeMode.LIGHT_PREMIUM,
+                    AppThemeMode.DARK,
+                    AppThemeMode.MORNING_ALABASTER,
+                    AppThemeMode.NOCTURNE_STUDIO
+                ).forEach { mode ->
+                    val isSelected = mode == uiState.appThemeMode
+                    val preview = themePalettePreview(mode)
+                    AppDropdownMenuItem(
+                        text = themeLabel(mode),
+                        isSelected = isSelected,
+                        leadingIcon = {
+                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(preview.background)
+                                        .border(1.dp, colors.border, CircleShape)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(preview.primary)
+                                )
+                            }
+                        },
+                        trailingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Selected",
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        } else null,
+                        onClick = {
+                            viewModel.setAppThemeMode(mode)
+                            themeMenuExpanded = false
+                        }
+                    )
+                }
+            }
+        }
+
+        // Journal Feed Layout (Dropdown selector matching App UI Theme)
+        var feedStyleMenuExpanded by rememberSaveable { mutableStateOf(false) }
+
+        fun feedStyleLabel(style: JournalFeedStyle): String = when (style) {
+            JournalFeedStyle.EDITORIAL -> "Editorial"
+            JournalFeedStyle.CLASSIC -> "Classic"
+            JournalFeedStyle.COMPACT -> "Compact"
+        }
+
+        val feedStyleSubtitle = when (uiState.journalFeedStyle) {
+            JournalFeedStyle.EDITORIAL -> "Editorial · Clean open rows with dividers"
+            JournalFeedStyle.CLASSIC -> "Classic · Bordered entry cards"
+            JournalFeedStyle.COMPACT -> "Compact · Single-line notes with modified age"
+        }
+
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = colors.surface),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .settingHighlight(uiState.highlightedSettingKey == "journal_feed_style")
+                    .clickable { feedStyleMenuExpanded = true }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(colors.secondaryBackground, shape = CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Menu,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(14.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Journal feed layout",
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = feedStyleSubtitle,
+                            color = colors.textSecondary,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = feedStyleLabel(uiState.journalFeedStyle),
+                            color = colors.primary,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Choose journal feed layout",
+                            tint = colors.textSecondary
+                        )
+                    }
+                }
+            }
+
+            AppDropdownMenu(
+                expanded = feedStyleMenuExpanded,
+                onDismissRequest = { feedStyleMenuExpanded = false }
+            ) {
+                listOf(
+                    JournalFeedStyle.EDITORIAL,
+                    JournalFeedStyle.CLASSIC,
+                    JournalFeedStyle.COMPACT
+                ).forEach { style ->
+                    val isSelected = style == uiState.journalFeedStyle
+                    AppDropdownMenuItem(
+                        text = feedStyleLabel(style),
+                        isSelected = isSelected,
+                        trailingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Selected",
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        } else null,
+                        onClick = {
+                            viewModel.setJournalFeedStyle(style)
+                            feedStyleMenuExpanded = false
+                        }
+                    )
+                }
+            }
+        }
 
         // Navigation Bar
-        val colors = AppTheme.colors
         val navConfig = uiState.navigationBarConfig
         val navStyleLabel = if (navConfig.isGlassEnabled) "Glass capsule" else "Standard bar"
         val navAutoHideLabel = if (navConfig.disableAutoHide) "Always visible" else "Auto-hide on"

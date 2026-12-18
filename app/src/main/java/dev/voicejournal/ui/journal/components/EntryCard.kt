@@ -10,8 +10,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,8 +45,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import dev.voicejournal.domain.model.AudioTrack
 import dev.voicejournal.domain.model.JournalEntry
-import dev.voicejournal.domain.model.Tag
-import dev.voicejournal.domain.model.TagType
+import dev.voicejournal.domain.model.JournalFeedStyle
 import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.ui.designsystem.components.audio.UnifiedAudioPlayerBar
 import dev.voicejournal.ui.designsystem.motion.MotionSpecs
@@ -61,7 +58,7 @@ import dev.voicejournal.ui.designsystem.tokens.Spacing
 import dev.voicejournal.util.TimeFormatter
 import java.io.File
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun EntryCard(
     entry: JournalEntry,
@@ -72,18 +69,14 @@ fun EntryCard(
     currentPositionMs: Long = 0L,
     timeFormat: TimeFormat = TimeFormat.SYSTEM_DEFAULT,
     isMoodEnabled: Boolean = true,
-    isTopicsEnabled: Boolean = true,
-    isPeopleEnabled: Boolean = true,
-    isFolderEnabled: Boolean = true,
     isActiveEntry: Boolean = false,
     isClassicCardStyle: Boolean = false,
+    feedStyle: JournalFeedStyle = if (isClassicCardStyle) JournalFeedStyle.CLASSIC else JournalFeedStyle.EDITORIAL,
     onPlayPauseTrackClick: (AudioTrack) -> Unit = {},
     onSeekTrackFraction: (AudioTrack, Float) -> Unit = { _, _ -> },
     onCardClick: () -> Unit,
     onImageClick: (String) -> Unit,
-    onTagClick: (Tag) -> Unit,
     isSelected: Boolean = false,
-    isSelectionMode: Boolean = false,
     onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -100,7 +93,21 @@ fun EntryCard(
         entry.plainUserText?.trim()?.takeIf { it.isNotBlank() }
     }
 
-    if (isClassicCardStyle) {
+    if (feedStyle == JournalFeedStyle.COMPACT) {
+        CompactEntryRow(
+            cleanTitle = cleanTitle,
+            noteContent = noteContent,
+            hasAudio = entry.allAudioTracks.isNotEmpty(),
+            updatedAt = entry.updatedAt,
+            isSelected = isSelected,
+            onClick = onCardClick,
+            onLongClick = onLongClick,
+            modifier = modifier
+        )
+        return
+    }
+
+    if (feedStyle == JournalFeedStyle.CLASSIC) {
         val previewTextToShow: String? = cleanTitle ?: noteContent
         Card(
             modifier = modifier
@@ -169,20 +176,6 @@ fun EntryCard(
             }
         }
         return
-    }
-
-    val visibleTags = remember(entry.tags, isTopicsEnabled, isPeopleEnabled, isFolderEnabled) {
-        entry.tags
-            .filter { tag ->
-                when (tag.type) {
-                    TagType.TOPIC -> isTopicsEnabled
-                    TagType.PERSON -> isPeopleEnabled
-                    TagType.FOLDER -> isFolderEnabled
-                    TagType.MOOD -> false
-                }
-            }
-            .filter { it.name.trim().trimStart('#', '@').isNotBlank() }
-            .distinctBy { "${it.type}_${it.name.trim().trimStart('#', '@').lowercase()}" }
     }
 
     val targetContainerColor = when {
@@ -288,63 +281,79 @@ fun EntryCard(
                     onSeekTrackFraction = onSeekTrackFraction
                 )
             }
+        }
+    }
+}
 
-            if (visibleTags.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(Spacing.SpaceXs))
-                val displayed = visibleTags.take(3)
-                val remaining = visibleTags.size - displayed.size
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.SpaceX3s),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    displayed.forEachIndexed { idx, tag ->
-                        if (idx > 0) {
-                            Text(
-                                text = "·",
-                                color = colors.textSecondary.copy(alpha = 0.5f),
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-                        val cleanName = tag.name.trim().trimStart('#', '@').trim()
-                        val displayLabel = when (tag.type) {
-                            TagType.TOPIC -> "#$cleanName"
-                            TagType.PERSON -> "@$cleanName"
-                            TagType.FOLDER, TagType.MOOD -> cleanName
-                        }
-                        val isClickableTag = tag.type != TagType.FOLDER || isSelectionMode
-                        Text(
-                            text = displayLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = if (tag.type == TagType.FOLDER) colors.textSecondary else colors.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(Radius.RadiusXs))
-                                .then(
-                                    if (isClickableTag) {
-                                        Modifier.clickable { onTagClick(tag) }
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                        )
-                    }
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CompactEntryRow(
+    cleanTitle: String?,
+    noteContent: String?,
+    hasAudio: Boolean,
+    updatedAt: Long,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = AppTheme.colors
+    val rowBgColor by animateColorAsState(
+        targetValue = if (isSelected) colors.primaryContainer.copy(alpha = 0.24f) else Color.Transparent,
+        animationSpec = tween(durationMillis = MotionSpecs.DurationFast),
+        label = "CompactEntryRowColor"
+    )
+    val modifiedAgeText = remember(updatedAt) {
+        TimeFormatter.formatCompactRelativeAge(updatedAt)
+    }
 
-                    if (remaining > 0) {
-                        Text(
-                            text = "· +$remaining",
-                            style = MaterialTheme.typography.labelSmall.tabularNumbers(),
-                            color = colors.textSecondary,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .background(rowBgColor)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+    ) {
+        if (isSelected) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .background(colors.primary)
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = Spacing.SpaceLg, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val displayLine = cleanTitle ?: noteContent ?: if (hasAudio) "Voice note" else "Untitled note"
+            val isFallback = cleanTitle == null && noteContent == null
+
+            Text(
+                text = displayLine,
+                style = if (isFallback) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+                fontWeight = if (cleanTitle != null) FontWeight.Medium else FontWeight.Normal,
+                color = if (isFallback) colors.textSecondary else colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+
+            Spacer(modifier = Modifier.width(Spacing.SpaceMd))
+
+            Text(
+                text = modifiedAgeText,
+                style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                color = colors.textSecondary,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }
@@ -482,11 +491,14 @@ private fun EntryAudioTracksColumn(
                 isPlaying = isTrackPlaying,
                 isBuffering = isTrackBuffering,
                 isAudioError = isTrackError,
+                isActive = isTrackActive,
                 currentPositionMs = trackPos,
                 durationMs = track.durationMs.coerceAtLeast(1000L),
-                waveformAmplitudes = track.rawWaveformAmplitudes,
+                waveformAmplitudes = track.waveformAmplitudes,
                 onPlayPauseClick = { onPlayPauseTrackClick(track) },
-                onSeekFraction = if (isTrackPlaying) { fraction -> onSeekTrackFraction(track, fraction) } else null
+                onSeekFraction = if (isTrackPlaying) { fraction -> onSeekTrackFraction(track, fraction) } else null,
+                compact = true,
+                trackKey = track.id
             )
         }
     }

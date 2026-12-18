@@ -64,6 +64,8 @@ notes/
 
 .agents/
 .claude/
+.codex/
+.impeccable/
 
 # Temporary showcase preview and generator scripts
 preview_readme.html

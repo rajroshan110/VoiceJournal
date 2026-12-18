@@ -15,6 +15,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.voicejournal.audio.AudioFileRepair
 import dev.voicejournal.audio.AudioPlayerManager
 import dev.voicejournal.audio.AudioRecorderManager
+import dev.voicejournal.audio.AudioWaveformExtractor
 import dev.voicejournal.audio.PlayerState
 import dev.voicejournal.audio.RecordingState
 import dev.voicejournal.data.storage.MediaStorageManager
@@ -95,6 +96,9 @@ data class NoteDetailUiState(
     val isPlaying: Boolean = false,
     val playingTrackId: String? = null,
     val currentPositionMs: Long = 0L,
+    val trackSpeeds: Map<String, Float> = emptyMap(),
+    val trackPositions: Map<String, Long> = emptyMap(),
+    val trackDurations: Map<String, Long> = emptyMap(),
     val transcriptExpanded: Boolean = false,
     val expandedTrackId: String? = null,
     val titleText: String = "",
@@ -129,6 +133,13 @@ data class NoteDetailUiState(
     val errorTitle: String? = null,
     val errorMessage: String? = null
 ) {
+    fun speedForTrack(trackId: String): Float = trackSpeeds[trackId] ?: 1.0f
+
+    fun displayPositionForTrack(trackId: String): Long =
+        if (playingTrackId == trackId) currentPositionMs else (trackPositions[trackId] ?: 0L)
+
+    fun effectiveDurationForTrack(track: AudioTrack): Long =
+        trackDurations[track.id]?.takeIf { it > 0L } ?: track.durationMs
     /**
      * Lists all locally downloaded STT model options (and IndicConformer variants)
      * for quick switching from the NoteDetail long-press model picker.
@@ -365,7 +376,12 @@ class NoteDetailViewModel internal constructor(
                                 state.copy(
                                     isPlaying = true,
                                     playingTrackId = matchingTrack.id,
-                                    currentPositionMs = playState.currentPosition
+                                    currentPositionMs = playState.currentPosition,
+                                    trackDurations = if (playState.totalDuration > 0L) {
+                                        state.trackDurations + (matchingTrack.id to playState.totalDuration)
+                                    } else {
+                                        state.trackDurations
+                                    }
                                 )
                             } else {
                                 state
@@ -385,14 +401,35 @@ class NoteDetailViewModel internal constructor(
                                 state.copy(
                                     isPlaying = false,
                                     playingTrackId = matchingTrack.id,
-                                    currentPositionMs = playState.currentPosition
+                                    currentPositionMs = playState.currentPosition,
+                                    trackPositions = state.trackPositions + (matchingTrack.id to playState.currentPosition),
+                                    trackDurations = if (playState.totalDuration > 0L) {
+                                        state.trackDurations + (matchingTrack.id to playState.totalDuration)
+                                    } else {
+                                        state.trackDurations
+                                    }
                                 )
                             } else {
                                 state
                             }
                         }
                     }
-                    is PlayerState.Ended, is PlayerState.Idle -> {
+                    is PlayerState.Ended -> {
+                        _uiState.update {
+                            val updatedPositions = if (it.playingTrackId != null) {
+                                it.trackPositions - it.playingTrackId
+                            } else {
+                                it.trackPositions
+                            }
+                            it.copy(
+                                isPlaying = false,
+                                playingTrackId = null,
+                                currentPositionMs = 0L,
+                                trackPositions = updatedPositions
+                            )
+                        }
+                    }
+                    is PlayerState.Idle -> {
                         _uiState.update {
                             it.copy(
                                 isPlaying = false,
@@ -611,6 +648,8 @@ class NoteDetailViewModel internal constructor(
                 isPeopleEnabled = current.isPeopleEnabled,
                 isMoodEnabled = current.isMoodEnabled,
                 audioTracks = emptyList(),
+                trackPositions = emptyMap(),
+                trackSpeeds = emptyMap(),
                 selectedModelSpec = current.selectedModelSpec,
                 downloadedModels = current.downloadedModels,
                 targetDownloadModelSpec = current.targetDownloadModelSpec,
@@ -655,6 +694,7 @@ class NoteDetailViewModel internal constructor(
         if (isInitialized && loadedEntryId == id) return
         isInitialized = true
         loadedEntryId = id
+        _uiState.update { it.copy(trackPositions = emptyMap()) }
 
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
@@ -713,6 +753,7 @@ class NoteDetailViewModel internal constructor(
                         hasUnsavedChanges = false,
                         isDraft = e.isDraft
                     )
+                    extractMissingTrackWaveforms(tracks)
                     initialSnapshot = createCurrentSnapshot()
                     updateUnsavedChangesState()
                 }
@@ -771,9 +812,11 @@ class NoteDetailViewModel internal constructor(
             pausedRecordingAccumulatedMs = 0L
 
             if (resultFile != null && resultFile.exists() && resultFile.length() > 0L) {
+                val recordedWave = audioRecorderManager.consumeRecordedWaveform()
                 val newTrack = AudioTrack(
                     path = resultFile.absolutePath,
-                    durationMs = if (totalDur > 0) totalDur else 1000L
+                    durationMs = if (totalDur > 0) totalDur else 1000L,
+                    rawWaveformAmplitudes = recordedWave
                 )
                 pendingFileAdditions.add(resultFile.absolutePath)
                 val updatedTracks = (currentTracks + newTrack).take(3)
@@ -814,15 +857,32 @@ class NoteDetailViewModel internal constructor(
             when (currentPlayState) {
                 is PlayerState.Playing -> {
                     playbackPrepJob?.cancel()
+                    val pausedAt = _uiState.value.currentPositionMs
+                    _uiState.update {
+                        it.copy(
+                            isPlaying = false,
+                            trackPositions = it.trackPositions + (track.id to pausedAt)
+                        )
+                    }
                     audioPlayerManager.pause()
                     return
                 }
                 is PlayerState.Paused -> {
                     playbackPrepJob?.cancel()
+                    audioPlayerManager.setPlaybackSpeed(_uiState.value.speedForTrack(track.id))
                     audioPlayerManager.resume()
                     return
                 }
                 else -> {}
+            }
+        }
+
+        // Snapshot previous active track's position before switching to another track
+        val prevTrackId = _uiState.value.playingTrackId
+        val prevPos = _uiState.value.currentPositionMs
+        if (prevTrackId != null && prevTrackId != track.id && prevPos > 0L) {
+            _uiState.update {
+                it.copy(trackPositions = it.trackPositions + (prevTrackId to prevPos))
             }
         }
 
@@ -856,21 +916,38 @@ class NoteDetailViewModel internal constructor(
                 return@launch
             }
 
-            // Immediately reset currentPositionMs to 0L and update playingTrackId so UI has zero stale state
+            val startPosMs = _uiState.value.trackPositions[track.id] ?: 0L
+            val trackSpeed = _uiState.value.speedForTrack(track.id)
+
+            // Immediately set currentPositionMs and update playingTrackId so UI has zero stale state
             _uiState.update {
                 it.copy(
                     playingTrackId = track.id,
-                    currentPositionMs = 0L,
+                    currentPositionMs = startPosMs,
                     isPlaying = true
                 )
             }
-            audioPlayerManager.play(resolvedPath, "Voice Note", _uiState.value.entryId)
+            audioPlayerManager.play(
+                audioPath = resolvedPath,
+                title = "Voice Note",
+                entryId = _uiState.value.entryId,
+                initialSeekMs = startPosMs,
+                playbackSpeed = trackSpeed
+            )
         }
     }
 
     fun onLeaveScreen() {
         playbackPrepJob?.cancel()
         audioPlayerManager.stop()
+        _uiState.update {
+            it.copy(
+                isPlaying = false,
+                playingTrackId = null,
+                currentPositionMs = 0L,
+                trackPositions = emptyMap()
+            )
+        }
         clearErrorMessage()
         // Discard any uncommitted temporary draft files created during unsaved session
         val filesToDelete = pendingFileAdditions.toList()
@@ -880,11 +957,92 @@ class NoteDetailViewModel internal constructor(
     }
 
     fun seekTrackToFraction(track: AudioTrack, fraction: Float) {
-        val total = track.durationMs.coerceAtLeast(1000L)
-        val targetPos = (fraction * total).toLong()
+        val total = _uiState.value.effectiveDurationForTrack(track).coerceAtLeast(1000L)
+        val targetPos = (fraction.coerceIn(0f, 1f) * total).toLong()
         if (_uiState.value.playingTrackId == track.id) {
             audioPlayerManager.seekTo(targetPos)
-            _uiState.value = _uiState.value.copy(currentPositionMs = targetPos)
+            _uiState.update {
+                it.copy(
+                    currentPositionMs = targetPos,
+                    trackPositions = it.trackPositions + (track.id to targetPos)
+                )
+            }
+        } else {
+            // Silent pre-seek on Note Detail: moves playhead without starting playback
+            _uiState.update {
+                it.copy(trackPositions = it.trackPositions + (track.id to targetPos))
+            }
+        }
+    }
+
+    fun skipTrackBackward(track: AudioTrack, offsetMs: Long = 5_000L) {
+        if (_uiState.value.playingTrackId == track.id) {
+            val playerTarget = audioPlayerManager.skipBackward(offsetMs)
+            val updatedPos = playerTarget ?: (_uiState.value.currentPositionMs - offsetMs).coerceAtLeast(0L)
+            _uiState.update {
+                it.copy(
+                    currentPositionMs = updatedPos,
+                    trackPositions = it.trackPositions + (track.id to updatedPos)
+                )
+            }
+        }
+    }
+
+    fun skipTrackForward(track: AudioTrack, offsetMs: Long = 5_000L) {
+        if (_uiState.value.playingTrackId == track.id) {
+            val maxDur = _uiState.value.effectiveDurationForTrack(track).coerceAtLeast(0L)
+            val playerTarget = audioPlayerManager.skipForward(offsetMs, fallbackDurationMs = maxDur)
+            val updatedPos = playerTarget ?: (_uiState.value.currentPositionMs + offsetMs).coerceAtMost(maxDur)
+            _uiState.update {
+                it.copy(
+                    currentPositionMs = updatedPos,
+                    trackPositions = it.trackPositions + (track.id to updatedPos)
+                )
+            }
+        }
+    }
+
+    fun cyclePlaybackSpeed(track: AudioTrack) {
+        val currentSpeed = _uiState.value.speedForTrack(track.id)
+        val nextSpeed = when {
+            currentSpeed < 1.1f -> 1.25f
+            currentSpeed < 1.4f -> 1.5f
+            currentSpeed < 1.65f -> 1.75f
+            currentSpeed < 1.9f -> 2.0f
+            else -> 1.0f
+        }
+        _uiState.update {
+            it.copy(trackSpeeds = it.trackSpeeds + (track.id to nextSpeed))
+        }
+        if (_uiState.value.playingTrackId == track.id) {
+            audioPlayerManager.setPlaybackSpeed(nextSpeed)
+        }
+    }
+
+    private fun extractMissingTrackWaveforms(tracks: List<AudioTrack>) {
+        val missing = tracks.filter { AudioWaveformExtractor.needsDynamicReextract(it.rawWaveformAmplitudes) && it.path.isNotBlank() }
+        if (missing.isEmpty()) return
+        viewModelScope.launch(ioDispatcher) {
+            val extractedById = mutableMapOf<String, List<Byte>>()
+            for (track in missing) {
+                val amps = AudioWaveformExtractor.extract(track.path)
+                if (amps.isNotEmpty()) {
+                    extractedById[track.id] = amps
+                }
+            }
+            if (extractedById.isNotEmpty()) {
+                _uiState.update { state ->
+                    val updated = state.audioTracks.map { t ->
+                        val amps = extractedById[t.id]
+                        if (amps != null && AudioWaveformExtractor.needsDynamicReextract(t.rawWaveformAmplitudes)) {
+                            t.copy(rawWaveformAmplitudes = amps)
+                        } else {
+                            t
+                        }
+                    }
+                    state.copy(audioTracks = updated)
+                }
+            }
         }
     }
 
@@ -1304,7 +1462,12 @@ class NoteDetailViewModel internal constructor(
                     1000L
                 }
 
-                val newTrack = AudioTrack(path = destFile.absolutePath, durationMs = durMs)
+                val extractedAmps = AudioWaveformExtractor.extract(destFile.absolutePath)
+                val newTrack = AudioTrack(
+                    path = destFile.absolutePath,
+                    durationMs = durMs,
+                    rawWaveformAmplitudes = extractedAmps
+                )
                 pendingFileAdditions.add(destFile.absolutePath)
                 val updatedTracks = (_uiState.value.audioTracks + newTrack).take(3)
                 _uiState.value = _uiState.value.copy(audioTracks = updatedTracks)
@@ -1573,7 +1736,8 @@ class NoteDetailViewModel internal constructor(
                 val resultFile = audioRecorderManager.stopRecording()
                 val totalDur = state.recordingDurationMs
                 if (resultFile != null && resultFile.exists() && resultFile.length() > 0L && updatedTracks.size < 3) {
-                    val newTrack = AudioTrack(path = resultFile.absolutePath, durationMs = totalDur)
+                    val recordedWave = audioRecorderManager.consumeRecordedWaveform()
+                    val newTrack = AudioTrack(path = resultFile.absolutePath, durationMs = totalDur, rawWaveformAmplitudes = recordedWave)
                     pendingFileAdditions.add(resultFile.absolutePath)
                     updatedTracks = (updatedTracks + newTrack).take(3)
                 }
@@ -1681,7 +1845,8 @@ class NoteDetailViewModel internal constructor(
                 val resultFile = audioRecorderManager.stopRecording()
                 val totalDur = state.recordingDurationMs
                 if (resultFile != null && resultFile.exists() && resultFile.length() > 0L && updatedTracks.size < 3) {
-                    val newTrack = AudioTrack(path = resultFile.absolutePath, durationMs = totalDur)
+                    val recordedWave = audioRecorderManager.consumeRecordedWaveform()
+                    val newTrack = AudioTrack(path = resultFile.absolutePath, durationMs = totalDur, rawWaveformAmplitudes = recordedWave)
                     pendingFileAdditions.add(resultFile.absolutePath)
                     updatedTracks = (updatedTracks + newTrack).take(3)
                 }
@@ -1770,7 +1935,8 @@ class NoteDetailViewModel internal constructor(
                     val resultFile = audioRecorderManager.stopRecording()
                     val totalDur = state.recordingDurationMs
                     if (resultFile != null && resultFile.exists() && resultFile.length() > 0L && updatedTracks.size < 3) {
-                        val newTrack = AudioTrack(path = resultFile.absolutePath, durationMs = totalDur)
+                        val recordedWave = audioRecorderManager.consumeRecordedWaveform()
+                        val newTrack = AudioTrack(path = resultFile.absolutePath, durationMs = totalDur, rawWaveformAmplitudes = recordedWave)
                         updatedTracks = (updatedTracks + newTrack).take(3)
                     }
                 }

@@ -66,7 +66,12 @@ class BackupExporter @Inject constructor(
 
             // 3. Collect DataStore preferences
             val audioFormat = prefsManager.audioFormat.first().name
-            val sttModel = SttModelSpec.fromId(prefsManager.sttModel.first())?.id ?: SttModelSpec.PARAKEET_ULTRA.id
+            val rawSttModel = prefsManager.sttModel.first()
+            val sttModel = if (rawSttModel.equals("NONE", ignoreCase = true)) {
+                "NONE"
+            } else {
+                SttModelSpec.fromId(rawSttModel)?.id ?: SttModelSpec.PARAKEET_ULTRA.id
+            }
             val indicVariantCode = prefsManager.indicVariantCode.first()
             val themeMode = prefsManager.appThemeMode.first().name
             val timeFormat = prefsManager.timeFormat.first().name

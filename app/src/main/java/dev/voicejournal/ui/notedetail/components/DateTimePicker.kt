@@ -501,7 +501,7 @@ private fun LandscapeTimePicker(
         val centerDotRadiusPx = with(density) { 4.dp.toPx() }
         val handStrokeWidthPx = with(density) { 2.dp.toPx() }
         val smallDotRadiusPx = with(density) { 2.5f.dp.toPx() }
-        val dialFaceColor = if (colors.isLight) Color(0xFFE6E1E8) else Color(0xFF49454E)
+        val dialFaceColor = colors.surfaceVariant
 
         val selectorAngleDeg = remember(isMinute, selectedHour, selectedMinute) {
             if (!isMinute) {

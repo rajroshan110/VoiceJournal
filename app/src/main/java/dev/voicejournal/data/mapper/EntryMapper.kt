@@ -26,6 +26,13 @@ fun List<AudioTrack>.toTracksJson(): String {
             put("transcriptModel", track.transcriptModel)
             put("transcriptLanguage", track.transcriptLanguage)
             put("transcriptVersion", track.transcriptVersion)
+            if (track.rawWaveformAmplitudes.isNotEmpty()) {
+                val ampArray = JSONArray()
+                for (amp in track.rawWaveformAmplitudes) {
+                    ampArray.put(amp.toInt())
+                }
+                put("waveformAmplitudes", ampArray)
+            }
         }
         array.put(obj)
     }
@@ -40,6 +47,14 @@ fun String.toAudioTracks(): List<AudioTrack> {
         val list = mutableListOf<AudioTrack>()
         for (i in 0 until array.length()) {
             val obj = array.getJSONObject(i)
+            val ampJson = obj.optJSONArray("waveformAmplitudes")
+            val rawAmplitudes = if (ampJson != null && ampJson.length() > 0) {
+                List(ampJson.length()) { idx ->
+                    ampJson.optInt(idx, 15).coerceIn(10, 100).toByte()
+                }
+            } else {
+                emptyList()
+            }
             list.add(
                 AudioTrack(
                     id = obj.optString("id", ""),
@@ -49,7 +64,8 @@ fun String.toAudioTracks(): List<AudioTrack> {
                     transcriptCreatedAt = obj.optLong("transcriptCreatedAt", 0L).takeIf { it > 0L },
                     transcriptModel = obj.optString("transcriptModel", "").takeIf { it.isNotEmpty() },
                     transcriptLanguage = obj.optString("transcriptLanguage", "").takeIf { it.isNotEmpty() },
-                    transcriptVersion = obj.optString("transcriptVersion", "").takeIf { it.isNotEmpty() }
+                    transcriptVersion = obj.optString("transcriptVersion", "").takeIf { it.isNotEmpty() },
+                    rawWaveformAmplitudes = rawAmplitudes
                 )
             )
         }

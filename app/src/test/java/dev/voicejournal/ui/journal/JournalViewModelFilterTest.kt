@@ -276,4 +276,45 @@ class JournalViewModelFilterTest {
         coVerify { journalRepository.setPinnedEntries(listOf(1L), false) }
         assertFalse(vm.selectionState.value.isSelectionMode)
     }
+
+    @Test
+    fun testDurationAndTitleSortOptionsKeepPinnedAtTop() {
+        val shortUnpinned = JournalEntry(id = 1L, createdAt = 100L, updatedAt = 100L, title = "Beta", duration = 5_000L, isPinned = false)
+        val longUnpinned = JournalEntry(id = 2L, createdAt = 200L, updatedAt = 200L, title = "Alpha", duration = 30_000L, isPinned = false)
+        val textOnlyUnpinned = JournalEntry(id = 3L, createdAt = 300L, updatedAt = 300L, title = null, userText = "Gamma note", duration = 0L, isPinned = false)
+        val pinnedShort = JournalEntry(id = 4L, createdAt = 50L, updatedAt = 50L, title = "Zulu", duration = 2_000L, isPinned = true)
+        every { getAllEntriesUseCase.invoke() } returns MutableStateFlow(listOf(shortUnpinned, longUnpinned, textOnlyUnpinned, pinnedShort))
+
+        val vm = JournalViewModel(
+            context = mockContext,
+            savedStateHandle = SavedStateHandle(),
+            getAllEntriesUseCase = getAllEntriesUseCase,
+            getAllTagsUseCase = getAllTagsUseCase,
+            deleteEntryUseCase = deleteEntryUseCase,
+            extractUnifiedTagsUseCase = extractUnifiedTagsUseCase,
+            journalRepository = journalRepository,
+            audioPlayerManager = audioPlayerManager,
+            userPreferencesManager = userPreferencesManager,
+            importManager = importManager,
+            defaultDispatcher = testDispatcher,
+            ioDispatcher = testDispatcher
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        vm.setSortOption(SortOption.DURATION_DESC)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf(4L, 2L, 1L, 3L), vm.uiState.value.entries.map { it.id })
+
+        vm.setSortOption(SortOption.DURATION_ASC)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf(4L, 1L, 2L, 3L), vm.uiState.value.entries.map { it.id })
+
+        vm.setSortOption(SortOption.TITLE_ASC)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf(4L, 2L, 1L, 3L), vm.uiState.value.entries.map { it.id })
+
+        vm.setSortOption(SortOption.TITLE_DESC)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf(4L, 3L, 1L, 2L), vm.uiState.value.entries.map { it.id })
+    }
 }

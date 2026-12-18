@@ -183,24 +183,5 @@ fun ShimmerSkeletonCard(
                     .background(brush)
             )
         }
-
-        Spacer(modifier = Modifier.height(Spacing.SpaceXs))
-
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)) {
-            Box(
-                modifier = Modifier
-                    .width(52.dp)
-                    .height(12.dp)
-                    .clip(RoundedCornerShape(Radius.RadiusXs))
-                    .background(brush)
-            )
-            Box(
-                modifier = Modifier
-                    .width(58.dp)
-                    .height(12.dp)
-                    .clip(RoundedCornerShape(Radius.RadiusXs))
-                    .background(brush)
-            )
-        }
     }
 }

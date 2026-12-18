@@ -102,6 +102,7 @@ class NoteDetailTranscriptionCancelTest {
 
         val audioPlayerManager = mockk<AudioPlayerManager>(relaxed = true)
         every { audioPlayerManager.playbackState } returns MutableStateFlow(PlayerState.Idle)
+        every { audioPlayerManager.playbackSpeed } returns MutableStateFlow(1.0f)
 
         val sttEngine = mockk<SpeechToTextEngine>(relaxed = true)
         every { sttEngine.selectedModel } returns MutableStateFlow(SttModelSpec.PARAKEET_ULTRA)

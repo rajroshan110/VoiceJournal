@@ -11,7 +11,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -57,7 +56,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.Share
 import dev.voicejournal.domain.model.JournalFeedStyle
-import dev.voicejournal.domain.model.Tag
 import dev.voicejournal.domain.model.TagType
 import dev.voicejournal.ui.designsystem.motion.NavigationMotion
 import dev.voicejournal.ui.journal.components.*
@@ -348,10 +346,8 @@ fun JournalScreen(
                         JournalHeader(
                             isSearchActive = uiState.isSearchActive,
                             searchQuery = uiState.searchQuery,
-                            currentSortOption = uiState.sortOption,
                             onSearchToggle = { viewModel.toggleSearch() },
                             onSearchQueryChange = { query -> viewModel.setSearchQuery(query) },
-                            onSortOptionSelect = { option -> viewModel.setSortOption(option) },
                             onSettingsClick = { navController.navigate(Screen.Settings.route) },
                             onMenuClick = onOpenDrawer,
                             hasFilterBar = hasFilterBar,
@@ -701,14 +697,13 @@ fun JournalScreen(
                 is FeedState.Success -> {
                     val colors = AppTheme.colors
                     val isClassicStyle = uiState.journalFeedStyle == JournalFeedStyle.CLASSIC
-                    val feedItems = remember(state.entries, uiState.sortOption, isClassicStyle) {
-                        if (isClassicStyle) emptyList()
-                        else JournalTimelineGrouper.groupEntries(state.entries, uiState.sortOption)
+                    val feedItems = remember(state.entries) {
+                        JournalTimelineGrouper.groupEntries(state.entries)
                     }
                     LazyColumn(
                         state = listState,
                         overscrollEffect = null,
-                        contentPadding = PaddingValues(top = Spacing.SpaceX2s, bottom = bottomContentClearance),
+                        contentPadding = PaddingValues(top = 0.dp, bottom = bottomContentClearance),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         if (!uiState.permissionGranted) {
@@ -775,112 +770,55 @@ fun JournalScreen(
                             }
                         }
 
-                        if (isClassicStyle) {
-                            items(
-                                items = state.entries,
-                                key = { it.id },
-                                contentType = { "journal_entry" }
-                            ) { entry ->
-                                val isPlaying by remember(entry.id) {
-                                    derivedStateOf {
-                                        cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Playing
-                                    }
+                        itemsIndexed(
+                            items = feedItems,
+                            key = { _, item -> item.key },
+                            contentType = { _, item ->
+                                when (item) {
+                                    is JournalFeedItem.SectionHeader -> "section_header"
+                                    is JournalFeedItem.EntryItem -> "journal_entry"
                                 }
-                                val isBuffering by remember(entry.id) {
-                                    derivedStateOf {
-                                        cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Buffering
-                                    }
-                                }
-                                val isAudioError by remember(entry.id) {
-                                    derivedStateOf {
-                                        cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Error
-                                    }
-                                }
-                                val currentPos by remember(entry.id) {
-                                    derivedStateOf {
-                                        if (cardPlaybackState.activeEntryId == entry.id) cardPlaybackState.currentPositionMs else 0L
-                                    }
-                                }
-                                val isSelected = entry.id in selectionState.selectedEntryIds
-
-                                EntryCard(
-                                    entry = entry,
-                                    activeTrackId = cardPlaybackState.activeTrackId,
-                                    isPlaying = isPlaying,
-                                    isBuffering = isBuffering,
-                                    isAudioError = isAudioError,
-                                    currentPositionMs = currentPos,
-                                    timeFormat = uiState.timeFormat,
-                                    isMoodEnabled = uiState.isMoodEnabled,
-                                    isClassicCardStyle = true,
-                                    onPlayPauseTrackClick = { track ->
-                                        if (selectionState.isSelectionMode) {
-                                            viewModel.toggleEntrySelection(entry.id)
-                                        } else {
-                                            viewModel.playTrack(entry, track)
-                                        }
-                                    },
-                                    onSeekTrackFraction = { track, fraction -> viewModel.seekTrackToFraction(entry, track, fraction) },
-                                    onCardClick = {
-                                        if (selectionState.isSelectionMode) {
-                                            viewModel.toggleEntrySelection(entry.id)
-                                        } else {
-                                            pendingNavEntryId = entry.id
-                                            navController.navigate(Screen.NoteDetail.createRoute(entry.id))
-                                        }
-                                    },
-                                    onImageClick = { imgUri ->
-                                        if (selectionState.isSelectionMode) {
-                                            viewModel.toggleEntrySelection(entry.id)
-                                        } else {
-                                            selectedLightboxImage = imgUri
-                                        }
-                                    },
-                                    onTagClick = { tag ->
-                                        if (selectionState.isSelectionMode) {
-                                            viewModel.toggleEntrySelection(entry.id)
-                                        } else {
-                                            if (tag.type == TagType.PERSON) {
-                                                viewModel.togglePersonFilter(tag.name)
-                                            } else {
-                                                viewModel.toggleTagFilter(tag.name)
-                                            }
-                                        }
-                                    },
-                                    isSelected = isSelected,
-                                    isSelectionMode = selectionState.isSelectionMode,
-                                    onLongClick = { viewModel.toggleEntrySelection(entry.id) },
-                                    modifier = Modifier.animateItem(placementSpec = null)
-                                )
                             }
-                        } else {
-                            itemsIndexed(
-                                items = feedItems,
-                                key = { _, item -> item.key },
-                                contentType = { _, item ->
-                                    when (item) {
-                                        is JournalFeedItem.SectionHeader -> "section_header"
-                                        is JournalFeedItem.EntryItem -> "journal_entry"
-                                    }
-                                }
-                            ) { index, feedItem ->
-                                when (feedItem) {
-                                    is JournalFeedItem.SectionHeader -> {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(
-                                                    start = Spacing.SpaceLg,
-                                                    end = Spacing.SpaceLg,
-                                                    top = if (index == 0) Spacing.SpaceXs else Spacing.SpaceLg,
-                                                    bottom = Spacing.SpaceX2s
-                                                )
+                        ) { index, feedItem ->
+                            when (feedItem) {
+                                is JournalFeedItem.SectionHeader -> {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(
+                                                start = Spacing.SpaceLg,
+                                                end = Spacing.SpaceLg,
+                                                top = if (index == 0) 0.dp else Spacing.SpaceMd,
+                                                bottom = if (index == 0) 2.dp else Spacing.SpaceX2s
+                                            )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
+                                            if (index == 0) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)
+                                                ) {
+                                                    Text(
+                                                        text = feedItem.title,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (feedItem.title == "Pinned") colors.primary else colors.textSecondary
+                                                    )
+                                                    Text(
+                                                        text = "· ${feedItem.count}",
+                                                        style = MaterialTheme.typography.labelMedium.tabularNumbers(),
+                                                        color = colors.textSecondary.copy(alpha = 0.8f)
+                                                    )
+                                                }
+                                                FeedSortButton(
+                                                    currentSortOption = uiState.sortOption,
+                                                    onSortOptionSelect = { option -> viewModel.setSortOption(option) }
+                                                )
+                                            } else {
                                                 Text(
                                                     text = feedItem.title,
                                                     style = MaterialTheme.typography.labelLarge,
@@ -893,59 +831,110 @@ fun JournalScreen(
                                                     color = colors.textSecondary.copy(alpha = 0.8f)
                                                 )
                                             }
-                                            Spacer(modifier = Modifier.height(Spacing.SpaceXs))
-                                            HorizontalDivider(color = colors.sectionDivider)
+                                        }
+                                        Spacer(modifier = Modifier.height(if (index == 0) 0.dp else Spacing.SpaceX2s))
+                                        HorizontalDivider(color = colors.sectionDivider)
+                                    }
+                                }
+
+                                is JournalFeedItem.EntryItem -> {
+                                    val entry = feedItem.entry
+                                    val isPlaying by remember(entry.id) {
+                                        derivedStateOf {
+                                            cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Playing
+                                        }
+                                    }
+                                    val isBuffering by remember(entry.id) {
+                                        derivedStateOf {
+                                            cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Buffering
+                                        }
+                                    }
+                                    val isAudioError by remember(entry.id) {
+                                        derivedStateOf {
+                                            cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Error
+                                        }
+                                    }
+                                    val isActiveEntry by remember(entry.id) {
+                                        derivedStateOf {
+                                            cardPlaybackState.activeEntryId == entry.id &&
+                                                (cardPlaybackState.status == PlaybackStatus.Playing ||
+                                                    cardPlaybackState.status == PlaybackStatus.Buffering)
+                                        }
+                                    }
+                                    val currentPos by remember(entry.id) {
+                                        derivedStateOf {
+                                            if (cardPlaybackState.activeEntryId == entry.id) cardPlaybackState.currentPositionMs else 0L
                                         }
                                     }
 
-                                    is JournalFeedItem.EntryItem -> {
-                                        val entry = feedItem.entry
-                                        val isPlaying by remember(entry.id) {
-                                            derivedStateOf {
-                                                cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Playing
-                                            }
-                                        }
-                                        val isBuffering by remember(entry.id) {
-                                            derivedStateOf {
-                                                cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Buffering
-                                            }
-                                        }
-                                        val isAudioError by remember(entry.id) {
-                                            derivedStateOf {
-                                                cardPlaybackState.activeEntryId == entry.id && cardPlaybackState.status == PlaybackStatus.Error
-                                            }
-                                        }
-                                        val isActiveEntry by remember(entry.id) {
-                                            derivedStateOf {
-                                                cardPlaybackState.activeEntryId == entry.id &&
-                                                    (cardPlaybackState.status == PlaybackStatus.Playing ||
-                                                        cardPlaybackState.status == PlaybackStatus.Buffering)
-                                            }
-                                        }
-                                        val currentPos by remember(entry.id) {
-                                            derivedStateOf {
-                                                if (cardPlaybackState.activeEntryId == entry.id) cardPlaybackState.currentPositionMs else 0L
-                                            }
-                                        }
+                                    val feedStyle = uiState.journalFeedStyle
+                                    val isSelected = entry.id in selectionState.selectedEntryIds
+                                    val showBottomDivider = feedStyle != JournalFeedStyle.CLASSIC &&
+                                        feedItems.getOrNull(index + 1) is JournalFeedItem.EntryItem
 
-                                        val isSelected = entry.id in selectionState.selectedEntryIds
-                                        val showBottomDivider = feedItems.getOrNull(index + 1) is JournalFeedItem.EntryItem
+                                    val activeTrackIdForEntry = if (cardPlaybackState.activeEntryId == entry.id &&
+                                        cardPlaybackState.status != PlaybackStatus.Idle &&
+                                        cardPlaybackState.status != PlaybackStatus.Error
+                                    ) {
+                                        cardPlaybackState.activeTrackId
+                                    } else {
+                                        null
+                                    }
 
+                                    if (isClassicStyle) {
+                                        EntryCard(
+                                            entry = entry,
+                                            activeTrackId = activeTrackIdForEntry,
+                                            isPlaying = isPlaying,
+                                            isBuffering = isBuffering,
+                                            isAudioError = isAudioError,
+                                            currentPositionMs = currentPos,
+                                            timeFormat = uiState.timeFormat,
+                                            isMoodEnabled = uiState.isMoodEnabled,
+                                            isActiveEntry = false,
+                                            isClassicCardStyle = true,
+                                            feedStyle = feedStyle,
+                                            onPlayPauseTrackClick = { track ->
+                                                if (selectionState.isSelectionMode) {
+                                                    viewModel.toggleEntrySelection(entry.id)
+                                                } else {
+                                                    viewModel.playTrack(entry, track)
+                                                }
+                                            },
+                                            onSeekTrackFraction = { track, fraction -> viewModel.seekTrackToFraction(entry, track, fraction) },
+                                            onCardClick = {
+                                                if (selectionState.isSelectionMode) {
+                                                    viewModel.toggleEntrySelection(entry.id)
+                                                } else {
+                                                    pendingNavEntryId = entry.id
+                                                    navController.navigate(Screen.NoteDetail.createRoute(entry.id))
+                                                }
+                                            },
+                                            onImageClick = { imgUri ->
+                                                if (selectionState.isSelectionMode) {
+                                                    viewModel.toggleEntrySelection(entry.id)
+                                                } else {
+                                                    selectedLightboxImage = imgUri
+                                                }
+                                            },
+                                            isSelected = isSelected,
+                                            onLongClick = { viewModel.toggleEntrySelection(entry.id) },
+                                            modifier = Modifier.animateItem(placementSpec = null)
+                                        )
+                                    } else {
                                         Column(modifier = Modifier.fillMaxWidth().animateItem(placementSpec = null)) {
                                             EntryCard(
                                                 entry = entry,
-                                                activeTrackId = cardPlaybackState.activeTrackId,
+                                                activeTrackId = activeTrackIdForEntry,
                                                 isPlaying = isPlaying,
                                                 isBuffering = isBuffering,
                                                 isAudioError = isAudioError,
                                                 currentPositionMs = currentPos,
                                                 timeFormat = uiState.timeFormat,
                                                 isMoodEnabled = uiState.isMoodEnabled,
-                                                isTopicsEnabled = uiState.isTopicsEnabled,
-                                                isPeopleEnabled = uiState.isPeopleEnabled,
-                                                isFolderEnabled = uiState.isFolderEnabled,
                                                 isActiveEntry = isActiveEntry,
                                                 isClassicCardStyle = false,
+                                                feedStyle = feedStyle,
                                                 onPlayPauseTrackClick = { track ->
                                                     if (selectionState.isSelectionMode) {
                                                         viewModel.toggleEntrySelection(entry.id)
@@ -969,19 +958,7 @@ fun JournalScreen(
                                                         selectedLightboxImage = imgUri
                                                     }
                                                 },
-                                                onTagClick = { tag ->
-                                                    if (selectionState.isSelectionMode) {
-                                                        viewModel.toggleEntrySelection(entry.id)
-                                                    } else {
-                                                        if (tag.type == TagType.PERSON) {
-                                                            viewModel.togglePersonFilter(tag.name)
-                                                        } else {
-                                                            viewModel.toggleTagFilter(tag.name)
-                                                        }
-                                                    }
-                                                },
                                                 isSelected = isSelected,
-                                                isSelectionMode = selectionState.isSelectionMode,
                                                 onLongClick = { viewModel.toggleEntrySelection(entry.id) }
                                             )
                                             if (showBottomDivider) {

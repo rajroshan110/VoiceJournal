@@ -19,5 +19,7 @@ object ComponentDimens {
     val FabSize: Dp = 56.dp
     val CircleActionVisualSize: Dp = 40.dp
     val AudioBarMinHeight: Dp = 44.dp
-    val SearchBarMinHeight: Dp = 48.dp
+    val SearchBarHeight: Dp = 42.dp
+    val TopBarHeight: Dp = 52.dp
+    val JournalTopBarHeight: Dp = 50.dp
 }
