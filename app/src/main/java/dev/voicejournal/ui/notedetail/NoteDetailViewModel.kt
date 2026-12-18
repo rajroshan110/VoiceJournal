@@ -98,6 +98,7 @@ data class NoteDetailUiState(
     val currentPositionMs: Long = 0L,
     val trackSpeeds: Map<String, Float> = emptyMap(),
     val trackPositions: Map<String, Long> = emptyMap(),
+    val trackDurations: Map<String, Long> = emptyMap(),
     val transcriptExpanded: Boolean = false,
     val expandedTrackId: String? = null,
     val titleText: String = "",
@@ -136,6 +137,9 @@ data class NoteDetailUiState(
 
     fun displayPositionForTrack(trackId: String): Long =
         if (playingTrackId == trackId) currentPositionMs else (trackPositions[trackId] ?: 0L)
+
+    fun effectiveDurationForTrack(track: AudioTrack): Long =
+        trackDurations[track.id]?.takeIf { it > 0L } ?: track.durationMs
     /**
      * Lists all locally downloaded STT model options (and IndicConformer variants)
      * for quick switching from the NoteDetail long-press model picker.
@@ -372,7 +376,12 @@ class NoteDetailViewModel internal constructor(
                                 state.copy(
                                     isPlaying = true,
                                     playingTrackId = matchingTrack.id,
-                                    currentPositionMs = playState.currentPosition
+                                    currentPositionMs = playState.currentPosition,
+                                    trackDurations = if (playState.totalDuration > 0L) {
+                                        state.trackDurations + (matchingTrack.id to playState.totalDuration)
+                                    } else {
+                                        state.trackDurations
+                                    }
                                 )
                             } else {
                                 state
@@ -393,7 +402,12 @@ class NoteDetailViewModel internal constructor(
                                     isPlaying = false,
                                     playingTrackId = matchingTrack.id,
                                     currentPositionMs = playState.currentPosition,
-                                    trackPositions = state.trackPositions + (matchingTrack.id to playState.currentPosition)
+                                    trackPositions = state.trackPositions + (matchingTrack.id to playState.currentPosition),
+                                    trackDurations = if (playState.totalDuration > 0L) {
+                                        state.trackDurations + (matchingTrack.id to playState.totalDuration)
+                                    } else {
+                                        state.trackDurations
+                                    }
                                 )
                             } else {
                                 state
@@ -943,7 +957,7 @@ class NoteDetailViewModel internal constructor(
     }
 
     fun seekTrackToFraction(track: AudioTrack, fraction: Float) {
-        val total = track.durationMs.coerceAtLeast(1000L)
+        val total = _uiState.value.effectiveDurationForTrack(track).coerceAtLeast(1000L)
         val targetPos = (fraction.coerceIn(0f, 1f) * total).toLong()
         if (_uiState.value.playingTrackId == track.id) {
             audioPlayerManager.seekTo(targetPos)
@@ -963,8 +977,8 @@ class NoteDetailViewModel internal constructor(
 
     fun skipTrackBackward(track: AudioTrack, offsetMs: Long = 5_000L) {
         if (_uiState.value.playingTrackId == track.id) {
-            audioPlayerManager.skipBackward(offsetMs)
-            val updatedPos = (_uiState.value.currentPositionMs - offsetMs).coerceAtLeast(0L)
+            val playerTarget = audioPlayerManager.skipBackward(offsetMs)
+            val updatedPos = playerTarget ?: (_uiState.value.currentPositionMs - offsetMs).coerceAtLeast(0L)
             _uiState.update {
                 it.copy(
                     currentPositionMs = updatedPos,
@@ -976,9 +990,9 @@ class NoteDetailViewModel internal constructor(
 
     fun skipTrackForward(track: AudioTrack, offsetMs: Long = 5_000L) {
         if (_uiState.value.playingTrackId == track.id) {
-            val maxDur = track.durationMs.coerceAtLeast(0L)
-            audioPlayerManager.skipForward(offsetMs, fallbackDurationMs = maxDur)
-            val updatedPos = (_uiState.value.currentPositionMs + offsetMs).coerceAtMost(maxDur)
+            val maxDur = _uiState.value.effectiveDurationForTrack(track).coerceAtLeast(0L)
+            val playerTarget = audioPlayerManager.skipForward(offsetMs, fallbackDurationMs = maxDur)
+            val updatedPos = playerTarget ?: (_uiState.value.currentPositionMs + offsetMs).coerceAtMost(maxDur)
             _uiState.update {
                 it.copy(
                     currentPositionMs = updatedPos,
@@ -990,9 +1004,11 @@ class NoteDetailViewModel internal constructor(
 
     fun cyclePlaybackSpeed(track: AudioTrack) {
         val currentSpeed = _uiState.value.speedForTrack(track.id)
-        val nextSpeed = when (currentSpeed) {
-            1.0f -> 1.5f
-            1.5f -> 2.0f
+        val nextSpeed = when {
+            currentSpeed < 1.1f -> 1.25f
+            currentSpeed < 1.4f -> 1.5f
+            currentSpeed < 1.65f -> 1.75f
+            currentSpeed < 1.9f -> 2.0f
             else -> 1.0f
         }
         _uiState.update {

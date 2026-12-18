@@ -6,6 +6,9 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -81,28 +84,56 @@ fun WaveformVisualizer(
 
     val targetProgress = progress.coerceIn(0f, 1f)
     val animatableProgress = remember(trackKey) { Animatable(targetProgress) }
+    val latestTargetProgress by rememberUpdatedState(targetProgress)
+    val isDraggingState by rememberUpdatedState(isDragging)
 
-    LaunchedEffect(targetProgress, isDragging, trackKey) {
-        if (!isDragging) {
-            val delta = kotlin.math.abs(targetProgress - animatableProgress.value)
-            when {
-                targetProgress == 0f && animatableProgress.value > 0f -> {
+    LaunchedEffect(trackKey) {
+        var animJob: Job? = null
+        var isSkipGlideActive = false
+        var activeSkipGoal = 0f
+
+        snapshotFlow { latestTargetProgress to isDraggingState }
+            .collect { (target, dragging) ->
+                if (dragging) {
+                    animJob?.cancel()
+                    isSkipGlideActive = false
+                    return@collect
+                }
+
+                if (target == 0f && animatableProgress.value > 0f) {
+                    animJob?.cancel()
+                    isSkipGlideActive = false
                     animatableProgress.snapTo(0f)
+                    return@collect
                 }
-                delta > 0.035f -> {
-                    animatableProgress.animateTo(
-                        targetValue = targetProgress,
-                        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
-                    )
+
+                if (isSkipGlideActive && animJob?.isActive == true && kotlin.math.abs(target - activeSkipGoal) <= 0.025f) {
+                    // Keep the in-flight skip glide smooth; don't cancel on routine 60ms ticks
+                    return@collect
                 }
-                else -> {
-                    animatableProgress.animateTo(
-                        targetValue = targetProgress,
-                        animationSpec = tween(durationMillis = 65, easing = LinearEasing)
-                    )
+
+                val delta = kotlin.math.abs(target - animatableProgress.value)
+                animJob?.cancel()
+                if (delta > 0.035f) {
+                    isSkipGlideActive = true
+                    activeSkipGoal = target
+                    animJob = launch {
+                        animatableProgress.animateTo(
+                            targetValue = target,
+                            animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing)
+                        )
+                        isSkipGlideActive = false
+                    }
+                } else {
+                    isSkipGlideActive = false
+                    animJob = launch {
+                        animatableProgress.animateTo(
+                            targetValue = target,
+                            animationSpec = tween(durationMillis = 60, easing = LinearEasing)
+                        )
+                    }
                 }
             }
-        }
     }
 
     val currentFraction = if (isDragging) dragFraction else animatableProgress.value

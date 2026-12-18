@@ -2,12 +2,17 @@ package dev.voicejournal.audio
 
 import android.content.Context
 import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,6 +33,7 @@ sealed class PlayerState {
     data class Error(val message: String, val timestamp: Long = System.currentTimeMillis()) : PlayerState()
 }
 
+@OptIn(UnstableApi::class)
 class AudioPlayerManager(private val context: Context) {
     private var exoPlayer: ExoPlayer? = null
     private val _playbackState = MutableStateFlow<PlayerState>(PlayerState.Idle)
@@ -47,9 +53,13 @@ class AudioPlayerManager(private val context: Context) {
     @Volatile private var pendingSeekTargetMs: Long? = null
     @Volatile private var pendingSeekGuardUntilNs: Long = 0L
 
-    private fun isSeekGuardActive(reportedPositionMs: Long): Boolean {
+    private fun isSeekGuardActive(reportedPositionMs: Long, isReady: Boolean = true): Boolean {
         val target = pendingSeekTargetMs ?: return false
-        if (System.nanoTime() > pendingSeekGuardUntilNs || kotlin.math.abs(reportedPositionMs - target) <= 350L) {
+        if (System.nanoTime() > pendingSeekGuardUntilNs) {
+            pendingSeekTargetMs = null
+            return false
+        }
+        if (isReady && kotlin.math.abs(reportedPositionMs - target) <= 450L) {
             pendingSeekTargetMs = null
             return false
         }
@@ -58,7 +68,8 @@ class AudioPlayerManager(private val context: Context) {
 
     private fun effectivePosition(player: Player): Long {
         val raw = player.currentPosition
-        return if (isSeekGuardActive(raw)) (pendingSeekTargetMs ?: raw) else raw
+        val isReady = player.playbackState == Player.STATE_READY
+        return if (isSeekGuardActive(raw, isReady)) (pendingSeekTargetMs ?: raw) else raw
     }
 
     private val playerListener = object : Player.Listener {
@@ -99,7 +110,7 @@ class AudioPlayerManager(private val context: Context) {
             if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) return
             if (!playWhenReady && !player.isPlaying) {
                 val dur = player.duration.coerceAtLeast(0)
-                _playbackState.value = PlayerState.Paused(currentEntryId, player.currentPosition, dur, currentAudioPath)
+                _playbackState.value = PlayerState.Paused(currentEntryId, effectivePosition(player), dur, currentAudioPath)
                 progressJob?.cancel()
                 AudioPlaybackService.updateState(context, false, currentTitle, currentEntryId)
             }
@@ -146,7 +157,7 @@ class AudioPlayerManager(private val context: Context) {
         if (reason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS) {
             exoPlayer?.let { player ->
                 val dur = player.duration.coerceAtLeast(0)
-                _playbackState.value = PlayerState.Paused(currentEntryId, player.currentPosition, dur, currentAudioPath)
+                _playbackState.value = PlayerState.Paused(currentEntryId, effectivePosition(player), dur, currentAudioPath)
             }
             progressJob?.cancel()
             AudioPlaybackService.updateState(context, false, currentTitle, currentEntryId)
@@ -235,10 +246,15 @@ class AudioPlayerManager(private val context: Context) {
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build()
 
+            val extractorsFactory = DefaultExtractorsFactory()
+                .setConstantBitrateSeekingEnabled(true)
+
             exoPlayer = ExoPlayer.Builder(context)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(context, extractorsFactory))
                 .setAudioAttributes(audioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
                 .build().apply {
+                    setSeekParameters(SeekParameters.EXACT)
                     addListener(playerListener)
                 }
         }
@@ -250,7 +266,7 @@ class AudioPlayerManager(private val context: Context) {
         _playbackSpeed.value = clampedSpeed
         if (initialSeekMs > 0L) {
             pendingSeekTargetMs = initialSeekMs
-            pendingSeekGuardUntilNs = System.nanoTime() + 500_000_000L
+            pendingSeekGuardUntilNs = System.nanoTime() + 1_200_000_000L
         } else {
             pendingSeekTargetMs = null
         }
@@ -279,7 +295,8 @@ class AudioPlayerManager(private val context: Context) {
                 exoPlayer?.let { player ->
                     val duration = player.duration.coerceAtLeast(0)
                     val rawPos = player.currentPosition
-                    if (player.isPlaying && !isSeekGuardActive(rawPos)) {
+                    val isReady = player.playbackState == Player.STATE_READY
+                    if (player.isPlaying && !isSeekGuardActive(rawPos, isReady)) {
                         _playbackState.value = PlayerState.Playing(currentEntryId, rawPos, duration, currentAudioPath)
                     }
                 }
@@ -297,9 +314,11 @@ class AudioPlayerManager(private val context: Context) {
     }
 
     fun cyclePlaybackSpeed(): Float {
-        val next = when (_playbackSpeed.value) {
-            1.0f -> 1.5f
-            1.5f -> 2.0f
+        val next = when {
+            _playbackSpeed.value < 1.1f -> 1.25f
+            _playbackSpeed.value < 1.4f -> 1.5f
+            _playbackSpeed.value < 1.65f -> 1.75f
+            _playbackSpeed.value < 1.9f -> 2.0f
             else -> 1.0f
         }
         setPlaybackSpeed(next)
@@ -316,23 +335,23 @@ class AudioPlayerManager(private val context: Context) {
         }
     }
 
-    fun skipForward(offsetMs: Long = 5000L, fallbackDurationMs: Long = 0L) {
-        exoPlayer?.let { player ->
-            val maxDur = player.duration.takeIf { it > 0L }
-                ?: fallbackDurationMs.takeIf { it > 0L }
-                ?: Long.MAX_VALUE
-            val base = effectivePosition(player)
-            val target = (base + offsetMs).coerceAtMost(maxDur)
-            seekTo(target)
-        }
+    fun skipForward(offsetMs: Long = 5000L, fallbackDurationMs: Long = 0L): Long? {
+        val player = exoPlayer ?: return null
+        val maxDur = player.duration.takeIf { it > 0L }
+            ?: fallbackDurationMs.takeIf { it > 0L }
+            ?: Long.MAX_VALUE
+        val base = effectivePosition(player)
+        val target = (base + offsetMs).coerceAtMost(maxDur)
+        seekTo(target)
+        return target
     }
 
-    fun skipBackward(offsetMs: Long = 5000L) {
-        exoPlayer?.let { player ->
-            val base = effectivePosition(player)
-            val target = (base - offsetMs).coerceAtLeast(0L)
-            seekTo(target)
-        }
+    fun skipBackward(offsetMs: Long = 5000L): Long? {
+        val player = exoPlayer ?: return null
+        val base = effectivePosition(player)
+        val target = (base - offsetMs).coerceAtLeast(0L)
+        seekTo(target)
+        return target
     }
 
     fun pause() {
@@ -370,7 +389,7 @@ class AudioPlayerManager(private val context: Context) {
         val duration = exoPlayer?.duration?.takeIf { it > 0 } ?: Long.MAX_VALUE
         val clamped = positionMs.coerceIn(0L, duration)
         pendingSeekTargetMs = clamped
-        pendingSeekGuardUntilNs = System.nanoTime() + 450_000_000L
+        pendingSeekGuardUntilNs = System.nanoTime() + 1_200_000_000L
         try {
             exoPlayer?.seekTo(clamped)
         } catch (ignored: Exception) {}
@@ -398,6 +417,7 @@ class AudioPlayerManager(private val context: Context) {
         pendingSeekTargetMs = null
         pendingSeekGuardUntilNs = 0L
         _playbackSpeed.value = 1.0f
+        currentEntryId = null
         currentAudioPath = null
         _playbackState.value = PlayerState.Idle
         progressJob?.cancel()
@@ -412,6 +432,7 @@ class AudioPlayerManager(private val context: Context) {
         pendingSeekTargetMs = null
         pendingSeekGuardUntilNs = 0L
         _playbackSpeed.value = 1.0f
+        currentEntryId = null
         currentAudioPath = null
         _playbackState.value = PlayerState.Idle
         progressJob?.cancel()

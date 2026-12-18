@@ -119,12 +119,23 @@ class NoteDetailPlaybackIsolationTest {
         val track2 = AudioTrack(id = "t2", path = "/tmp/2.m4a", durationMs = 20_000L)
 
         vm.cyclePlaybackSpeed(track1)
+        assertEquals(1.25f, vm.uiState.value.speedForTrack("t1"), 0.001f)
+        assertEquals(1.0f, vm.uiState.value.speedForTrack("t2"), 0.001f)
+
+        vm.cyclePlaybackSpeed(track1)
         assertEquals(1.5f, vm.uiState.value.speedForTrack("t1"), 0.001f)
+        assertEquals(1.0f, vm.uiState.value.speedForTrack("t2"), 0.001f)
+
+        vm.cyclePlaybackSpeed(track1)
+        assertEquals(1.75f, vm.uiState.value.speedForTrack("t1"), 0.001f)
         assertEquals(1.0f, vm.uiState.value.speedForTrack("t2"), 0.001f)
 
         vm.cyclePlaybackSpeed(track1)
         assertEquals(2.0f, vm.uiState.value.speedForTrack("t1"), 0.001f)
         assertEquals(1.0f, vm.uiState.value.speedForTrack("t2"), 0.001f)
+
+        vm.cyclePlaybackSpeed(track1)
+        assertEquals(1.0f, vm.uiState.value.speedForTrack("t1"), 0.001f)
     }
 
     @Test
@@ -230,6 +241,8 @@ class NoteDetailPlaybackIsolationTest {
         val playbackStateFlow = MutableStateFlow<PlayerState>(PlayerState.Idle)
         val audioPlayerManager = mockk<AudioPlayerManager>(relaxed = true)
         every { audioPlayerManager.playbackState } returns playbackStateFlow
+        every { audioPlayerManager.skipForward(5_000L, any()) } returns 15_000L
+        every { audioPlayerManager.skipBackward(5_000L) } returns 10_000L
 
         val file = File(tempFolder.root, "skip.m4a").apply { writeBytes(byteArrayOf(1, 2)) }
         val track = AudioTrack(id = "t1", path = file.absolutePath, durationMs = 30_000L, rawWaveformAmplitudes = List(64) { 40.toByte() })
@@ -253,5 +266,10 @@ class NoteDetailPlaybackIsolationTest {
         vm.skipTrackBackward(track)
         assertEquals(10_000L, vm.uiState.value.displayPositionForTrack("t1"))
         verify(exactly = 1) { audioPlayerManager.skipBackward(5_000L) }
+
+        // Duration syncs with PlayerState.totalDuration when media reports different length
+        playbackStateFlow.value = PlayerState.Playing(entryId = 1L, currentPosition = 10_000L, totalDuration = 28_500L, audioPath = file.absolutePath)
+        advanceUntilIdle()
+        assertEquals(28_500L, vm.uiState.value.effectiveDurationForTrack(track))
     }
 }

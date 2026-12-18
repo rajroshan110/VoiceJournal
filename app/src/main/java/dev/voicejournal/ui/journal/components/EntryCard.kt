@@ -332,45 +332,18 @@ private fun CompactEntryRow(
                 .padding(horizontal = Spacing.SpaceLg, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                if (cleanTitle != null) {
-                    Text(
-                        text = cleanTitle,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (noteContent != null) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = noteContent,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                } else if (noteContent != null) {
-                    Text(
-                        text = noteContent,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Normal,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else {
-                    Text(
-                        text = if (hasAudio) "Voice note" else "Untitled note",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+            val displayLine = cleanTitle ?: noteContent ?: if (hasAudio) "Voice note" else "Untitled note"
+            val isFallback = cleanTitle == null && noteContent == null
+
+            Text(
+                text = displayLine,
+                style = if (isFallback) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+                fontWeight = if (cleanTitle != null) FontWeight.Medium else FontWeight.Normal,
+                color = if (isFallback) colors.textSecondary else colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
 
             Spacer(modifier = Modifier.width(Spacing.SpaceMd))
 

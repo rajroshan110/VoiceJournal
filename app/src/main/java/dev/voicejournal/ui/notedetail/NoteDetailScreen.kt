@@ -598,7 +598,7 @@ fun NoteDetailScreen(
                                 isAudioError = isTrackActive && !uiState.errorMessage.isNullOrBlank(),
                                 isActive = isTrackActive,
                                 currentPositionMs = uiState.displayPositionForTrack(track.id),
-                                durationMs = track.durationMs,
+                                durationMs = uiState.effectiveDurationForTrack(track),
                                 waveformAmplitudes = track.waveformAmplitudes,
                                 onPlayPauseClick = {
                                     if (trackSelectionState.isSelectionMode) {

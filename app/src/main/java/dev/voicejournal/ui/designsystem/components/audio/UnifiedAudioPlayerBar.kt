@@ -403,9 +403,11 @@ fun UnifiedAudioPlayerBar(
                         Spacer(modifier = Modifier.weight(1f))
 
                         if (onCycleSpeed != null) {
-                            val speedLabel = when (playbackSpeed) {
-                                1.5f -> "1.5x"
-                                2.0f -> "2x"
+                            val speedLabel = when {
+                                kotlin.math.abs(playbackSpeed - 1.25f) < 0.01f -> "1.25x"
+                                kotlin.math.abs(playbackSpeed - 1.5f) < 0.01f -> "1.5x"
+                                kotlin.math.abs(playbackSpeed - 1.75f) < 0.01f -> "1.75x"
+                                kotlin.math.abs(playbackSpeed - 2.0f) < 0.01f -> "2x"
                                 else -> "1x"
                             }
                             val isAccelerated = playbackSpeed != 1.0f

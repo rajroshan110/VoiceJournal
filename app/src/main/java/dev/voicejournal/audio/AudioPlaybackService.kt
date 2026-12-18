@@ -111,10 +111,10 @@ class AudioPlaybackService : Service() {
                 audioPlayerManager.togglePlayPause()
             }
             ACTION_SKIP_FORWARD -> {
-                audioPlayerManager.skipForward(10000L)
+                audioPlayerManager.skipForward()
             }
             ACTION_SKIP_BACKWARD -> {
-                audioPlayerManager.skipBackward(10000L)
+                audioPlayerManager.skipBackward()
             }
             ACTION_STOP -> {
                 audioPlayerManager.stop()
@@ -251,9 +251,9 @@ class AudioPlaybackService : Service() {
             .setOngoing(isPlaying)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setStyle(mediaStyle)
-            .addAction(android.R.drawable.ic_media_rew, "-10s", rewindPendingIntent)
+            .addAction(android.R.drawable.ic_media_rew, "-5s", rewindPendingIntent)
             .addAction(playPauseIcon, playPauseTitle, togglePendingIntent)
-            .addAction(android.R.drawable.ic_media_ff, "+10s", ffPendingIntent)
+            .addAction(android.R.drawable.ic_media_ff, "+5s", ffPendingIntent)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPendingIntent)
 
         return builder.build()
