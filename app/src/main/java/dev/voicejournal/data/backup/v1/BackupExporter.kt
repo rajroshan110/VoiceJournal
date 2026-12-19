@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.voicejournal.BuildConfig
+import dev.voicejournal.data.backup.crypto.BackupCrypto
 import dev.voicejournal.data.backup.v1.dto.NavigationBarPreferences
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
 import dev.voicejournal.data.local.db.AppDatabase
@@ -36,13 +37,18 @@ class BackupExporter @Inject constructor(
      */
     suspend fun exportToStream(
         outputStream: OutputStream,
-        onProgress: ((String) -> Unit)? = null
+        onProgress: ((String) -> Unit)? = null,
+        passphrase: CharArray? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
-        if (BuildConfig.DEBUG) Log.d("Backup", "Export started")
+        if (BuildConfig.DEBUG) Log.d("Backup", "Export started (encrypted=${passphrase != null})")
         onProgress?.invoke("Preparing backup…")
 
-        runCatching {
+        try {
+            runCatching {
+            if (passphrase != null && passphrase.isEmpty()) {
+                throw IllegalArgumentException("Backup password cannot be empty.")
+            }
             // 1. Fetch entries and tags from database
             onProgress?.invoke("Reading notes…")
             val entries = database.journalEntryDao().getAllEntriesForBackup()
@@ -158,17 +164,39 @@ class BackupExporter @Inject constructor(
             )
             val manifestJsonBytes = manifestJsonStr.toByteArray(StandardCharsets.UTF_8)
 
-            // 6. Stream package into ZIP archive
-            onProgress?.invoke("Creating archive…")
-            zipWriter.writeBackup(
-                outputStream = outputStream,
-                manifestJsonBytes = manifestJsonBytes,
-                entriesJsonBytes = entriesJsonBytes,
-                tagsJsonBytes = tagsJsonBytes,
-                attachmentsJsonBytes = attachmentsJsonBytes,
-                preferencesJsonBytes = preferencesJsonBytes,
-                collectedMedia = collectedMedia
-            )
+            // 6. Stream package into ZIP archive (optionally wrapped in AES-256-GCM envelope)
+            if (passphrase != null) {
+                onProgress?.invoke("Encrypting archive…")
+                val encryptingStream = BackupCrypto.EncryptingOutputStream(
+                    target = outputStream,
+                    passphrase = passphrase
+                )
+                try {
+                    zipWriter.writeBackup(
+                        outputStream = BackupCrypto.NonClosingOutputStream(encryptingStream),
+                        manifestJsonBytes = manifestJsonBytes,
+                        entriesJsonBytes = entriesJsonBytes,
+                        tagsJsonBytes = tagsJsonBytes,
+                        attachmentsJsonBytes = attachmentsJsonBytes,
+                        preferencesJsonBytes = preferencesJsonBytes,
+                        collectedMedia = collectedMedia
+                    )
+                    encryptingStream.finish()
+                } finally {
+                    encryptingStream.close()
+                }
+            } else {
+                onProgress?.invoke("Creating archive…")
+                zipWriter.writeBackup(
+                    outputStream = outputStream,
+                    manifestJsonBytes = manifestJsonBytes,
+                    entriesJsonBytes = entriesJsonBytes,
+                    tagsJsonBytes = tagsJsonBytes,
+                    attachmentsJsonBytes = attachmentsJsonBytes,
+                    preferencesJsonBytes = preferencesJsonBytes,
+                    collectedMedia = collectedMedia
+                )
+            }
             if (BuildConfig.DEBUG) Log.d("Backup", "Archive created")
 
             onProgress?.invoke("Finalizing backup…")
@@ -179,6 +207,9 @@ class BackupExporter @Inject constructor(
         }.onFailure { e ->
             Log.e("Backup", "Export failed: ${e.javaClass.simpleName}")
         }
+        } finally {
+            BackupCrypto.wipeCharArray(passphrase)
+        }
     }
 
     /**
@@ -187,13 +218,14 @@ class BackupExporter @Inject constructor(
      */
     suspend fun exportToFile(
         targetFile: File,
-        onProgress: ((String) -> Unit)? = null
+        onProgress: ((String) -> Unit)? = null,
+        passphrase: CharArray? = null
     ): Result<File> = withContext(Dispatchers.IO) {
         val tempFile = File(targetFile.parentFile ?: context.cacheDir, "${targetFile.name}.tmp")
         try {
             if (tempFile.exists()) tempFile.delete()
             FileOutputStream(tempFile).use { fos ->
-                val result = exportToStream(fos, onProgress)
+                val result = exportToStream(fos, onProgress, passphrase)
                 if (result.isFailure) {
                     throw result.exceptionOrNull() ?: Exception("Export stream failed")
                 }
@@ -207,6 +239,8 @@ class BackupExporter @Inject constructor(
         } catch (e: Exception) {
             if (tempFile.exists()) tempFile.delete()
             Result.failure(e)
+        } finally {
+            BackupCrypto.wipeCharArray(passphrase)
         }
     }
 }

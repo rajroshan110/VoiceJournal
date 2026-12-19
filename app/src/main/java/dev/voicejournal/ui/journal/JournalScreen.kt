@@ -133,23 +133,32 @@ fun JournalScreen(
     var selectedLightboxImage by rememberSaveable { mutableStateOf<String?>(null) }
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
     var showCategorizeSheet by rememberSaveable { mutableStateOf(false) }
-    var pendingImportUri by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
-
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         uri?.let {
-            pendingImportUri = it
+            viewModel.prepareImportFromUri(it)
         }
     }
 
-    pendingImportUri?.let { uri ->
+    uiState.pendingPlainImportUri?.let { uri ->
         dev.voicejournal.ui.components.BackupRestoreConfirmationDialog(
             onConfirm = {
-                pendingImportUri = null
+                viewModel.dismissPendingImport()
                 viewModel.importBackupFromUri(uri)
             },
-            onDismiss = { pendingImportUri = null }
+            onDismiss = { viewModel.dismissPendingImport() }
+        )
+    }
+
+    uiState.pendingEncryptedImportUri?.let { uri ->
+        dev.voicejournal.ui.components.BackupImportPasswordDialog(
+            isSubmitting = uiState.isImporting,
+            errorMessage = uiState.importPasswordError,
+            onConfirm = { passphrase ->
+                viewModel.importBackupFromUri(uri, passphrase)
+            },
+            onDismiss = { viewModel.dismissPendingImport() }
         )
     }
 
@@ -160,7 +169,7 @@ fun JournalScreen(
         )
     }
 
-    if (uiState.isImporting) {
+    if (uiState.isImporting && uiState.pendingEncryptedImportUri == null) {
         dev.voicejournal.ui.components.BackupRestoreProgressDialog(
             progressText = uiState.backupProgressText
         )

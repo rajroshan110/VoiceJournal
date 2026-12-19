@@ -65,9 +65,11 @@ fun SettingsScreen(
 
     // Set Custom PIN Dialog
     if (uiState.showPinSetupDialog) {
-        var pinInput by rememberSaveable { mutableStateOf("") }
-        var confirmInput by rememberSaveable { mutableStateOf("") }
-        var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
+        val pinLength = dev.voicejournal.data.local.datastore.UserPreferencesManager.CUSTOM_PIN_LENGTH
+        // Use remember (not rememberSaveable) so plaintext PIN digits are never written to saved instance state.
+        var pinInput by remember { mutableStateOf("") }
+        var confirmInput by remember { mutableStateOf("") }
+        var errorMessage by remember { mutableStateOf<String?>(null) }
 
         AppAlertDialog(
             onDismissRequest = { viewModel.dismissPinSetupDialog() },
@@ -82,18 +84,26 @@ fun SettingsScreen(
             text = {
                 Column {
                     Text(
-                        text = "Enter a 4-digit security PIN for locking your journal.",
+                        text = "Enter a $pinLength-digit security PIN for locking your journal.",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                         color = colors.textSecondary
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
                         value = pinInput,
-                        onValueChange = { if (it.length <= 4 && it.all { char -> char.isDigit() }) pinInput = it },
-                        label = { Text("Enter 4-digit PIN") },
+                        onValueChange = {
+                            if (it.length <= pinLength && it.all { char -> char.isDigit() }) {
+                                pinInput = it
+                                errorMessage = null
+                            }
+                        },
+                        label = { Text("Enter $pinLength-digit PIN") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.NumberPassword,
+                            autoCorrectEnabled = false
+                        ),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = colors.primary,
                             unfocusedBorderColor = colors.border,
@@ -105,11 +115,19 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = confirmInput,
-                        onValueChange = { if (it.length <= 4 && it.all { char -> char.isDigit() }) confirmInput = it },
-                        label = { Text("Confirm 4-digit PIN") },
+                        onValueChange = {
+                            if (it.length <= pinLength && it.all { char -> char.isDigit() }) {
+                                confirmInput = it
+                                errorMessage = null
+                            }
+                        },
+                        label = { Text("Confirm $pinLength-digit PIN") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.NumberPassword,
+                            autoCorrectEnabled = false
+                        ),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = colors.primary,
                             unfocusedBorderColor = colors.border,
@@ -131,8 +149,8 @@ fun SettingsScreen(
             confirmButton = {
                 AppPrimaryButton(
                     onClick = {
-                        if (pinInput.length < 4) {
-                            errorMessage = "PIN must be 4 digits"
+                        if (pinInput.length < pinLength) {
+                            errorMessage = "PIN must be $pinLength digits"
                         } else if (pinInput != confirmInput) {
                             errorMessage = "PINs do not match"
                         } else {

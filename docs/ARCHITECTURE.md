@@ -159,6 +159,8 @@ app/src/main/java/dev/voicejournal/
 │   ├── backup/                          # Import & Export orchestrators
 │   │   ├── ExportManager.kt             # High-level data export facade
 │   │   ├── ImportManager.kt             # High-level data import facade
+│   │   ├── crypto/                      # Optional backup archive encryption
+│   │   │   └── BackupCrypto.kt          # Streaming PBKDF2WithHmacSHA256 + chunked AES-256-GCM (.vjbackup.enc)
 │   │   └── v1/                          # Versioned backup format (v1) implementation
 │   │       ├── BackupDeserializer.kt    # Deserializes JSON backup payload into objects
 │   │       ├── BackupExporter.kt        # Writes entries and media to ZIP archive
@@ -403,29 +405,34 @@ app/src/main/java/dev/voicejournal/
 
 ```
 ================ EXPORT FLOW ================
-[ExportManager.exportData()]
+[ExportManager.exportData() / exportToUri()]
        │
        ▼
 [BackupExporter (v1)]
        │
-       ├─► Queries Room DB for all entries, tags, cross-refs, and images
-       ├─► Serializes entities into `backup_data.json` via [BackupSerializer]
-       ├─► Generates `manifest.json` via [BackupManifestBuilder]
-       ├─► Bundles recordings into `media/recordings/`
-       ├─► Bundles images into `media/images/`
-       └─► Writes compressed stream to target ZIP file via [BackupZipWriter]
+       ├─► Queries Room DB for all entries and tags
+       ├─► Collects audio/image attachments via [BackupMediaCollector]
+       ├─► Serializes `entries.json`, `tags.json`, `attachments.json`, `preferences.json` via [BackupSerializer]
+       ├─► Generates `manifest.json` (counts & SHA-256 checksums) via [BackupManifestBuilder]
+       ├─► Streams ZIP archive via [BackupZipWriter]
+       └─► When encryption is enabled (device-local toggle):
+             streams ZIP directly through [BackupCrypto.EncryptingOutputStream]
+             (PBKDF2WithHmacSHA256 + 64 KiB chunked AES-256-GCM, `.vjbackup.enc`)
 
 ================ IMPORT FLOW ================
-[ImportManager.importData()]
+[ImportManager.importData() / importFromUri()]
        │
        ▼
 [BackupImporter (v1)]
        │
+       ├─► Peeks first 8 bytes for `VJBKENC1` magic header
+       │     ├─► Encrypted: prompts for passphrase, decrypts via [BackupCrypto.DecryptingInputStream]
+       │     │     (verifies header, chunk index & isFinal AAD tags, drains trailing ZIP bytes)
+       │     └─► Plaintext: reads ZIP directly
        ├─► Unpacks ZIP archive into temporary cache directory via [BackupUnpacker]
-       ├─► Validates schema & version in `manifest.json` via [BackupValidator]
-       ├─► Parses JSON payload via [BackupDeserializer]
-       ├─► Restores entities inside Room DB transaction via [BackupRestorer]
-       └─► Copies media files into canonical `filesDir/recordings/` and `filesDir/images/`
+       ├─► Validates schema, checksums, counts & UUID links via [BackupValidator]
+       ├─► Parses JSON payloads via [BackupDeserializer]
+       └─► Restores DB, media & non-device-owned preferences atomically via [BackupRestorer]
 ```
 
 ---
@@ -475,12 +482,17 @@ context.filesDir/
    * Stores lightweight user settings (App Lock PIN, lock timeout, dark/light theme mode, default audio recording format).
 4. **Backup Archive Format (v1)**:
    ```text
-   voicejournal_backup_<timestamp>.zip
-   ├── manifest.json              # Version metadata, app build info, entity counts
-   ├── backup_data.json          # Serialized entries, tags, cross-references, images
-   └── media/
-       ├── recordings/            # All exported audio files
-       └── images/                # All exported image attachments
+   VoiceJournal_Backup_<timestamp>.vjbackup.zip   (plain ZIP when encryption is off)
+   ├── manifest.json              # Version metadata, counts, SHA-256 checksums
+   ├── entries.json               # Serialized journal entries
+   ├── tags.json                  # Serialized tags
+   ├── attachments.json           # Serialized audio/image attachment metadata
+   ├── preferences.json           # Exportable app preferences (device-local security prefs excluded)
+   └── media/                     # All exported audio and image files
+
+   VoiceJournal_Backup_<timestamp>.vjbackup.enc   (encrypted envelope when encryption is on)
+   ├── Header (44 bytes)          # Magic "VJBKENC1", version, KDF ID, iterations, salt, nonce prefix, chunk size
+   └── Chunks (AES-256-GCM)       # Streaming 64 KiB encrypted ZIP chunks with AAD (header, chunkIndex, isFinal)
    ```
 
 ---

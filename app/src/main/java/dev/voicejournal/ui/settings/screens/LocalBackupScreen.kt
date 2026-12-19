@@ -10,8 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,9 +20,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.voicejournal.ui.components.BackupExportPasswordDialog
+import dev.voicejournal.ui.components.BackupImportPasswordDialog
+import dev.voicejournal.ui.components.BackupRestoreConfirmationDialog
+import dev.voicejournal.ui.components.BackupResultAlertDialog
 import dev.voicejournal.ui.designsystem.components.buttons.AppSecondaryOutlinedButton
 import dev.voicejournal.ui.settings.SettingsUiState
 import dev.voicejournal.ui.settings.SettingsViewModel
+import dev.voicejournal.ui.settings.components.SettingToggleRow
 import dev.voicejournal.ui.settings.components.settingHighlight
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 
@@ -34,22 +38,30 @@ fun LocalBackupScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = AppTheme.colors
-    val context = LocalContext.current
-
-    var pendingImportUri by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
+    var showExportPasswordDialog by remember { mutableStateOf(false) }
 
     uiState.backupResultDialog?.let { dialogInfo ->
-        dev.voicejournal.ui.components.BackupResultAlertDialog(
+        BackupResultAlertDialog(
             dialogInfo = dialogInfo,
             onDismiss = { viewModel.dismissBackupResultDialog() }
         )
     }
 
-    val exportLauncher = rememberLauncherForActivityResult(
+    val plainExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         uri?.let {
-            viewModel.exportBackupToUri(it)
+            viewModel.exportBackupToUri(it, requireEncryption = false)
+        }
+    }
+
+    val encryptedExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportBackupToUri(uri, requireEncryption = true)
+        } else {
+            viewModel.clearPendingExportPassphrase()
         }
     }
 
@@ -57,17 +69,43 @@ fun LocalBackupScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         uri?.let {
-            pendingImportUri = it
+            viewModel.prepareImportFromUri(it)
         }
     }
 
-    pendingImportUri?.let { uri ->
-        dev.voicejournal.ui.components.BackupRestoreConfirmationDialog(
+    if (showExportPasswordDialog) {
+        BackupExportPasswordDialog(
+            onConfirm = { passphrase ->
+                showExportPasswordDialog = false
+                viewModel.setPendingExportPassphrase(passphrase)
+                dev.voicejournal.ui.util.AppLockStateManager.notifySystemPickerLaunched()
+                encryptedExportLauncher.launch("VoiceJournal_Backup_${System.currentTimeMillis()}.vjbackup.enc")
+            },
+            onDismiss = {
+                showExportPasswordDialog = false
+                viewModel.clearPendingExportPassphrase()
+            }
+        )
+    }
+
+    uiState.pendingPlainImportUri?.let { uri ->
+        BackupRestoreConfirmationDialog(
             onConfirm = {
-                pendingImportUri = null
+                viewModel.dismissPendingImport()
                 viewModel.importBackupFromUri(uri)
             },
-            onDismiss = { pendingImportUri = null }
+            onDismiss = { viewModel.dismissPendingImport() }
+        )
+    }
+
+    uiState.pendingEncryptedImportUri?.let { uri ->
+        BackupImportPasswordDialog(
+            isSubmitting = uiState.isImporting,
+            errorMessage = uiState.importPasswordError,
+            onConfirm = { passphrase ->
+                viewModel.importBackupFromUri(uri, passphrase)
+            },
+            onDismiss = { viewModel.dismissPendingImport() }
         )
     }
 
@@ -81,6 +119,16 @@ fun LocalBackupScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Backup Encryption Option Toggle
+            SettingToggleRow(
+                title = "Encrypt Exported Backups",
+                subtitle = "Protect exports with a password (.vjbackup.enc). Readable ZIP when off.",
+                icon = Icons.Default.Lock,
+                checked = uiState.isEncryptBackupEnabled,
+                onCheckedChange = { viewModel.setEncryptBackupEnabled(it) },
+                modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "encrypt_backup")
+            )
+
             // Local Export & Import Card
             Card(
                 colors = CardDefaults.cardColors(containerColor = colors.surface),
@@ -97,35 +145,52 @@ fun LocalBackupScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Export or import your journal entries, tags, and audio recordings as a zip archive via Storage Access Framework.",
+                        text = "Export or import your journal entries, tags, and audio recordings as a ZIP or encrypted (.vjbackup.enc) archive via Storage Access Framework.",
                         color = colors.textSecondary,
                         style = MaterialTheme.typography.bodySmall
                     )
                     
                     Spacer(modifier = Modifier.height(12.dp))
                     
-                    // Security Warning
+                    // Security Status Banner
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = "Warning",
-                            tint = colors.error,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Backups are unencrypted. Store them securely.",
-                            color = colors.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium
-                        )
+                        if (uiState.isEncryptBackupEnabled) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = "Encrypted",
+                                tint = colors.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Exports are AES-256 encrypted. Keep your password safe — lost passwords cannot be recovered.",
+                                color = colors.primary,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = "Warning",
+                                tint = colors.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Backups are unencrypted. Store them securely.",
+                                color = colors.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    if (uiState.isExporting || uiState.isImporting) {
+                    val isBusy = uiState.isExporting || uiState.isCheckingBackupFile || (uiState.isImporting && uiState.pendingEncryptedImportUri == null)
+                    if (isBusy) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally
@@ -133,7 +198,12 @@ fun LocalBackupScreen(
                             CircularProgressIndicator(color = colors.primary)
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = uiState.backupProgressText ?: (if (uiState.isExporting) "Preparing backup…" else "Validating backup…"),
+                                text = when {
+                                    uiState.isCheckingBackupFile -> "Checking backup file…"
+                                    uiState.backupProgressText != null -> uiState.backupProgressText
+                                    uiState.isExporting -> "Preparing backup…"
+                                    else -> "Validating backup…"
+                                },
                                 color = colors.textSecondary,
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
                             )
@@ -145,8 +215,12 @@ fun LocalBackupScreen(
                         ) {
                             AppSecondaryOutlinedButton(
                                 onClick = {
-                                    dev.voicejournal.ui.util.AppLockStateManager.notifySystemPickerLaunched()
-                                    exportLauncher.launch("VoiceJournal_Backup_${System.currentTimeMillis()}.vjbackup.zip")
+                                    if (uiState.isEncryptBackupEnabled) {
+                                        showExportPasswordDialog = true
+                                    } else {
+                                        dev.voicejournal.ui.util.AppLockStateManager.notifySystemPickerLaunched()
+                                        plainExportLauncher.launch("VoiceJournal_Backup_${System.currentTimeMillis()}.vjbackup.zip")
+                                    }
                                 },
                                 modifier = Modifier.weight(1f)
                             ) {
