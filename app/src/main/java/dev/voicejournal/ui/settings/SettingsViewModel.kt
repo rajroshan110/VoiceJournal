@@ -11,6 +11,7 @@ import dev.voicejournal.data.backup.ImportManager
 import dev.voicejournal.data.backup.crypto.BackupCrypto
 import dev.voicejournal.data.backup.v1.dto.BackupErrorType
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
+import dev.voicejournal.ui.components.mapBackupExportErrorToDialog
 import dev.voicejournal.ui.components.mapBackupImportErrorToDialog
 import dev.voicejournal.domain.model.AppLockMode
 import dev.voicejournal.domain.model.AppLockTimeout
@@ -788,7 +789,7 @@ class SettingsViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(
                     isExporting = false,
                     backupProgressText = null,
-                    backupResultDialog = mapBackupImportErrorToDialog(emptyList(), err)
+                    backupResultDialog = mapBackupExportErrorToDialog(err)
                 )
             }
         }
@@ -845,7 +846,7 @@ class SettingsViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(
                     isExporting = false,
                     backupProgressText = null,
-                    backupResultDialog = mapBackupImportErrorToDialog(emptyList(), err)
+                    backupResultDialog = mapBackupExportErrorToDialog(err)
                 )
             }
         }

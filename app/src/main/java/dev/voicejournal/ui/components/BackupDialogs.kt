@@ -25,7 +25,28 @@ import dev.voicejournal.ui.settings.BackupResultDialog
 const val MIN_BACKUP_PASSPHRASE_LENGTH = 8
 
 /**
- * Shared mapper turning backup import/export failures into user-friendly dialog copy.
+ * Mapper turning backup export failures into user-friendly dialog copy.
+ */
+fun mapBackupExportErrorToDialog(exception: Throwable? = null): BackupResultDialog {
+    val exMsg = exception?.localizedMessage?.lowercase() ?: ""
+    return when {
+        exMsg.contains("enospc") || exMsg.contains("no space left") || exMsg.contains("storage") -> BackupResultDialog(
+            title = "Insufficient Storage",
+            message = "There isn't enough storage space available to complete the backup export."
+        )
+        exMsg.contains("permission") || exMsg.contains("securityexception") -> BackupResultDialog(
+            title = "Export Permission Denied",
+            message = "VoiceJournal could not write to the selected location. Please choose another folder and try again."
+        )
+        else -> BackupResultDialog(
+            title = "Export Failed",
+            message = "The backup could not be created. Please try again or choose a different save location."
+        )
+    }
+}
+
+/**
+ * Shared mapper turning backup import failures into user-friendly dialog copy.
  */
 fun mapBackupImportErrorToDialog(
     errors: List<String>,
