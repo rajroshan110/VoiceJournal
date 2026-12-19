@@ -401,19 +401,39 @@ fun CustomPinLockScreen(
     val colors = AppTheme.colors
     val windowInfo = AppTheme.windowInfo
     val keySize = if (windowInfo.isCompactHeight || windowInfo.isCompactLandscape) 54.dp else 64.dp
-    var enteredPin by rememberSaveable { mutableStateOf("") }
+    // Support existing legacy 4-digit PINs seamlessly alongside new 6-digit PINs so upgraders are never locked out.
+    val requiredPinLength = correctPin.length.coerceAtLeast(4)
+    val maxAttempts = UserPreferencesManager.MAX_PIN_FAILED_ATTEMPTS
+    // Use remember (not rememberSaveable) so plaintext PIN digits are never serialized into saved instance state.
+    var enteredPin by remember { mutableStateOf("") }
     var isError by remember { mutableStateOf(false) }
-    var remainingLockout by remember { mutableStateOf(0L) }
+    var remainingLockout by remember(lockoutEndTime) {
+        mutableStateOf((lockoutEndTime - System.currentTimeMillis()).coerceAtLeast(0L))
+    }
 
     LaunchedEffect(lockoutEndTime) {
         while (lockoutEndTime > System.currentTimeMillis()) {
             remainingLockout = lockoutEndTime - System.currentTimeMillis()
-            kotlinx.coroutines.delay(1000)
+            kotlinx.coroutines.delay(500)
         }
         remainingLockout = 0L
     }
 
     val isLockedOut = remainingLockout > 0
+    val lockoutSeconds = ((remainingLockout + 999L) / 1000L).coerceAtLeast(1L)
+    val lockoutFormatted = when {
+        lockoutSeconds >= 3600L -> {
+            val h = lockoutSeconds / 3600L
+            val m = (lockoutSeconds % 3600L) / 60L
+            "${h}h ${m}m"
+        }
+        lockoutSeconds >= 60L -> {
+            val m = lockoutSeconds / 60L
+            val s = lockoutSeconds % 60L
+            if (s == 0L) "${m}m" else "${m}m ${s}s"
+        }
+        else -> "${lockoutSeconds}s"
+    }
 
     Column(
         modifier = Modifier
@@ -444,12 +464,18 @@ fun CustomPinLockScreen(
 
         Spacer(modifier = Modifier.height(Spacing.SpaceXs))
 
-        val attemptsLeft = 5 - failedAttempts
+        val inProgressiveLockout = failedAttempts >= maxAttempts
+        val attemptsLeft = (maxAttempts - failedAttempts).coerceAtLeast(0)
+        val attemptsLabel = if (attemptsLeft == 1) "1 attempt left." else "$attemptsLeft attempts left."
         Text(
-            text = if (isLockedOut) "Too many attempts. Try again in ${remainingLockout / 1000}s"
-                   else if (isError) "Incorrect PIN. $attemptsLeft attempts left."
-                   else if (failedAttempts > 0) "$attemptsLeft attempts left."
-                   else "Enter your 4-digit security PIN",
+            text = when {
+                isLockedOut -> "Too many attempts. Try again in $lockoutFormatted"
+                isError && inProgressiveLockout -> "Incorrect PIN. Locked again."
+                isError && attemptsLeft > 0 -> "Incorrect PIN. $attemptsLabel"
+                inProgressiveLockout -> "Enter your $requiredPinLength-digit PIN (next wrong try locks immediately)"
+                failedAttempts > 0 -> attemptsLabel
+                else -> "Enter your $requiredPinLength-digit security PIN"
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = if (isError || isLockedOut) colors.error else colors.textSecondary,
             textAlign = TextAlign.Center
@@ -458,15 +484,17 @@ fun CustomPinLockScreen(
         Spacer(modifier = Modifier.height(Spacing.SpaceXl))
 
         // PIN Indicator Dots
+        val dotSize = if (requiredPinLength > 4) 16.dp else Spacing.SpaceLg
+        val dotSpacing = if (requiredPinLength > 4) Spacing.SpaceMd else Spacing.SpaceLg
         Row(
-            horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceLg),
+            horizontalArrangement = Arrangement.spacedBy(dotSpacing),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            for (i in 0 until 4) {
+            for (i in 0 until requiredPinLength) {
                 val filled = i < enteredPin.length
                 Box(
                     modifier = Modifier
-                        .size(Spacing.SpaceLg)
+                        .size(dotSize)
                         .background(
                             color = if (filled) (if (isError) colors.error else colors.primary) else colors.surfaceVariant,
                             shape = CircleShape
@@ -501,11 +529,15 @@ fun CustomPinLockScreen(
                                             enteredPin = enteredPin.dropLast(1)
                                             isError = false
                                         }
-                                    } else if (enteredPin.length < 4) {
+                                    } else if (enteredPin.length < requiredPinLength) {
                                         enteredPin += key
                                         isError = false
-                                        if (enteredPin.length == 4) {
-                                            if (enteredPin == correctPin) {
+                                        if (enteredPin.length == requiredPinLength) {
+                                            val matched = java.security.MessageDigest.isEqual(
+                                                enteredPin.toByteArray(Charsets.UTF_8),
+                                                correctPin.toByteArray(Charsets.UTF_8)
+                                            )
+                                            if (matched) {
                                                 onUnlocked(enteredPin)
                                             } else {
                                                 isError = true

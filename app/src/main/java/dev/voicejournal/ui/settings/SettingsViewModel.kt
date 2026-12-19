@@ -482,8 +482,12 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun saveCustomPin(pin: String) {
+        if (pin.length != UserPreferencesManager.CUSTOM_PIN_LENGTH || !pin.all { it.isDigit() }) {
+            return
+        }
         viewModelScope.launch {
             userPreferencesManager.setCustomPin(pin)
+            userPreferencesManager.clearFailedPinAttempts()
             userPreferencesManager.setAppLockMode(AppLockMode.CUSTOM_PIN)
             _uiState.update { it.copy(showPinSetupDialog = false) }
         }

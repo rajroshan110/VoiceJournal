@@ -52,6 +52,20 @@ class UserPreferencesManager @Inject constructor(
     private val dataStore: DataStore<Preferences>
 ) {
     companion object {
+        const val CUSTOM_PIN_LENGTH = 6
+        const val MAX_PIN_FAILED_ATTEMPTS = 5
+        const val INITIAL_PIN_LOCKOUT_MS = 30_000L
+        const val PIN_LOCKOUT_INCREMENT_MS = 15_000L
+        const val MAX_PIN_LOCKOUT_MS = 3_600_000L // 1 hour
+
+        fun computePinLockoutDurationMs(failedAttempts: Int): Long {
+            if (failedAttempts < MAX_PIN_FAILED_ATTEMPTS) return 0L
+            val extraAttempts = (failedAttempts - MAX_PIN_FAILED_ATTEMPTS).toLong()
+            val maxExtra = (MAX_PIN_LOCKOUT_MS - INITIAL_PIN_LOCKOUT_MS) / PIN_LOCKOUT_INCREMENT_MS
+            val clampedExtra = extraAttempts.coerceAtMost(maxExtra)
+            return INITIAL_PIN_LOCKOUT_MS + clampedExtra * PIN_LOCKOUT_INCREMENT_MS
+        }
+
         val AUDIO_FORMAT = stringPreferencesKey("audio_format")
         val STT_MODEL = stringPreferencesKey("stt_model")
         val INDIC_VARIANT_CODE = stringPreferencesKey("indic_variant_code")
@@ -467,12 +481,18 @@ class UserPreferencesManager @Inject constructor(
         }
     }
 
-    suspend fun registerFailedPinAttempt(lockoutDurationMs: Long = 30000L) {
+    suspend fun registerFailedPinAttempt(lockoutDurationMs: Long = INITIAL_PIN_LOCKOUT_MS) {
+        val now = System.currentTimeMillis()
         dataStore.edit { prefs ->
             val attempts = (prefs[PIN_FAILED_ATTEMPTS] ?: 0) + 1
             prefs[PIN_FAILED_ATTEMPTS] = attempts
-            if (attempts >= 5) {
-                prefs[PIN_LOCKOUT_END_TIME] = System.currentTimeMillis() + lockoutDurationMs
+            if (attempts >= MAX_PIN_FAILED_ATTEMPTS) {
+                val durationMs = if (lockoutDurationMs == INITIAL_PIN_LOCKOUT_MS) {
+                    computePinLockoutDurationMs(attempts)
+                } else {
+                    lockoutDurationMs
+                }
+                prefs[PIN_LOCKOUT_END_TIME] = now + durationMs
             }
         }
     }

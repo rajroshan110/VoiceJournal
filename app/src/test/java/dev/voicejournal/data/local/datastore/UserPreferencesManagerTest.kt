@@ -172,6 +172,48 @@ class UserPreferencesManagerTest {
     }
 
     @Test
+    fun registerFailedPinAttempt_escalatesLockoutBy15sAfterFiveFailuresAndCapsAt1Hour() = runBlocking {
+        val dataStore = PreferenceDataStoreFactory.create(
+            produceFile = { File(tmpFolder.newFolder(), "lockout_escalation_test.preferences_pb") }
+        )
+        val manager = UserPreferencesManager(dataStore)
+
+        // First 4 failures should not trigger lockout.
+        repeat(4) {
+            manager.registerFailedPinAttempt()
+        }
+        assertEquals(4, manager.pinFailedAttempts.first())
+        assertEquals(0L, manager.pinLockoutEndTime.first())
+
+        // 5th failure triggers 30s lockout.
+        val before5 = System.currentTimeMillis()
+        manager.registerFailedPinAttempt()
+        val end5 = manager.pinLockoutEndTime.first()
+        assertEquals(5, manager.pinFailedAttempts.first())
+        assertTrue(end5 - before5 in 29_000L..32_000L)
+
+        // 6th failure locks immediately again for 45s (30s + 15s).
+        val before6 = System.currentTimeMillis()
+        manager.registerFailedPinAttempt()
+        val end6 = manager.pinLockoutEndTime.first()
+        assertEquals(6, manager.pinFailedAttempts.first())
+        assertTrue(end6 - before6 in 44_000L..47_000L)
+
+        // Formula verification including 1-hour cap.
+        assertEquals(0L, UserPreferencesManager.computePinLockoutDurationMs(4))
+        assertEquals(30_000L, UserPreferencesManager.computePinLockoutDurationMs(5))
+        assertEquals(45_000L, UserPreferencesManager.computePinLockoutDurationMs(6))
+        assertEquals(60_000L, UserPreferencesManager.computePinLockoutDurationMs(7))
+        assertEquals(3_600_000L, UserPreferencesManager.computePinLockoutDurationMs(243))
+        assertEquals(3_600_000L, UserPreferencesManager.computePinLockoutDurationMs(10_000))
+    }
+
+    @Test
+    fun customPin_sixDigitConstantMatchesRequirement() {
+        assertEquals(6, UserPreferencesManager.CUSTOM_PIN_LENGTH)
+    }
+
+    @Test
     fun keyStoreHelper_decrypt_throwsKeystoreInvalidatedOnCorruptedCiphertext() {
         mockkStatic(Base64::class)
         mockkObject(KeyStoreHelper)
