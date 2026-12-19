@@ -141,22 +141,31 @@ object SettingRegistry {
             keywords = listOf("privacy", "screenshot", "flag_secure", "screen", "preview", "hide")
         ),
         SearchResultItem(
+            id = "encrypt_backup",
+            title = "Encrypt Exported Backups",
+            subtitle = "Password-protect exported backup files (.vjbackup.enc) with AES-256 encryption",
+            parentCategory = "Sync & Backup > Local Backup",
+            targetPreferenceKey = "encrypt_backup",
+            targetSubScreen = SettingsSubScreen.SYNC_BACKUP,
+            keywords = listOf("encrypt", "encryption", "password", "passphrase", "protect", "aes", "security", "backup", "lock", "private")
+        ),
+        SearchResultItem(
             id = "export_backup",
             title = "Export Backup",
-            subtitle = "Create a complete ZIP archive of journal entries, tags, and recordings",
+            subtitle = "Create a complete ZIP or encrypted (.vjbackup.enc) archive of entries, tags, and recordings",
             parentCategory = "Sync & Backup > Local Backup",
             targetPreferenceKey = "export_backup",
             targetSubScreen = SettingsSubScreen.SYNC_BACKUP,
-            keywords = listOf("zip", "export", "backup", "archive", "save", "share")
+            keywords = listOf("zip", "enc", "export", "backup", "archive", "save", "share")
         ),
         SearchResultItem(
             id = "import_backup",
             title = "Import Backup",
-            subtitle = "Restore entries and media from a previously exported ZIP backup",
+            subtitle = "Restore entries and media from a ZIP or encrypted (.vjbackup.enc) backup",
             parentCategory = "Sync & Backup > Local Backup",
             targetPreferenceKey = "import_backup",
             targetSubScreen = SettingsSubScreen.SYNC_BACKUP,
-            keywords = listOf("zip", "import", "restore", "backup", "archive", "load")
+            keywords = listOf("zip", "enc", "import", "restore", "backup", "archive", "load")
         ),
         SearchResultItem(
             id = "is_folder_enabled",

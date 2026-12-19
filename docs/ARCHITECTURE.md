@@ -159,6 +159,8 @@ app/src/main/java/dev/voicejournal/
 │   ├── backup/                          # Import & Export orchestrators
 │   │   ├── ExportManager.kt             # High-level data export facade
 │   │   ├── ImportManager.kt             # High-level data import facade
+│   │   ├── crypto/                      # Optional backup archive encryption
+│   │   │   └── BackupCrypto.kt          # Streaming PBKDF2WithHmacSHA256 + chunked AES-256-GCM (.vjbackup.enc)
 │   │   └── v1/                          # Versioned backup format (v1) implementation
 │   │       ├── BackupDeserializer.kt    # Deserializes JSON backup payload into objects
 │   │       ├── BackupExporter.kt        # Writes entries and media to ZIP archive

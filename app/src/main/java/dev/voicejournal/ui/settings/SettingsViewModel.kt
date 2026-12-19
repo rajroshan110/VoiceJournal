@@ -8,7 +8,10 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.voicejournal.data.backup.ExportManager
 import dev.voicejournal.data.backup.ImportManager
+import dev.voicejournal.data.backup.crypto.BackupCrypto
+import dev.voicejournal.data.backup.v1.dto.BackupErrorType
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
+import dev.voicejournal.ui.components.mapBackupImportErrorToDialog
 import dev.voicejournal.domain.model.AppLockMode
 import dev.voicejournal.domain.model.AppLockTimeout
 import dev.voicejournal.domain.model.AudioFormat
@@ -65,6 +68,7 @@ data class SettingsUiState(
     val appLockTimeout: AppLockTimeout = AppLockTimeout.IMMEDIATELY,
     val hasCustomPin: Boolean = false,
     val isScreenPrivacyEnabled: Boolean = false,
+    val isEncryptBackupEnabled: Boolean = false,
     val isSpeechToTextEnabled: Boolean = true,
     val isFolderEnabled: Boolean = false,
     val isNotesOrganisationEnabled: Boolean = false,
@@ -76,6 +80,10 @@ data class SettingsUiState(
     val sttModelDownloadState: ModelDownloadState = ModelDownloadState.Idle,
     val isExporting: Boolean = false,
     val isImporting: Boolean = false,
+    val isCheckingBackupFile: Boolean = false,
+    val pendingPlainImportUri: Uri? = null,
+    val pendingEncryptedImportUri: Uri? = null,
+    val importPasswordError: String? = null,
     val isWipingData: Boolean = false,
     val backupProgressText: String? = null,
     val backupResultDialog: BackupResultDialog? = null,
@@ -96,6 +104,8 @@ class SettingsViewModel @Inject constructor(
 
     @Volatile
     private var downloadCancelledByUser = false
+
+    private var pendingExportPassphrase: CharArray? = null
 
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -154,6 +164,11 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             userPreferencesManager.isScreenPrivacyEnabled.collect { enabled ->
                 _uiState.update { it.copy(isScreenPrivacyEnabled = enabled) }
+            }
+        }
+        viewModelScope.launch {
+            userPreferencesManager.isEncryptBackupEnabled.collect { enabled ->
+                _uiState.update { it.copy(isEncryptBackupEnabled = enabled) }
             }
         }
         viewModelScope.launch {
@@ -489,6 +504,27 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setEncryptBackupEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesManager.setEncryptBackupEnabled(enabled)
+        }
+    }
+
+    fun setPendingExportPassphrase(passphrase: CharArray) {
+        BackupCrypto.wipeCharArray(pendingExportPassphrase)
+        pendingExportPassphrase = passphrase
+    }
+
+    fun clearPendingExportPassphrase() {
+        BackupCrypto.wipeCharArray(pendingExportPassphrase)
+        pendingExportPassphrase = null
+    }
+
+    override fun onCleared() {
+        clearPendingExportPassphrase()
+        super.onCleared()
+    }
+
     fun setSpeechToTextEnabled(enabled: Boolean) {
         viewModelScope.launch {
             userPreferencesManager.setSpeechToTextEnabled(enabled)
@@ -729,10 +765,10 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun exportBackup(targetFile: File) {
+    fun exportBackup(targetFile: File, passphrase: CharArray? = null) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isExporting = true, backupProgressText = "Preparing backup…", backupResultDialog = null)
-            val result = exportManager.exportData(targetFile) { progress ->
+            val result = exportManager.exportData(targetFile, passphrase) { progress ->
                 _uiState.value = _uiState.value.copy(backupProgressText = progress)
             }
             result.onSuccess {
@@ -740,49 +776,116 @@ class SettingsViewModel @Inject constructor(
                     isExporting = false,
                     backupProgressText = null,
                     backupResultDialog = BackupResultDialog(
-                        title = "Backup Completed",
-                        message = "Your backup has been created successfully."
+                        title = if (passphrase != null) "Encrypted Backup Completed" else "Backup Completed",
+                        message = if (passphrase != null) {
+                            "Your encrypted backup (.vjbackup.enc) has been created successfully."
+                        } else {
+                            "Your backup has been created successfully."
+                        }
                     )
                 )
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     isExporting = false,
                     backupProgressText = null,
-                    backupResultDialog = mapImportErrorToDialog(emptyList(), err)
+                    backupResultDialog = mapBackupImportErrorToDialog(emptyList(), err)
                 )
             }
         }
     }
 
-    fun exportBackupToUri(targetUri: Uri) {
+    fun exportBackupToUri(targetUri: Uri, requireEncryption: Boolean = false) {
+        val passphrase = if (requireEncryption) {
+            val pending = pendingExportPassphrase
+            pendingExportPassphrase = null
+            if (pending == null || pending.isEmpty()) {
+                BackupCrypto.wipeCharArray(pending)
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        backupProgressText = null,
+                        backupResultDialog = BackupResultDialog(
+                            title = "Export Cancelled",
+                            message = "Your session restarted before the encrypted backup was saved. Please export again to enter your password."
+                        )
+                    )
+                }
+                return
+            }
+            pending
+        } else {
+            // Explicitly discard any stale passphrase when exporting an unencrypted backup.
+            clearPendingExportPassphrase()
+            null
+        }
+        val isEncrypted = passphrase != null
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isExporting = true, backupProgressText = "Preparing backup…", backupResultDialog = null)
-            val result = exportManager.exportToUri(targetUri) { progress ->
-                _uiState.value = _uiState.value.copy(backupProgressText = progress)
+            val result = try {
+                exportManager.exportToUri(targetUri, passphrase) { progress ->
+                    _uiState.value = _uiState.value.copy(backupProgressText = progress)
+                }
+            } finally {
+                BackupCrypto.wipeCharArray(passphrase)
             }
             result.onSuccess {
                 _uiState.value = _uiState.value.copy(
                     isExporting = false,
                     backupProgressText = null,
                     backupResultDialog = BackupResultDialog(
-                        title = "Backup Completed",
-                        message = "Your backup has been created successfully."
+                        title = if (isEncrypted) "Encrypted Backup Completed" else "Backup Completed",
+                        message = if (isEncrypted) {
+                            "Your encrypted backup (.vjbackup.enc) has been created successfully."
+                        } else {
+                            "Your backup has been created successfully."
+                        }
                     )
                 )
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     isExporting = false,
                     backupProgressText = null,
-                    backupResultDialog = mapImportErrorToDialog(emptyList(), err)
+                    backupResultDialog = mapBackupImportErrorToDialog(emptyList(), err)
                 )
             }
         }
     }
 
-    fun importBackup(sourceFile: File) {
+    fun prepareImportFromUri(sourceUri: Uri) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isCheckingBackupFile = true,
+                    pendingPlainImportUri = null,
+                    pendingEncryptedImportUri = null,
+                    importPasswordError = null
+                )
+            }
+            val isEncrypted = importManager.isEncryptedUri(sourceUri)
+            _uiState.update {
+                it.copy(
+                    isCheckingBackupFile = false,
+                    pendingPlainImportUri = if (isEncrypted) null else sourceUri,
+                    pendingEncryptedImportUri = if (isEncrypted) sourceUri else null
+                )
+            }
+        }
+    }
+
+    fun dismissPendingImport() {
+        _uiState.update {
+            it.copy(
+                pendingPlainImportUri = null,
+                pendingEncryptedImportUri = null,
+                importPasswordError = null
+            )
+        }
+    }
+
+    fun importBackup(sourceFile: File, passphrase: CharArray? = null) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isImporting = true, backupProgressText = "Validating backup…", backupResultDialog = null)
-            val result = importManager.importData(sourceFile) { progress ->
+            val result = importManager.importData(sourceFile, passphrase) { progress ->
                 _uiState.value = _uiState.value.copy(backupProgressText = progress)
             }
             result.onSuccess {
@@ -798,66 +901,79 @@ class SettingsViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(
                     isImporting = false,
                     backupProgressText = null,
-                    backupResultDialog = mapImportErrorToDialog(listOf(err.localizedMessage ?: ""), err)
+                    backupResultDialog = mapBackupImportErrorToDialog(listOf(err.localizedMessage ?: ""), err)
                 )
             }
         }
     }
 
-    fun importBackupFromUri(sourceUri: Uri) {
+    fun importBackupFromUri(sourceUri: Uri, passphrase: CharArray? = null) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isImporting = true, backupProgressText = "Validating backup…", backupResultDialog = null)
-            val result = importManager.importFromUri(sourceUri) { progress ->
-                _uiState.value = _uiState.value.copy(backupProgressText = progress)
+            _uiState.update {
+                it.copy(
+                    isImporting = true,
+                    backupProgressText = if (passphrase != null) "Decrypting backup…" else "Validating backup…",
+                    importPasswordError = null,
+                    backupResultDialog = null
+                )
             }
-            if (result.success) {
-                _uiState.value = _uiState.value.copy(
-                    isImporting = false,
-                    backupProgressText = null,
-                    backupResultDialog = BackupResultDialog(
-                        title = "Backup Restored",
-                        message = "Your backup has been restored successfully."
-                    )
-                )
-            } else {
-                _uiState.value = _uiState.value.copy(
-                    isImporting = false,
-                    backupProgressText = null,
-                    backupResultDialog = mapImportErrorToDialog(result.validationErrors, null)
-                )
+            val result = importManager.importFromUri(sourceUri, passphrase) { progress ->
+                _uiState.update { it.copy(backupProgressText = progress) }
+            }
+            when {
+                result.success -> {
+                    _uiState.update {
+                        it.copy(
+                            isImporting = false,
+                            backupProgressText = null,
+                            pendingPlainImportUri = null,
+                            pendingEncryptedImportUri = null,
+                            importPasswordError = null,
+                            backupResultDialog = BackupResultDialog(
+                                title = "Backup Restored",
+                                message = "Your backup has been restored successfully."
+                            )
+                        )
+                    }
+                }
+                result.errorType == BackupErrorType.WRONG_PASSWORD -> {
+                    _uiState.update {
+                        it.copy(
+                            isImporting = false,
+                            backupProgressText = null,
+                            pendingEncryptedImportUri = sourceUri,
+                            importPasswordError = "Incorrect password. Please try again."
+                        )
+                    }
+                }
+                result.errorType == BackupErrorType.PASSWORD_REQUIRED -> {
+                    _uiState.update {
+                        it.copy(
+                            isImporting = false,
+                            backupProgressText = null,
+                            pendingPlainImportUri = null,
+                            pendingEncryptedImportUri = sourceUri,
+                            importPasswordError = null
+                        )
+                    }
+                }
+                else -> {
+                    _uiState.update {
+                        it.copy(
+                            isImporting = false,
+                            backupProgressText = null,
+                            pendingPlainImportUri = null,
+                            pendingEncryptedImportUri = null,
+                            importPasswordError = null,
+                            backupResultDialog = mapBackupImportErrorToDialog(result.validationErrors, null, result.errorType)
+                        )
+                    }
+                }
             }
         }
     }
 
     fun dismissBackupResultDialog() {
         _uiState.value = _uiState.value.copy(backupResultDialog = null)
-    }
-
-    private fun mapImportErrorToDialog(errors: List<String>, exception: Throwable?): BackupResultDialog {
-        val joined = errors.joinToString(" ").lowercase()
-        val exMsg = exception?.localizedMessage?.lowercase() ?: ""
-
-        return when {
-            joined.contains("unsupported format_version") || joined.contains("min_reader_version") -> BackupResultDialog(
-                title = "Unsupported Backup",
-                message = "This backup was created by a newer version of Voice Journal and cannot be restored by this version."
-            )
-            joined.contains("sha-256 mismatch") || joined.contains("size mismatch") || joined.contains("integrity") -> BackupResultDialog(
-                title = "Backup Verification Failed",
-                message = "One or more files failed integrity verification. The restore has been cancelled to protect your existing data."
-            )
-            joined.contains("corrupted") || joined.contains("missing required file") || joined.contains("failed to parse") || joined.contains("invalid format_name") -> BackupResultDialog(
-                title = "Backup Corrupted",
-                message = "This backup file is incomplete, corrupted, or has been modified and cannot be restored."
-            )
-            exMsg.contains("enospc") || exMsg.contains("no space left") || exMsg.contains("storage") -> BackupResultDialog(
-                title = "Insufficient Storage",
-                message = "There isn't enough storage space available to complete the restore."
-            )
-            else -> BackupResultDialog(
-                title = "Restore Failed",
-                message = "The backup could not be restored. Your existing data has not been modified."
-            )
-        }
     }
 }

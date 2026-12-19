@@ -71,6 +71,7 @@ class UserPreferencesManager @Inject constructor(
         val APP_LOCK_TIMEOUT = stringPreferencesKey("app_lock_timeout")
         val CUSTOM_PIN_ENCRYPTED = stringPreferencesKey("custom_pin_encrypted")
         val IS_SCREEN_PRIVACY_ENABLED = booleanPreferencesKey("is_screen_privacy_enabled")
+        val ENCRYPT_BACKUP_ENABLED = booleanPreferencesKey("encrypt_backup_enabled")
         val IS_SPEECH_TO_TEXT_ENABLED = booleanPreferencesKey("is_speech_to_text_enabled")
         val IS_FOLDER_ENABLED = booleanPreferencesKey("is_folder_enabled")
         val IS_NOTES_ORGANISATION_ENABLED = booleanPreferencesKey("is_notes_organisation_enabled")
@@ -285,6 +286,10 @@ class UserPreferencesManager @Inject constructor(
         prefs[IS_SCREEN_PRIVACY_ENABLED] ?: false
     }
 
+    val isEncryptBackupEnabled: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[ENCRYPT_BACKUP_ENABLED] ?: false
+    }
+
     val isSpeechToTextEnabled: Flow<Boolean> = dataStore.data.map { prefs ->
         prefs[IS_SPEECH_TO_TEXT_ENABLED] ?: true
     }
@@ -482,6 +487,12 @@ class UserPreferencesManager @Inject constructor(
     suspend fun setScreenPrivacyEnabled(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[IS_SCREEN_PRIVACY_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setEncryptBackupEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[ENCRYPT_BACKUP_ENABLED] = enabled
         }
     }
 

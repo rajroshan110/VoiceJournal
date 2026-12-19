@@ -22,6 +22,8 @@ import dev.voicejournal.domain.usecase.GetAllEntriesUseCase
 import dev.voicejournal.domain.usecase.GetAllTagsUseCase
 import android.net.Uri
 import dev.voicejournal.data.backup.ImportManager
+import dev.voicejournal.data.backup.v1.dto.BackupErrorType
+import dev.voicejournal.ui.components.mapBackupImportErrorToDialog
 import dev.voicejournal.ui.journal.components.SortOption
 import dev.voicejournal.ui.settings.BackupResultDialog
 import kotlinx.coroutines.CoroutineDispatcher
@@ -100,7 +102,10 @@ data class JournalUiState(
     val journalFeedStyle: JournalFeedStyle = JournalFeedStyle.EDITORIAL,
     val isImporting: Boolean = false,
     val backupProgressText: String? = null,
-    val backupResultDialog: BackupResultDialog? = null
+    val backupResultDialog: BackupResultDialog? = null,
+    val pendingPlainImportUri: android.net.Uri? = null,
+    val pendingEncryptedImportUri: android.net.Uri? = null,
+    val importPasswordError: String? = null
 )
 
 private data class JournalPrefConfig(
@@ -123,7 +128,10 @@ private data class JournalStatusState(
 private data class JournalBackupState(
     val isImporting: Boolean,
     val progressText: String?,
-    val resultDialog: BackupResultDialog?
+    val resultDialog: BackupResultDialog?,
+    val pendingPlainImportUri: android.net.Uri? = null,
+    val pendingEncryptedImportUri: android.net.Uri? = null,
+    val importPasswordError: String? = null
 )
 
 
@@ -180,6 +188,9 @@ class JournalViewModel internal constructor(
     private val _isImporting = MutableStateFlow(false)
     private val _backupProgressText = MutableStateFlow<String?>(null)
     private val _backupResultDialog = MutableStateFlow<BackupResultDialog?>(null)
+    private val _pendingPlainImportUri = MutableStateFlow<android.net.Uri?>(null)
+    private val _pendingEncryptedImportUri = MutableStateFlow<android.net.Uri?>(null)
+    private val _importPasswordError = MutableStateFlow<String?>(null)
 
     private val _cardPlaybackState = MutableStateFlow(CardPlaybackState())
     val cardPlaybackState: StateFlow<CardPlaybackState> = _cardPlaybackState.asStateFlow()
@@ -404,9 +415,19 @@ class JournalViewModel internal constructor(
             val backupFlow = combine(
                 _isImporting,
                 _backupProgressText,
-                _backupResultDialog
-            ) { isImporting, progressText, resultDialog ->
-                JournalBackupState(isImporting, progressText, resultDialog)
+                _backupResultDialog,
+                _pendingPlainImportUri,
+                _pendingEncryptedImportUri,
+                _importPasswordError
+            ) { args: Array<Any?> ->
+                JournalBackupState(
+                    isImporting = args[0] as Boolean,
+                    progressText = args[1] as String?,
+                    resultDialog = args[2] as BackupResultDialog?,
+                    pendingPlainImportUri = args[3] as android.net.Uri?,
+                    pendingEncryptedImportUri = args[4] as android.net.Uri?,
+                    importPasswordError = args[5] as String?
+                )
             }
 
             combine(
@@ -431,7 +452,10 @@ class JournalViewModel internal constructor(
                 stateWithStatus.copy(
                     isImporting = backup.isImporting,
                     backupProgressText = backup.progressText,
-                    backupResultDialog = backup.resultDialog
+                    backupResultDialog = backup.resultDialog,
+                    pendingPlainImportUri = backup.pendingPlainImportUri,
+                    pendingEncryptedImportUri = backup.pendingEncryptedImportUri,
+                    importPasswordError = backup.importPasswordError
                 )
             }.collect { state ->
                 _uiState.value = state
@@ -754,57 +778,68 @@ class JournalViewModel internal constructor(
         }
     }
 
-    fun importBackupFromUri(sourceUri: android.net.Uri) {
+    fun prepareImportFromUri(sourceUri: android.net.Uri) {
+        viewModelScope.launch {
+            _pendingPlainImportUri.value = null
+            _pendingEncryptedImportUri.value = null
+            _importPasswordError.value = null
+            val isEncrypted = importManager.isEncryptedUri(sourceUri)
+            if (isEncrypted) {
+                _pendingEncryptedImportUri.value = sourceUri
+            } else {
+                _pendingPlainImportUri.value = sourceUri
+            }
+        }
+    }
+
+    fun dismissPendingImport() {
+        _pendingPlainImportUri.value = null
+        _pendingEncryptedImportUri.value = null
+        _importPasswordError.value = null
+    }
+
+    fun importBackupFromUri(sourceUri: android.net.Uri, passphrase: CharArray? = null) {
         viewModelScope.launch {
             _isImporting.value = true
-            _backupProgressText.value = "Validating backup…"
+            _backupProgressText.value = if (passphrase != null) "Decrypting backup…" else "Validating backup…"
+            _importPasswordError.value = null
             _backupResultDialog.value = null
 
-            val result = importManager.importFromUri(sourceUri) { progress ->
+            val result = importManager.importFromUri(sourceUri, passphrase) { progress ->
                 _backupProgressText.value = progress
             }
             _isImporting.value = false
             _backupProgressText.value = null
-            if (result.success) {
-                _backupResultDialog.value = BackupResultDialog(
-                    title = "Backup Restored",
-                    message = "Your backup has been restored successfully."
-                )
-            } else {
-                _backupResultDialog.value = mapImportErrorToDialog(result.validationErrors, null)
+            when {
+                result.success -> {
+                    _pendingPlainImportUri.value = null
+                    _pendingEncryptedImportUri.value = null
+                    _importPasswordError.value = null
+                    _backupResultDialog.value = BackupResultDialog(
+                        title = "Backup Restored",
+                        message = "Your backup has been restored successfully."
+                    )
+                }
+                result.errorType == BackupErrorType.WRONG_PASSWORD -> {
+                    _pendingEncryptedImportUri.value = sourceUri
+                    _importPasswordError.value = "Incorrect password. Please try again."
+                }
+                result.errorType == BackupErrorType.PASSWORD_REQUIRED -> {
+                    _pendingPlainImportUri.value = null
+                    _pendingEncryptedImportUri.value = sourceUri
+                    _importPasswordError.value = null
+                }
+                else -> {
+                    _pendingPlainImportUri.value = null
+                    _pendingEncryptedImportUri.value = null
+                    _importPasswordError.value = null
+                    _backupResultDialog.value = mapBackupImportErrorToDialog(result.validationErrors, null, result.errorType)
+                }
             }
         }
     }
 
     fun dismissBackupResultDialog() {
         _backupResultDialog.value = null
-    }
-
-    private fun mapImportErrorToDialog(errors: List<String>, exception: Throwable?): BackupResultDialog {
-        val joined = errors.joinToString(" ").lowercase()
-        val exMsg = exception?.localizedMessage?.lowercase() ?: ""
-
-        return when {
-            joined.contains("unsupported format_version") || joined.contains("min_reader_version") -> BackupResultDialog(
-                title = "Unsupported Backup",
-                message = "This backup was created by a newer version of Voice Journal and cannot be restored by this version."
-            )
-            joined.contains("sha-256 mismatch") || joined.contains("size mismatch") || joined.contains("integrity") -> BackupResultDialog(
-                title = "Backup Verification Failed",
-                message = "One or more files failed integrity verification. The restore has been cancelled to protect your existing data."
-            )
-            joined.contains("corrupted") || joined.contains("missing required file") || joined.contains("failed to parse") || joined.contains("invalid format_name") -> BackupResultDialog(
-                title = "Backup Corrupted",
-                message = "This backup file is incomplete, corrupted, or has been modified and cannot be restored."
-            )
-            exMsg.contains("enospc") || exMsg.contains("no space left") || exMsg.contains("storage") -> BackupResultDialog(
-                title = "Insufficient Storage",
-                message = "There isn't enough storage space available to complete the restore."
-            )
-            else -> BackupResultDialog(
-                title = "Restore Failed",
-                message = "The backup could not be restored. Your existing data has not been modified."
-            )
-        }
     }
 }

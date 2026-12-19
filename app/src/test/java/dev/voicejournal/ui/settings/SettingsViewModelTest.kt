@@ -23,6 +23,12 @@ class SettingsViewModelTest {
         val formatResults = SettingRegistry.search("WAV")
         assertTrue(formatResults.any { it.id == "audio_format" })
 
+        val encryptResults = SettingRegistry.search("encrypt")
+        assertTrue(encryptResults.any { it.id == "encrypt_backup" && it.targetSubScreen == SettingsSubScreen.SYNC_BACKUP })
+
+        val passwordResults = SettingRegistry.search("password")
+        assertTrue(passwordResults.any { it.id == "encrypt_backup" && it.targetSubScreen == SettingsSubScreen.SYNC_BACKUP })
+
         val emptyResults = SettingRegistry.search("non_existent_query_xyz")
         assertTrue(emptyResults.isEmpty())
     }
