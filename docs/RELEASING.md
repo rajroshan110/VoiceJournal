@@ -30,31 +30,40 @@ Every tag must be unique. Increase `versionCode` for every APK you build.
 
 ## Release steps
 
-Merge the changes you want to release into `main`, then create and push a tag:
+### Development pre-releases (from `Refinement`)
+
+Direct pushes to `main` are prohibited, so push `-dev` pre-release tags directly from `Refinement`:
+
+```bash
+git switch Refinement
+git pull origin Refinement
+git tag -a v1.2.0-dev1 -m "VoiceJournal v1.2.0-dev1"
+git push origin Refinement
+git push origin v1.2.0-dev1
+```
+
+### Stable releases (via Pull Request to `main`)
+
+Open a PR from `Refinement` into `main`, merge it once checks pass, then pull `main` and push the stable tag:
 
 ```bash
 git switch main
 git pull origin main
 git tag -a v1.2.0 -m "VoiceJournal v1.2.0"
-git push origin main
 git push origin v1.2.0
 ```
 
-Pushing the tag starts `.github/workflows/release.yml`. It runs unit tests,
-builds the release APK, and creates a private GitHub Release with generated
-notes and the APK attached. Tags containing `-dev` are marked as pre-releases.
+Pushing the tag starts `.github/workflows/release.yml`. It checks out the tagged commit, runs unit tests, builds the release APKs, verifies AAB build readiness, and creates a private GitHub Release with generated notes and the signed APKs attached. Tags containing `-dev` are marked as pre-releases.
 
 If a tag already exists but its workflow failed, open the GitHub Actions page,
 select **Build and publish release**, choose **Run workflow**, enter the
-existing tag, and run it again. This is useful for recovering a failed release
-without creating another version tag.
+existing tag, and run it again. Note that manual `workflow_dispatch` currently
+checks out `main`, so for `-dev` tags on `Refinement`, recreate/push the tag
+from `Refinement` if a retry is needed.
 
-GitHub generates notes from commits and pull requests since the previous
-release. Prefer clear titles such as `feat: add rich-text alignment`,
-`fix: repair audio playback state`, and `ui: improve settings spacing`.
-
-Release from `main`, not from a feature branch. Ensure all changes and tests
-are passing on `main` before creating the release tag.
+GitHub generates notes from commits since the previous comparable tag. Prefer
+clear titles such as `feat: add rich-text alignment`, `fix: repair audio playback
+state`, and `ui: improve settings spacing`.
 
 ## Signing
 
