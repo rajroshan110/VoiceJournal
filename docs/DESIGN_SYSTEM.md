@@ -6,9 +6,16 @@ This document outlines the visual design system, UI components, typography, colo
 
 ## 1. Color Palette
 
-### Primary & Accent Colors
+### Theme Catalog (6 Light + 6 Dark + System Pairing)
+All palettes are registered in `AppThemeCatalog` (`ThemeCatalog.kt`) and defined via `AppColors` (`ColorScheme.kt`). Every palette must satisfy **WCAG AA (≥ 4.5:1)** contrast across `textPrimary`, `textSecondary`, `onPrimary/primary`, `primary/surface`, `primary/primaryContainer`, and `error/surface` (enforced by `ThemeContrastTest`).
+
+- **Light Themes**: `LIGHT_PREMIUM` (Light Paper), `MORNING_ALABASTER` (Morning Alabaster), `SAGE_BOTANICA` (Botanical Sage), `COASTAL_MIST` (Coastal Mist), `BLUSH_VELLUM` (Blush Vellum), `AMBER_LINEN` (Amber Linen)
+- **Dark Themes**: `DARK` (Dark Charcoal), `NOCTURNE_STUDIO` (Nocturne Studio), `MIDNIGHT_INK` (Midnight Ink), `AMETHYST_DUSK` (Amethyst Dusk), `ESPRESSO_STUDY` (Espresso Study), `OBSIDIAN_OLED` (Obsidian OLED)
+- **System Default**: Supports custom paired Day (Light) and Night (Dark) themes via `UserPreferencesManager` (`system_light_theme`, `system_dark_theme`).
+
+### Primary & Accent Colors (Default Dark Charcoal)
 - **Voice Primary (Olive Green)**: `#8B9A46` (Used for primary buttons, active chips, waveform progress, selected tab indicators)
-- **Primary Container**: `rgba(139, 154, 70, 0.25)`
+- **Primary Container**: `#262C18`
 - **Accent Yellow (Warning/Permission)**: `#FFD54F`
 
 ### Dark Theme Surfaces

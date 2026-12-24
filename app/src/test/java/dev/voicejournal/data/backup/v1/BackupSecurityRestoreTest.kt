@@ -454,6 +454,24 @@ class BackupSecurityRestoreTest {
         )
         restorer.restorePreferences(alabasterBackup)
         coVerify(exactly = 1) { mockPrefsManager.setAppThemeMode(AppThemeMode.MORNING_ALABASTER) }
+
+        val midnightBackup = BackupPreferences(
+            appearance = AppearancePreferences(themeMode = "midnight_ink")
+        )
+        restorer.restorePreferences(midnightBackup)
+        coVerify(exactly = 1) { mockPrefsManager.setAppThemeMode(AppThemeMode.MIDNIGHT_INK) }
+
+        val sageBackup = BackupPreferences(
+            appearance = AppearancePreferences(themeMode = "sage_botanica")
+        )
+        restorer.restorePreferences(sageBackup)
+        coVerify(exactly = 1) { mockPrefsManager.setAppThemeMode(AppThemeMode.SAGE_BOTANICA) }
+
+        val oledBackup = BackupPreferences(
+            appearance = AppearancePreferences(themeMode = "obsidian_oled")
+        )
+        restorer.restorePreferences(oledBackup)
+        coVerify(exactly = 1) { mockPrefsManager.setAppThemeMode(AppThemeMode.OBSIDIAN_OLED) }
     }
 
     @Test

@@ -8,7 +8,8 @@ data class SearchResultItem(
     val targetPreferenceKey: String,
     val targetSubScreen: SettingsSubScreen,
     val keywords: List<String> = emptyList(),
-    val opensNavigationBarDetail: Boolean = false
+    val opensNavigationBarDetail: Boolean = false,
+    val opensThemeGallery: Boolean = false
 )
 
 enum class SettingsSubScreen {
@@ -24,11 +25,19 @@ object SettingRegistry {
         SearchResultItem(
             id = "app_theme",
             title = "App UI Theme",
-            subtitle = "Choose System, Light Paper, Dark Charcoal, Morning Alabaster, or Nocturne Studio",
+            subtitle = "Choose from 6 light and 6 dark themes, or pair day and night looks with System Default",
             parentCategory = "General Settings > Appearance",
             targetPreferenceKey = "app_theme",
             targetSubScreen = SettingsSubScreen.GENERAL,
-            keywords = listOf("theme", "dark", "light", "system", "appearance", "palette", "color", "nocturne", "alabaster", "studio", "paper", "charcoal")
+            keywords = listOf(
+                "theme", "dark", "light", "system", "appearance", "palette", "color", "gallery",
+                "paper", "charcoal", "nocturne", "alabaster", "studio",
+                "sage", "botanical", "green", "coastal", "mist", "blue", "indigo",
+                "blush", "vellum", "rose", "plum", "amber", "linen", "gold",
+                "midnight", "navy", "amethyst", "lavender", "purple", "dusk",
+                "espresso", "cocoa", "brown", "study", "obsidian", "oled", "black", "amoled"
+            ),
+            opensThemeGallery = true
         ),
         SearchResultItem(
             id = "journal_feed_style",
@@ -148,6 +157,15 @@ object SettingRegistry {
             targetPreferenceKey = "encrypt_backup",
             targetSubScreen = SettingsSubScreen.SYNC_BACKUP,
             keywords = listOf("encrypt", "encryption", "password", "passphrase", "protect", "aes", "security", "backup", "lock", "private")
+        ),
+        SearchResultItem(
+            id = "auto_backup",
+            title = "Automatic Backup",
+            subtitle = "Save a daily backup to a chosen folder and delete old auto-backups after 3 days",
+            parentCategory = "Sync & Backup > Local Backup",
+            targetPreferenceKey = "auto_backup",
+            targetSubScreen = SettingsSubScreen.SYNC_BACKUP,
+            keywords = listOf("auto", "automatic", "schedule", "daily", "folder", "retention", "delete", "cleanup", "3 days", "backup", "export")
         ),
         SearchResultItem(
             id = "export_backup",

@@ -22,7 +22,7 @@
 ## Why VoiceJournal Stands Out
 
 - **100% On-Device AI Transcription** — Powered by `sherpa-onnx` with selectable models (**Parakeet Ultra**, **IndicConformer** for 22 Indian languages with neural punctuation, **Hinglish Swift**, and **SenseVoice**). Supports English, 24 European languages, 22 Indian languages, Hinglish, and East Asian languages with zero cloud calls.
-- **Encrypted Backups (`.vjbackup.enc`)** — Optional passphrase-encrypted exports using streaming **PBKDF2-HMAC-SHA256** (210k iterations) + chunked **AES-256-GCM** (`VJBKENC1`, header/chunk-index AAD), paired with two-stage atomic restore protected against Zip-Slip and Zip-Bomb exploits.
+- **Encrypted & Automatic Backups (`.vjbackup.enc`)** — Optional passphrase-encrypted exports using streaming **PBKDF2-HMAC-SHA256** (210k iterations) + chunked **AES-256-GCM** (`VJBKENC1`, header/chunk-index AAD), paired with two-stage atomic restore protected against Zip-Slip and Zip-Bomb exploits. Supports optional **daily automatic backups** to a chosen device folder via SAF with 3-day rolling cleanup (always preserving the newest valid archive).
 - **Defense-in-Depth App Lock** — Hardware-backed Keystore **6-digit PIN** (existing 4-digit PINs stay unlockable on upgrade), progressive **+15s lockout escalation** (up to 1h), constant-time verification, and biometric unlock.
 - **Zero-Permission Privacy** — No accounts, no telemetry, no ads, and no storage permissions (uses Android Photo Picker and app-private sandbox storage).
 - **Audio & Playback Engine** — M4A (AAC-LC) and 16-bit PCM WAV recording, multi-track entries, cached 64-bar waveforms, 5s skip, per-track playback speed (1x–2x in 5 steps), and lock-screen background controls.
@@ -75,7 +75,7 @@
 |---|---|
 | **Language & UI** | Kotlin 2.1, Jetpack Compose, Material Design 3 |
 | **Architecture** | Clean Architecture + MVVM + UDF, Dagger Hilt |
-| **Persistence** | Room SQLite (2.7), Jetpack DataStore |
+| **Persistence** | Room SQLite (2.7), Jetpack DataStore, WorkManager (2.10) |
 | **Speech & ML** | `sherpa-onnx` (2.0.3), ONNX Runtime (1.23) for neural punctuation |
 | **Audio & Media** | Media3 ExoPlayer, AudioRecord / MediaCodec, Coil 3 |
 | **Security** | Android Keystore, BiometricPrompt, PBKDF2 + AES-256-GCM |

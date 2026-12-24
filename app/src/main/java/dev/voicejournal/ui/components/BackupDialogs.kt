@@ -155,7 +155,9 @@ fun BackupRestoreConfirmationDialog(
 @Composable
 fun BackupExportPasswordDialog(
     onConfirm: (CharArray) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    title: String = "Encrypt Backup",
+    description: String = "Set a password to protect this backup file (.vjbackup.enc). You will need it to restore your data."
 ) {
     val colors = AppTheme.colors
     var password by remember { mutableStateOf("") }
@@ -186,7 +188,7 @@ fun BackupExportPasswordDialog(
         },
         title = {
             Text(
-                text = "Encrypt Backup",
+                text = title,
                 style = MaterialTheme.typography.titleLarge,
                 color = colors.textPrimary
             )
@@ -194,7 +196,7 @@ fun BackupExportPasswordDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Set a password to protect this backup file (.vjbackup.enc). You will need it to restore your data.",
+                    text = description,
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textSecondary
                 )

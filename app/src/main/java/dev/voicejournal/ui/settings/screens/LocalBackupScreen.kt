@@ -1,14 +1,15 @@
 package dev.voicejournal.ui.settings.screens
 
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.runtime.saveable.rememberSaveable
-import android.widget.Toast
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Warning
@@ -18,18 +19,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import dev.voicejournal.data.backup.auto.AutoBackupStatus
 import dev.voicejournal.ui.components.BackupExportPasswordDialog
 import dev.voicejournal.ui.components.BackupImportPasswordDialog
 import dev.voicejournal.ui.components.BackupRestoreConfirmationDialog
 import dev.voicejournal.ui.components.BackupResultAlertDialog
 import dev.voicejournal.ui.designsystem.components.buttons.AppSecondaryOutlinedButton
+import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.settings.SettingsUiState
 import dev.voicejournal.ui.settings.SettingsViewModel
 import dev.voicejournal.ui.settings.components.SettingToggleRow
 import dev.voicejournal.ui.settings.components.settingHighlight
-import dev.voicejournal.ui.designsystem.theme.AppTheme
 
 @Composable
 fun LocalBackupScreen(
@@ -38,6 +43,7 @@ fun LocalBackupScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = AppTheme.colors
+    val context = LocalContext.current
     var showExportPasswordDialog by remember { mutableStateOf(false) }
 
     uiState.backupResultDialog?.let { dialogInfo ->
@@ -45,6 +51,42 @@ fun LocalBackupScreen(
             dialogInfo = dialogInfo,
             onDismiss = { viewModel.dismissBackupResultDialog() }
         )
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        // Gracefully degrade to in-app status if denied.
+    }
+
+    val requestNotificationPermissionIfNeeded = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    val autoBackupFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.onAutoBackupFolderSelected(uri)
+        } else {
+            viewModel.onAutoBackupFolderPickerCancelled()
+        }
+    }
+
+    LaunchedEffect(uiState.autoBackupFolderPickerRequestId) {
+        if (uiState.autoBackupFolderPickerRequestId != 0L) {
+            viewModel.consumeAutoBackupFolderPickerRequest()
+            dev.voicejournal.ui.util.AppLockStateManager.notifySystemPickerLaunched()
+            autoBackupFolderLauncher.launch(null)
+        }
     }
 
     val plainExportLauncher = rememberLauncherForActivityResult(
@@ -88,6 +130,19 @@ fun LocalBackupScreen(
         )
     }
 
+    if (uiState.showAutoBackupPasswordDialog) {
+        BackupExportPasswordDialog(
+            title = "Automatic Backup Password",
+            description = "Protects your daily backups. Saved securely on this device so backups run automatically.",
+            onConfirm = { passphrase ->
+                viewModel.saveAutoBackupPassphrase(passphrase)
+            },
+            onDismiss = {
+                viewModel.dismissAutoBackupPasswordDialog()
+            }
+        )
+    }
+
     uiState.pendingPlainImportUri?.let { uri ->
         BackupRestoreConfirmationDialog(
             onConfirm = {
@@ -122,11 +177,27 @@ fun LocalBackupScreen(
             // Backup Encryption Option Toggle
             SettingToggleRow(
                 title = "Encrypt Exported Backups",
-                subtitle = "Protect exports with a password (.vjbackup.enc). Readable ZIP when off.",
+                subtitle = "Protect backups with a password.",
                 icon = Icons.Default.Lock,
                 checked = uiState.isEncryptBackupEnabled,
                 onCheckedChange = { viewModel.setEncryptBackupEnabled(it) },
                 modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "encrypt_backup")
+            )
+
+            // Automatic Daily Backup Card
+            AutomaticBackupCard(
+                uiState = uiState,
+                onToggleEnabled = { enabled ->
+                    if (enabled) {
+                        requestNotificationPermissionIfNeeded()
+                    }
+                    viewModel.onAutoBackupToggleChanged(enabled)
+                },
+                onPickFolder = { viewModel.requestAutoBackupFolderPicker() },
+                onClearFolder = { viewModel.clearAutoBackupFolder() },
+                onSetPassword = { viewModel.showAutoBackupPasswordDialog() },
+                onRunNow = { viewModel.runAutoBackupNow() },
+                modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "auto_backup")
             )
 
             // Local Export & Import Card
@@ -145,7 +216,7 @@ fun LocalBackupScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Export or import your journal entries, tags, and audio recordings as a ZIP or encrypted (.vjbackup.enc) archive via Storage Access Framework.",
+                        text = "Export or restore your notes, tags, and audio.",
                         color = colors.textSecondary,
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -166,7 +237,7 @@ fun LocalBackupScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Exports are AES-256 encrypted. Keep your password safe — lost passwords cannot be recovered.",
+                                text = "Backups are encrypted. Lost passwords cannot be recovered.",
                                 color = colors.primary,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium
@@ -180,7 +251,7 @@ fun LocalBackupScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Backups are unencrypted. Store them securely.",
+                                text = "Backups are unencrypted. Store them safely.",
                                 color = colors.error,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium
@@ -273,6 +344,238 @@ fun LocalBackupScreen(
                     color = colors.textSecondary,
                     textAlign = TextAlign.Center
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutomaticBackupCard(
+    uiState: SettingsUiState,
+    onToggleEnabled: (Boolean) -> Unit,
+    onPickFolder: () -> Unit,
+    onClearFolder: () -> Unit,
+    onSetPassword: () -> Unit,
+    onRunNow: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = AppTheme.colors
+    val config = uiState.autoBackupConfig
+    val hasFolder = !config.folderUriString.isNullOrBlank()
+    val folderAccessible = hasFolder && uiState.isAutoBackupFolderAccessible
+    val needsPassword = uiState.isEncryptBackupEnabled && !config.hasSavedPassphrase
+    val isRunning = uiState.isAutoBackupRunning
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Automatic Backup",
+                        color = colors.primary,
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Backs up daily and deletes auto-backups older than 3 days.",
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                Switch(
+                    checked = config.enabled,
+                    onCheckedChange = onToggleEnabled
+                )
+            }
+
+            // Folder row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Folder",
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                    Text(
+                        text = when {
+                            !hasFolder -> "Not selected"
+                            !folderAccessible -> "${config.folderDisplayName ?: "Selected folder"} (access needed)"
+                            else -> config.folderDisplayName ?: "Selected folder"
+                        },
+                        color = if (hasFolder && !folderAccessible) colors.error else colors.textPrimary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (hasFolder) {
+                    TextButton(
+                        onClick = onClearFolder,
+                        enabled = !isRunning
+                    ) {
+                        Text(
+                            text = "Clear",
+                            color = if (isRunning) colors.textSecondary.copy(alpha = 0.5f) else colors.textSecondary
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onPickFolder,
+                    enabled = !isRunning
+                ) {
+                    val labelColor = if (hasFolder && !folderAccessible) colors.error else colors.primary
+                    Text(
+                        text = when {
+                            !hasFolder -> "Choose Folder"
+                            !folderAccessible -> "Reconnect"
+                            else -> "Change"
+                        },
+                        color = if (isRunning) labelColor.copy(alpha = 0.5f) else labelColor
+                    )
+                }
+            }
+
+            // Status / warning banner
+            val isStalePasswordError = !uiState.isEncryptBackupEnabled &&
+                (config.lastStatus == AutoBackupStatus.ERROR_PASSWORD_REQUIRED ||
+                    config.lastStatus == AutoBackupStatus.ERROR_KEYSTORE_INVALIDATED)
+            when {
+                isRunning -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = colors.primary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Running automatic backup…",
+                            color = colors.textSecondary,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                config.enabled && !folderAccessible -> {
+                    Text(
+                        text = config.lastErrorMessage ?: "Reconnect your backup folder to resume.",
+                        color = colors.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                hasFolder && needsPassword -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (config.lastStatus == AutoBackupStatus.ERROR_KEYSTORE_INVALIDATED) {
+                                "Re-enter your password to resume."
+                            } else if (config.enabled) {
+                                "Set a password to resume."
+                            } else {
+                                "Set a password to back up."
+                            },
+                            color = if (config.enabled) colors.error else colors.textSecondary,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onSetPassword) {
+                            Text("Set Password", color = colors.primary)
+                        }
+                    }
+                }
+                !isStalePasswordError &&
+                    config.lastStatus != AutoBackupStatus.IDLE &&
+                    config.lastStatus != AutoBackupStatus.SUCCESS -> {
+                    Text(
+                        text = config.lastErrorMessage ?: "Last automatic backup failed.",
+                        color = colors.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                config.lastSuccessAtMs > 0L -> {
+                    val elapsedMs = (System.currentTimeMillis() - config.lastSuccessAtMs).coerceAtLeast(0L)
+                    val relativeTime = if (elapsedMs < DateUtils.MINUTE_IN_MILLIS) {
+                        "Just now"
+                    } else {
+                        DateUtils.getRelativeTimeSpanString(
+                            config.lastSuccessAtMs,
+                            System.currentTimeMillis(),
+                            DateUtils.MINUTE_IN_MILLIS
+                        ).toString()
+                    }
+                    val formatLabel = if (config.lastFileName?.endsWith(".enc") == true) {
+                        "encrypted"
+                    } else {
+                        "ZIP"
+                    }
+                    val cleanupNote = if (config.lastDeletedCount > 0) {
+                        " · removed ${config.lastDeletedCount} old"
+                    } else {
+                        ""
+                    }
+                    Text(
+                        text = "Last backup: $relativeTime ($formatLabel)$cleanupNote",
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+
+            // Action row — only show once a folder is selected, regardless of encryption toggle
+            if (hasFolder) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AppSecondaryOutlinedButton(
+                        onClick = onRunNow,
+                        enabled = !isRunning && folderAccessible && !needsPassword,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = if (isRunning) "Backing up…" else "Back up now",
+                            maxLines = 1,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
+                    if (uiState.isEncryptBackupEnabled && config.hasSavedPassphrase) {
+                        AppSecondaryOutlinedButton(
+                            onClick = onSetPassword,
+                            enabled = !isRunning,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "Password",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
             }
         }
     }

@@ -2,22 +2,27 @@ package dev.voicejournal
 
 import android.app.Application
 import android.content.Context
+import androidx.hilt.work.HiltWorkerFactory
+import androidx.work.Configuration
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.disk.directory
 import coil3.memory.MemoryCache
 import dagger.hilt.android.HiltAndroidApp
+import dev.voicejournal.data.backup.auto.AutoBackupScheduler
+import dev.voicejournal.data.local.datastore.UserPreferencesManager
 import dev.voicejournal.domain.repository.JournalRepository
 import dev.voicejournal.transcription.engine.SpeechToTextEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltAndroidApp
-class VoiceApp : Application(), SingletonImageLoader.Factory {
+class VoiceApp : Application(), SingletonImageLoader.Factory, Configuration.Provider {
 
     @Inject
     lateinit var journalRepository: JournalRepository
@@ -25,13 +30,35 @@ class VoiceApp : Application(), SingletonImageLoader.Factory {
     @Inject
     lateinit var speechToTextEngine: SpeechToTextEngine
 
+    @Inject
+    lateinit var workerFactory: HiltWorkerFactory
+
+    @Inject
+    lateinit var userPreferencesManager: UserPreferencesManager
+
+    @Inject
+    lateinit var autoBackupScheduler: AutoBackupScheduler
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
+            .setWorkerFactory(workerFactory)
+            .build()
 
     override fun onCreate() {
         super.onCreate()
         applicationScope.launch {
             try {
                 journalRepository.refreshAndHealData()
+            } catch (_: Exception) {}
+        }
+        applicationScope.launch {
+            try {
+                val config = userPreferencesManager.autoBackupConfig.first()
+                if (config.enabled && !config.folderUriString.isNullOrBlank()) {
+                    autoBackupScheduler.scheduleDaily(replaceExisting = false)
+                }
             } catch (_: Exception) {}
         }
     }

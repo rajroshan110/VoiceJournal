@@ -39,16 +39,17 @@ object AppTheme {
 @Composable
 fun VoiceTheme(
     themeMode: AppThemeMode = AppThemeMode.DARK,
+    preferredLightMode: AppThemeMode = AppThemeMode.LIGHT_PREMIUM,
+    preferredDarkMode: AppThemeMode = AppThemeMode.DARK,
     content: @Composable () -> Unit
 ) {
     val isSystemDark = isSystemInDarkTheme()
-    val appColors = when (themeMode) {
-        AppThemeMode.SYSTEM -> if (isSystemDark) DarkColors else LightPremiumColors
-        AppThemeMode.DARK -> DarkColors
-        AppThemeMode.LIGHT_PREMIUM -> LightPremiumColors
-        AppThemeMode.NOCTURNE_STUDIO -> NocturneStudioColors
-        AppThemeMode.MORNING_ALABASTER -> MorningAlabasterColors
-    }
+    val appColors = AppThemeCatalog.resolveColors(
+        mode = themeMode,
+        isSystemDark = isSystemDark,
+        preferredLightMode = preferredLightMode,
+        preferredDarkMode = preferredDarkMode
+    )
 
     val colorScheme = if (appColors.isLight) {
         lightColorScheme(

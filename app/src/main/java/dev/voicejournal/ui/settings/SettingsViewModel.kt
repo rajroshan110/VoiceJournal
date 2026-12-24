@@ -1,6 +1,7 @@
 package dev.voicejournal.ui.settings
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -8,6 +9,12 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.voicejournal.data.backup.ExportManager
 import dev.voicejournal.data.backup.ImportManager
+import dev.voicejournal.data.backup.auto.AutoBackupConfig
+import dev.voicejournal.data.backup.auto.AutoBackupFolderStorage
+import dev.voicejournal.data.backup.auto.AutoBackupNotifier
+import dev.voicejournal.data.backup.auto.AutoBackupScheduler
+import dev.voicejournal.data.backup.auto.AutoBackupSecretStore
+import dev.voicejournal.data.backup.auto.AutoBackupStatus
 import dev.voicejournal.data.backup.crypto.BackupCrypto
 import dev.voicejournal.data.backup.v1.dto.BackupErrorType
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
@@ -49,9 +56,12 @@ data class SettingsUiState(
     val activeSubScreen: SettingsSubScreen = SettingsSubScreen.GENERAL,
     val isViewingAppLockDetail: Boolean = false,
     val isViewingNavigationBarDetail: Boolean = false,
+    val isViewingThemeGallery: Boolean = false,
     val navigationBarConfig: NavigationBarConfig = NavigationBarConfig(),
     val audioFormat: AudioFormat = AudioFormat.M4A_AAC_128KBPS,
     val appThemeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val systemLightTheme: AppThemeMode = AppThemeMode.LIGHT_PREMIUM,
+    val systemDarkTheme: AppThemeMode = AppThemeMode.DARK,
     val journalFeedStyle: dev.voicejournal.domain.model.JournalFeedStyle = dev.voicejournal.domain.model.JournalFeedStyle.EDITORIAL,
     val insightDateRangeMode: InsightDateRangeMode = InsightDateRangeMode.LAST_DAYS,
     val selectedModelSpec: SttModelSpec = SttModelSpec.PARAKEET_ULTRA,
@@ -70,6 +80,13 @@ data class SettingsUiState(
     val hasCustomPin: Boolean = false,
     val isScreenPrivacyEnabled: Boolean = false,
     val isEncryptBackupEnabled: Boolean = false,
+    val autoBackupConfig: AutoBackupConfig = AutoBackupConfig(),
+    val isAutoBackupRunning: Boolean = false,
+    val isAutoBackupFolderAccessible: Boolean = false,
+    val showAutoBackupPasswordDialog: Boolean = false,
+    val pendingEnableAutoBackupAfterPassword: Boolean = false,
+    val pendingEnableAutoBackupAfterFolder: Boolean = false,
+    val autoBackupFolderPickerRequestId: Long = 0L,
     val isSpeechToTextEnabled: Boolean = true,
     val isFolderEnabled: Boolean = false,
     val isNotesOrganisationEnabled: Boolean = false,
@@ -100,7 +117,11 @@ class SettingsViewModel @Inject constructor(
     private val journalRepository: JournalRepository,
     private val exportManager: ExportManager,
     private val importManager: ImportManager,
-    private val speechModelManager: SpeechModelManager
+    private val speechModelManager: SpeechModelManager,
+    private val autoBackupSecretStore: AutoBackupSecretStore,
+    private val autoBackupFolderStorage: AutoBackupFolderStorage,
+    private val autoBackupScheduler: AutoBackupScheduler,
+    private val autoBackupNotifier: AutoBackupNotifier
 ) : ViewModel() {
 
     @Volatile
@@ -120,6 +141,16 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             userPreferencesManager.appThemeMode.collect { mode ->
                 _uiState.update { it.copy(appThemeMode = mode) }
+            }
+        }
+        viewModelScope.launch {
+            userPreferencesManager.systemLightTheme.collect { mode ->
+                _uiState.update { it.copy(systemLightTheme = mode) }
+            }
+        }
+        viewModelScope.launch {
+            userPreferencesManager.systemDarkTheme.collect { mode ->
+                _uiState.update { it.copy(systemDarkTheme = mode) }
             }
         }
         viewModelScope.launch {
@@ -170,6 +201,24 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             userPreferencesManager.isEncryptBackupEnabled.collect { enabled ->
                 _uiState.update { it.copy(isEncryptBackupEnabled = enabled) }
+            }
+        }
+        viewModelScope.launch {
+            userPreferencesManager.autoBackupConfig.collect { config ->
+                val accessible = config.folderUriString
+                    ?.let { runCatching { autoBackupFolderStorage.hasPersistedReadWritePermission(Uri.parse(it)) }.getOrDefault(false) }
+                    ?: false
+                _uiState.update {
+                    it.copy(
+                        autoBackupConfig = config,
+                        isAutoBackupFolderAccessible = accessible
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            autoBackupScheduler.observeIsRunning().collect { running ->
+                _uiState.update { it.copy(isAutoBackupRunning = running) }
             }
         }
         viewModelScope.launch {
@@ -328,7 +377,8 @@ class SettingsViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(
             activeSubScreen = subScreen,
             isViewingAppLockDetail = false,
-            isViewingNavigationBarDetail = false
+            isViewingNavigationBarDetail = false,
+            isViewingThemeGallery = false
         )
     }
 
@@ -350,6 +400,10 @@ class SettingsViewModel @Inject constructor(
 
     fun setViewingNavigationBarDetail(viewing: Boolean) {
         _uiState.value = _uiState.value.copy(isViewingNavigationBarDetail = viewing)
+    }
+
+    fun setViewingThemeGallery(viewing: Boolean) {
+        _uiState.value = _uiState.value.copy(isViewingThemeGallery = viewing)
     }
 
     fun setNavBarGlassEnabled(enabled: Boolean) {
@@ -427,6 +481,18 @@ class SettingsViewModel @Inject constructor(
     fun setAppThemeMode(mode: AppThemeMode) {
         viewModelScope.launch {
             userPreferencesManager.setAppThemeMode(mode)
+        }
+    }
+
+    fun setSystemLightTheme(mode: AppThemeMode) {
+        viewModelScope.launch {
+            userPreferencesManager.setSystemLightTheme(mode)
+        }
+    }
+
+    fun setSystemDarkTheme(mode: AppThemeMode) {
+        viewModelScope.launch {
+            userPreferencesManager.setSystemDarkTheme(mode)
         }
     }
 
@@ -512,7 +578,249 @@ class SettingsViewModel @Inject constructor(
     fun setEncryptBackupEnabled(enabled: Boolean) {
         viewModelScope.launch {
             userPreferencesManager.setEncryptBackupEnabled(enabled)
+            val autoConfig = _uiState.value.autoBackupConfig
+            if (enabled && autoConfig.enabled && !autoConfig.hasSavedPassphrase) {
+                _uiState.update {
+                    it.copy(
+                        showAutoBackupPasswordDialog = true,
+                        pendingEnableAutoBackupAfterPassword = true
+                    )
+                }
+            } else if (!enabled) {
+                if (autoConfig.hasSavedPassphrase) {
+                    userPreferencesManager.setAutoBackupPassphraseEncrypted(null)
+                }
+                userPreferencesManager.clearAutoBackupErrorIfMatches(
+                    setOf(
+                        AutoBackupStatus.ERROR_PASSWORD_REQUIRED,
+                        AutoBackupStatus.ERROR_KEYSTORE_INVALIDATED
+                    )
+                )
+                autoBackupNotifier.clearFailureNotification()
+            }
         }
+    }
+
+    fun onAutoBackupToggleChanged(enabled: Boolean) {
+        viewModelScope.launch {
+            if (!enabled) {
+                userPreferencesManager.setAutoBackupEnabled(false)
+                autoBackupScheduler.cancelAll()
+                _uiState.update {
+                    it.copy(
+                        pendingEnableAutoBackupAfterFolder = false,
+                        pendingEnableAutoBackupAfterPassword = false
+                    )
+                }
+                return@launch
+            }
+
+            val state = _uiState.value
+            val hasFolder = !state.autoBackupConfig.folderUriString.isNullOrBlank() && state.isAutoBackupFolderAccessible
+            if (!hasFolder) {
+                _uiState.update {
+                    it.copy(
+                        pendingEnableAutoBackupAfterFolder = true,
+                        autoBackupFolderPickerRequestId = System.nanoTime()
+                    )
+                }
+                return@launch
+            }
+
+            if (state.isEncryptBackupEnabled && !state.autoBackupConfig.hasSavedPassphrase) {
+                _uiState.update {
+                    it.copy(
+                        showAutoBackupPasswordDialog = true,
+                        pendingEnableAutoBackupAfterPassword = true
+                    )
+                }
+                return@launch
+            }
+
+            enableAndStartAutoBackup()
+        }
+    }
+
+    fun requestAutoBackupFolderPicker() {
+        _uiState.update { it.copy(autoBackupFolderPickerRequestId = System.nanoTime()) }
+    }
+
+    fun consumeAutoBackupFolderPickerRequest() {
+        _uiState.update { it.copy(autoBackupFolderPickerRequestId = 0L) }
+    }
+
+    fun onAutoBackupFolderPickerCancelled() {
+        _uiState.update { it.copy(pendingEnableAutoBackupAfterFolder = false) }
+    }
+
+    fun onAutoBackupFolderSelected(treeUri: Uri) {
+        viewModelScope.launch {
+            val previousUriStr = _uiState.value.autoBackupConfig.folderUriString
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            try {
+                context.contentResolver.takePersistableUriPermission(treeUri, flags)
+            } catch (_: SecurityException) {
+                _uiState.update {
+                    it.copy(
+                        pendingEnableAutoBackupAfterFolder = false,
+                        backupResultDialog = BackupResultDialog(
+                            title = "Folder Access Needed",
+                            message = "Couldn't access that folder. Please choose another."
+                        )
+                    )
+                }
+                return@launch
+            }
+
+            if (!previousUriStr.isNullOrBlank() && previousUriStr != treeUri.toString()) {
+                runCatching {
+                    context.contentResolver.releasePersistableUriPermission(Uri.parse(previousUriStr), flags)
+                }
+            }
+
+            val displayName = autoBackupFolderStorage.resolveFolderDisplayName(treeUri)
+            userPreferencesManager.setAutoBackupFolder(treeUri.toString(), displayName)
+            userPreferencesManager.clearAutoBackupErrorIfMatches(
+                setOf(
+                    AutoBackupStatus.ERROR_NO_FOLDER,
+                    AutoBackupStatus.ERROR_PERMISSION_REVOKED
+                )
+            )
+            autoBackupNotifier.clearFailureNotification()
+            _uiState.update { it.copy(isAutoBackupFolderAccessible = true) }
+
+            val shouldEnable = _uiState.value.pendingEnableAutoBackupAfterFolder
+            val alreadyEnabled = _uiState.value.autoBackupConfig.enabled
+            _uiState.update { it.copy(pendingEnableAutoBackupAfterFolder = false) }
+
+            if (shouldEnable || alreadyEnabled) {
+                if (_uiState.value.isEncryptBackupEnabled && !_uiState.value.autoBackupConfig.hasSavedPassphrase) {
+                    _uiState.update {
+                        it.copy(
+                            showAutoBackupPasswordDialog = true,
+                            pendingEnableAutoBackupAfterPassword = true
+                        )
+                    }
+                } else {
+                    enableAndStartAutoBackup()
+                }
+            }
+        }
+    }
+
+    fun showAutoBackupPasswordDialog() {
+        _uiState.update { it.copy(showAutoBackupPasswordDialog = true) }
+    }
+
+    fun dismissAutoBackupPasswordDialog() {
+        val wasEnabling = _uiState.value.pendingEnableAutoBackupAfterPassword
+        _uiState.update {
+            it.copy(
+                showAutoBackupPasswordDialog = false,
+                pendingEnableAutoBackupAfterPassword = false
+            )
+        }
+        if (wasEnabling && _uiState.value.autoBackupConfig.enabled && !_uiState.value.autoBackupConfig.hasSavedPassphrase) {
+            viewModelScope.launch {
+                userPreferencesManager.recordAutoBackupResult(
+                    status = AutoBackupStatus.ERROR_PASSWORD_REQUIRED,
+                    timestampMs = System.currentTimeMillis(),
+                    errorMessage = "Set a password to resume backups."
+                )
+            }
+        }
+    }
+
+    fun saveAutoBackupPassphrase(passphrase: CharArray) {
+        viewModelScope.launch {
+            try {
+                val encrypted = autoBackupSecretStore.encrypt(passphrase)
+                userPreferencesManager.setAutoBackupPassphraseEncrypted(encrypted)
+                userPreferencesManager.clearAutoBackupErrorIfMatches(
+                    setOf(
+                        AutoBackupStatus.ERROR_PASSWORD_REQUIRED,
+                        AutoBackupStatus.ERROR_KEYSTORE_INVALIDATED
+                    )
+                )
+                autoBackupNotifier.clearFailureNotification()
+            } catch (_: Exception) {
+                _uiState.update {
+                    it.copy(
+                        showAutoBackupPasswordDialog = false,
+                        pendingEnableAutoBackupAfterPassword = false,
+                        backupResultDialog = BackupResultDialog(
+                            title = "Could Not Save Password",
+                            message = "Couldn't save your password. Please try again."
+                        )
+                    )
+                }
+                return@launch
+            } finally {
+                BackupCrypto.wipeCharArray(passphrase)
+            }
+
+            val shouldStart = _uiState.value.pendingEnableAutoBackupAfterPassword || _uiState.value.autoBackupConfig.enabled
+            _uiState.update {
+                it.copy(
+                    showAutoBackupPasswordDialog = false,
+                    pendingEnableAutoBackupAfterPassword = false
+                )
+            }
+            if (shouldStart) {
+                enableAndStartAutoBackup()
+            }
+        }
+    }
+
+    fun runAutoBackupNow() {
+        val state = _uiState.value
+        val hasFolder = !state.autoBackupConfig.folderUriString.isNullOrBlank() && state.isAutoBackupFolderAccessible
+        if (!hasFolder) {
+            requestAutoBackupFolderPicker()
+            return
+        }
+        if (state.isEncryptBackupEnabled && !state.autoBackupConfig.hasSavedPassphrase) {
+            _uiState.update {
+                it.copy(
+                    showAutoBackupPasswordDialog = true,
+                    pendingEnableAutoBackupAfterPassword = true
+                )
+            }
+            return
+        }
+        if (!state.autoBackupConfig.enabled) {
+            viewModelScope.launch { enableAndStartAutoBackup() }
+        } else {
+            autoBackupScheduler.triggerImmediateBackup()
+        }
+    }
+
+    fun clearAutoBackupFolder() {
+        viewModelScope.launch {
+            val previousUriStr = _uiState.value.autoBackupConfig.folderUriString
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            if (!previousUriStr.isNullOrBlank()) {
+                runCatching {
+                    context.contentResolver.releasePersistableUriPermission(Uri.parse(previousUriStr), flags)
+                }
+            }
+            autoBackupScheduler.cancelAll()
+            autoBackupNotifier.clearFailureNotification()
+            userPreferencesManager.resetAutoBackupState()
+            _uiState.update {
+                it.copy(
+                    isAutoBackupFolderAccessible = false,
+                    pendingEnableAutoBackupAfterFolder = false,
+                    pendingEnableAutoBackupAfterPassword = false
+                )
+            }
+        }
+    }
+
+    private suspend fun enableAndStartAutoBackup() {
+        userPreferencesManager.setAutoBackupEnabled(true)
+        autoBackupScheduler.scheduleDaily(replaceExisting = true)
+        autoBackupScheduler.triggerImmediateBackup()
     }
 
     fun setPendingExportPassphrase(passphrase: CharArray) {

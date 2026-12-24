@@ -44,6 +44,7 @@ import dev.voicejournal.ui.settings.screens.LocalBackupScreen
 import dev.voicejournal.ui.settings.screens.NavigationBarSettingsScreen
 import dev.voicejournal.ui.settings.screens.PrivacySecurityScreen
 import dev.voicejournal.ui.settings.screens.TagOrganiserScreen
+import dev.voicejournal.ui.settings.screens.ThemeGalleryScreen
 import dev.voicejournal.ui.settings.screens.TranscriptionModelsScreen
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 
@@ -139,7 +140,7 @@ fun SettingsHomeScreen(
     val isSearchActive = isSearchVisible || uiState.isSearching || uiState.searchQuery.isNotEmpty()
 
     // System Back Button Interceptor
-    BackHandler(enabled = isSearchActive || uiState.isViewingAppLockDetail || uiState.isViewingNavigationBarDetail || (!isExpanded && selectedCompactSubScreen != null)) {
+    BackHandler(enabled = isSearchActive || uiState.isViewingAppLockDetail || uiState.isViewingNavigationBarDetail || uiState.isViewingThemeGallery || (!isExpanded && selectedCompactSubScreen != null)) {
         if (isSearchActive) {
             focusManager.clearFocus()
             viewModel.clearSearch()
@@ -148,6 +149,8 @@ fun SettingsHomeScreen(
             viewModel.setViewingAppLockDetail(false)
         } else if (uiState.isViewingNavigationBarDetail) {
             viewModel.setViewingNavigationBarDetail(false)
+        } else if (uiState.isViewingThemeGallery) {
+            viewModel.setViewingThemeGallery(false)
         } else if (!isExpanded && selectedCompactSubScreen != null) {
             selectedCompactSubScreen = null
         }
@@ -204,6 +207,8 @@ fun SettingsHomeScreen(
                                 onClick = {
                                     if (!isExpanded && uiState.isViewingNavigationBarDetail) {
                                         viewModel.setViewingNavigationBarDetail(false)
+                                    } else if (!isExpanded && uiState.isViewingThemeGallery) {
+                                        viewModel.setViewingThemeGallery(false)
                                     } else if (!isExpanded && selectedCompactSubScreen != null) {
                                         selectedCompactSubScreen = null
                                     } else {
@@ -222,6 +227,7 @@ fun SettingsHomeScreen(
                             Text(
                                 text = when {
                                     !isExpanded && uiState.isViewingNavigationBarDetail -> "Navigation bar"
+                                    !isExpanded && uiState.isViewingThemeGallery -> "App UI Theme"
                                     !isExpanded && selectedCompactSubScreen == SettingsSubScreen.GENERAL -> "General Settings"
                                     !isExpanded && selectedCompactSubScreen == SettingsSubScreen.TRANSCRIPTION_MODELS -> "Voice Transcription Models"
                                     !isExpanded && selectedCompactSubScreen == SettingsSubScreen.PRIVACY_SECURITY -> "Privacy & Security"
@@ -239,7 +245,7 @@ fun SettingsHomeScreen(
                                     .padding(start = 12.dp)
                             )
 
-                            if ((selectedCompactSubScreen == null && !uiState.isViewingNavigationBarDetail) || isExpanded) {
+                            if ((selectedCompactSubScreen == null && !uiState.isViewingNavigationBarDetail && !uiState.isViewingThemeGallery) || isExpanded) {
                                 IconButton(
                                     onClick = { isSearchVisible = true },
                                     modifier = Modifier.physicalMinTouchTarget()
@@ -307,6 +313,9 @@ fun SettingsHomeScreen(
                                     viewModel.setActiveSubScreen(item.targetSubScreen)
                                     if (item.opensNavigationBarDetail) {
                                         viewModel.setViewingNavigationBarDetail(true)
+                                    }
+                                    if (item.opensThemeGallery) {
+                                        viewModel.setViewingThemeGallery(true)
                                     }
                                     selectedCompactSubScreen = item.targetSubScreen
                                     viewModel.highlightSetting(item.targetPreferenceKey)
@@ -440,6 +449,36 @@ fun SettingsHomeScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
+                                } else if (uiState.isViewingThemeGallery) {
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { viewModel.setViewingThemeGallery(false) }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                                contentDescription = "Back to General Settings",
+                                                tint = colors.textPrimary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "App UI Theme",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.textPrimary
+                                            )
+                                        }
+                                        HorizontalDivider(color = colors.divider)
+                                        ThemeGalleryScreen(
+                                            uiState = uiState,
+                                            viewModel = viewModel,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
                                 } else {
                                     Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                                         GeneralSettingsScreen(uiState = uiState, viewModel = viewModel)
@@ -535,6 +574,8 @@ fun SettingsHomeScreen(
                             SettingsSubScreen.GENERAL -> {
                                 if (uiState.isViewingNavigationBarDetail) {
                                     NavigationBarSettingsScreen(uiState = uiState, viewModel = viewModel)
+                                } else if (uiState.isViewingThemeGallery) {
+                                    ThemeGalleryScreen(uiState = uiState, viewModel = viewModel)
                                 } else {
                                     Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                                         GeneralSettingsScreen(uiState = uiState, viewModel = viewModel)

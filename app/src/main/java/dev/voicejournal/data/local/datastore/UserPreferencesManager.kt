@@ -7,6 +7,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import dev.voicejournal.data.backup.auto.AutoBackupConfig
+import dev.voicejournal.data.backup.auto.AutoBackupStatus
 import dev.voicejournal.data.security.KeyStoreHelper
 import dev.voicejournal.domain.model.AppLockMode
 import dev.voicejournal.domain.model.AppLockTimeout
@@ -17,6 +19,7 @@ import dev.voicejournal.domain.model.NavigationBarConfig
 import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.ui.journal.components.SortOption
+import dev.voicejournal.ui.designsystem.theme.AppThemeCatalog
 import dev.voicejournal.ui.theme.AppThemeMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +73,8 @@ class UserPreferencesManager @Inject constructor(
         val STT_MODEL = stringPreferencesKey("stt_model")
         val INDIC_VARIANT_CODE = stringPreferencesKey("indic_variant_code")
         val APP_THEME_MODE = stringPreferencesKey("app_theme_mode")
+        val SYSTEM_LIGHT_THEME = stringPreferencesKey("system_light_theme")
+        val SYSTEM_DARK_THEME = stringPreferencesKey("system_dark_theme")
         val SORT_OPTION = stringPreferencesKey("sort_option")
         val FOLDER_IS_GRID_VIEW = booleanPreferencesKey("folder_is_grid_view")
         val TAG_IS_GRID_VIEW = booleanPreferencesKey("tag_is_grid_view")
@@ -108,6 +113,18 @@ class UserPreferencesManager @Inject constructor(
         val NAV_BAR_BUTTON_SPACING_DP = intPreferencesKey("nav_bar_button_spacing_dp")
         val NAV_BAR_DISABLE_AUTO_HIDE = booleanPreferencesKey("nav_bar_disable_auto_hide")
         val NAV_BAR_TAB_SWIPE_ENABLED = booleanPreferencesKey("nav_bar_tab_swipe_enabled")
+
+        // Automatic Local Backup (device-local only; not exported/restored in backups)
+        val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
+        val AUTO_BACKUP_TREE_URI = stringPreferencesKey("auto_backup_tree_uri")
+        val AUTO_BACKUP_FOLDER_LABEL = stringPreferencesKey("auto_backup_folder_label")
+        val AUTO_BACKUP_PASSPHRASE_ENCRYPTED = stringPreferencesKey("auto_backup_passphrase_encrypted")
+        val AUTO_BACKUP_LAST_RUN_AT = longPreferencesKey("auto_backup_last_run_at")
+        val AUTO_BACKUP_LAST_SUCCESS_AT = longPreferencesKey("auto_backup_last_success_at")
+        val AUTO_BACKUP_LAST_STATUS = stringPreferencesKey("auto_backup_last_status")
+        val AUTO_BACKUP_LAST_ERROR_MESSAGE = stringPreferencesKey("auto_backup_last_error_message")
+        val AUTO_BACKUP_LAST_FILE_NAME = stringPreferencesKey("auto_backup_last_file_name")
+        val AUTO_BACKUP_LAST_DELETED_COUNT = intPreferencesKey("auto_backup_last_deleted_count")
     }
 
     private val scope = CoroutineScope(Dispatchers.IO)
@@ -163,6 +180,26 @@ class UserPreferencesManager @Inject constructor(
             AppThemeMode.SYSTEM
         }
     }.stateIn(scope, SharingStarted.Eagerly, AppThemeMode.SYSTEM)
+
+    val systemLightTheme: StateFlow<AppThemeMode> = dataStore.data.map { prefs ->
+        val modeStr = prefs[SYSTEM_LIGHT_THEME] ?: AppThemeMode.LIGHT_PREMIUM.name
+        val parsed = try {
+            AppThemeMode.valueOf(modeStr)
+        } catch (e: Exception) {
+            AppThemeMode.LIGHT_PREMIUM
+        }
+        AppThemeCatalog.normalizeLightMode(parsed)
+    }.stateIn(scope, SharingStarted.Eagerly, AppThemeMode.LIGHT_PREMIUM)
+
+    val systemDarkTheme: StateFlow<AppThemeMode> = dataStore.data.map { prefs ->
+        val modeStr = prefs[SYSTEM_DARK_THEME] ?: AppThemeMode.DARK.name
+        val parsed = try {
+            AppThemeMode.valueOf(modeStr)
+        } catch (e: Exception) {
+            AppThemeMode.DARK
+        }
+        AppThemeCatalog.normalizeDarkMode(parsed)
+    }.stateIn(scope, SharingStarted.Eagerly, AppThemeMode.DARK)
 
     val sortOption: Flow<SortOption> = dataStore.data.map { prefs ->
         val sortStr = prefs[SORT_OPTION] ?: SortOption.MODIFIED_DESC.name
@@ -304,6 +341,26 @@ class UserPreferencesManager @Inject constructor(
         prefs[ENCRYPT_BACKUP_ENABLED] ?: false
     }
 
+    val autoBackupConfig: Flow<AutoBackupConfig> = dataStore.data.map { prefs ->
+        val status = try {
+            AutoBackupStatus.valueOf(prefs[AUTO_BACKUP_LAST_STATUS] ?: AutoBackupStatus.IDLE.name)
+        } catch (_: Exception) {
+            AutoBackupStatus.IDLE
+        }
+        AutoBackupConfig(
+            enabled = prefs[AUTO_BACKUP_ENABLED] ?: false,
+            folderUriString = prefs[AUTO_BACKUP_TREE_URI]?.takeIf { it.isNotBlank() },
+            folderDisplayName = prefs[AUTO_BACKUP_FOLDER_LABEL]?.takeIf { it.isNotBlank() },
+            hasSavedPassphrase = !prefs[AUTO_BACKUP_PASSPHRASE_ENCRYPTED].isNullOrBlank(),
+            lastRunAtMs = prefs[AUTO_BACKUP_LAST_RUN_AT] ?: 0L,
+            lastSuccessAtMs = prefs[AUTO_BACKUP_LAST_SUCCESS_AT] ?: 0L,
+            lastStatus = status,
+            lastErrorMessage = prefs[AUTO_BACKUP_LAST_ERROR_MESSAGE]?.takeIf { it.isNotBlank() },
+            lastFileName = prefs[AUTO_BACKUP_LAST_FILE_NAME]?.takeIf { it.isNotBlank() },
+            lastDeletedCount = prefs[AUTO_BACKUP_LAST_DELETED_COUNT] ?: 0
+        )
+    }.distinctUntilChanged()
+
     val isSpeechToTextEnabled: Flow<Boolean> = dataStore.data.map { prefs ->
         prefs[IS_SPEECH_TO_TEXT_ENABLED] ?: true
     }
@@ -394,6 +451,18 @@ class UserPreferencesManager @Inject constructor(
     suspend fun setAppThemeMode(mode: AppThemeMode) {
         dataStore.edit { prefs ->
             prefs[APP_THEME_MODE] = mode.name
+        }
+    }
+
+    suspend fun setSystemLightTheme(mode: AppThemeMode) {
+        dataStore.edit { prefs ->
+            prefs[SYSTEM_LIGHT_THEME] = AppThemeCatalog.normalizeLightMode(mode).name
+        }
+    }
+
+    suspend fun setSystemDarkTheme(mode: AppThemeMode) {
+        dataStore.edit { prefs ->
+            prefs[SYSTEM_DARK_THEME] = AppThemeCatalog.normalizeDarkMode(mode).name
         }
     }
 
@@ -513,6 +582,101 @@ class UserPreferencesManager @Inject constructor(
     suspend fun setEncryptBackupEnabled(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[ENCRYPT_BACKUP_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setAutoBackupEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[AUTO_BACKUP_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setAutoBackupFolder(uriString: String?, displayName: String?) {
+        dataStore.edit { prefs ->
+            if (uriString.isNullOrBlank()) {
+                prefs.remove(AUTO_BACKUP_TREE_URI)
+                prefs.remove(AUTO_BACKUP_FOLDER_LABEL)
+            } else {
+                prefs[AUTO_BACKUP_TREE_URI] = uriString
+                if (!displayName.isNullOrBlank()) {
+                    prefs[AUTO_BACKUP_FOLDER_LABEL] = displayName
+                } else {
+                    prefs.remove(AUTO_BACKUP_FOLDER_LABEL)
+                }
+            }
+        }
+    }
+
+    suspend fun setAutoBackupPassphraseEncrypted(encrypted: String?) {
+        dataStore.edit { prefs ->
+            if (encrypted.isNullOrBlank()) {
+                prefs.remove(AUTO_BACKUP_PASSPHRASE_ENCRYPTED)
+            } else {
+                prefs[AUTO_BACKUP_PASSPHRASE_ENCRYPTED] = encrypted
+            }
+        }
+    }
+
+    suspend fun getAutoBackupPassphraseEncrypted(): String? {
+        return dataStore.data.first()[AUTO_BACKUP_PASSPHRASE_ENCRYPTED]?.takeIf { it.isNotBlank() }
+    }
+
+    suspend fun recordAutoBackupResult(
+        status: AutoBackupStatus,
+        timestampMs: Long,
+        errorMessage: String? = null,
+        fileName: String? = null,
+        deletedCount: Int = 0
+    ) {
+        dataStore.edit { prefs ->
+            prefs[AUTO_BACKUP_LAST_RUN_AT] = timestampMs
+            prefs[AUTO_BACKUP_LAST_STATUS] = status.name
+            if (status == AutoBackupStatus.SUCCESS) {
+                prefs[AUTO_BACKUP_LAST_SUCCESS_AT] = timestampMs
+                prefs.remove(AUTO_BACKUP_LAST_ERROR_MESSAGE)
+                prefs[AUTO_BACKUP_LAST_DELETED_COUNT] = deletedCount
+                if (!fileName.isNullOrBlank()) {
+                    prefs[AUTO_BACKUP_LAST_FILE_NAME] = fileName
+                }
+            } else {
+                if (!errorMessage.isNullOrBlank()) {
+                    prefs[AUTO_BACKUP_LAST_ERROR_MESSAGE] = errorMessage
+                } else {
+                    prefs.remove(AUTO_BACKUP_LAST_ERROR_MESSAGE)
+                }
+            }
+        }
+    }
+
+    suspend fun clearAutoBackupErrorIfMatches(statuses: Set<AutoBackupStatus>) {
+        dataStore.edit { prefs ->
+            val current = prefs[AUTO_BACKUP_LAST_STATUS]?.let {
+                runCatching { AutoBackupStatus.valueOf(it) }.getOrNull()
+            } ?: return@edit
+            if (current in statuses) {
+                val lastSuccess = prefs[AUTO_BACKUP_LAST_SUCCESS_AT] ?: 0L
+                prefs[AUTO_BACKUP_LAST_STATUS] = if (lastSuccess > 0L) {
+                    AutoBackupStatus.SUCCESS.name
+                } else {
+                    AutoBackupStatus.IDLE.name
+                }
+                prefs.remove(AUTO_BACKUP_LAST_ERROR_MESSAGE)
+            }
+        }
+    }
+
+    suspend fun resetAutoBackupState() {
+        dataStore.edit { prefs ->
+            prefs[AUTO_BACKUP_ENABLED] = false
+            prefs.remove(AUTO_BACKUP_TREE_URI)
+            prefs.remove(AUTO_BACKUP_FOLDER_LABEL)
+            prefs.remove(AUTO_BACKUP_PASSPHRASE_ENCRYPTED)
+            prefs.remove(AUTO_BACKUP_LAST_RUN_AT)
+            prefs.remove(AUTO_BACKUP_LAST_SUCCESS_AT)
+            prefs.remove(AUTO_BACKUP_LAST_STATUS)
+            prefs.remove(AUTO_BACKUP_LAST_ERROR_MESSAGE)
+            prefs.remove(AUTO_BACKUP_LAST_FILE_NAME)
+            prefs.remove(AUTO_BACKUP_LAST_DELETED_COUNT)
         }
     }
 

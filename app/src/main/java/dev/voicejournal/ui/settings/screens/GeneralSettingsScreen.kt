@@ -49,11 +49,10 @@ import dev.voicejournal.domain.model.StartOfWeek
 import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.ui.designsystem.components.menus.AppDropdownMenu
 import dev.voicejournal.ui.designsystem.components.menus.AppDropdownMenuItem
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.zIndex
 import dev.voicejournal.ui.designsystem.theme.AppTheme
-import dev.voicejournal.ui.designsystem.theme.DarkColors
-import dev.voicejournal.ui.designsystem.theme.LightPremiumColors
-import dev.voicejournal.ui.designsystem.theme.MorningAlabasterColors
-import dev.voicejournal.ui.designsystem.theme.NocturneStudioColors
+import dev.voicejournal.ui.designsystem.theme.AppThemeCatalog
 import dev.voicejournal.ui.settings.SettingsUiState
 import dev.voicejournal.ui.settings.SettingsViewModel
 import dev.voicejournal.ui.settings.components.SettingSegmentedRow
@@ -73,157 +72,103 @@ fun GeneralSettingsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // App UI Theme (Dropdown selector)
+        // App UI Theme (Opens visual Theme Gallery)
         val colors = AppTheme.colors
         val isSystemDark = isSystemInDarkTheme()
-        var themeMenuExpanded by rememberSaveable { mutableStateOf(false) }
+        val themeSubtitle = AppThemeCatalog.subtitleFor(
+            mode = uiState.appThemeMode,
+            preferredLightMode = uiState.systemLightTheme,
+            preferredDarkMode = uiState.systemDarkTheme
+        )
+        val activePreview = AppThemeCatalog.resolveColors(
+            mode = uiState.appThemeMode,
+            isSystemDark = isSystemDark,
+            preferredLightMode = uiState.systemLightTheme,
+            preferredDarkMode = uiState.systemDarkTheme
+        )
 
-        fun themeLabel(mode: AppThemeMode): String = when (mode) {
-            AppThemeMode.SYSTEM -> "System Default"
-            AppThemeMode.LIGHT_PREMIUM -> "Light Paper"
-            AppThemeMode.DARK -> "Dark Charcoal"
-            AppThemeMode.MORNING_ALABASTER -> "Morning Alabaster"
-            AppThemeMode.NOCTURNE_STUDIO -> "Nocturne Studio"
-        }
-
-        fun themePalettePreview(mode: AppThemeMode) = when (mode) {
-            AppThemeMode.SYSTEM -> if (isSystemDark) DarkColors else LightPremiumColors
-            AppThemeMode.LIGHT_PREMIUM -> LightPremiumColors
-            AppThemeMode.DARK -> DarkColors
-            AppThemeMode.MORNING_ALABASTER -> MorningAlabasterColors
-            AppThemeMode.NOCTURNE_STUDIO -> NocturneStudioColors
-        }
-
-        val themeSubtitle = when (uiState.appThemeMode) {
-            AppThemeMode.SYSTEM -> "System Default · Follows device appearance"
-            AppThemeMode.DARK -> "Dark Charcoal · Classic charcoal & olive"
-            AppThemeMode.LIGHT_PREMIUM -> "Light Paper · Warm journal cream & oxblood"
-            AppThemeMode.NOCTURNE_STUDIO -> "Nocturne Studio · Deep slate & acoustic sage"
-            AppThemeMode.MORNING_ALABASTER -> "Morning Alabaster · Crisp alabaster & terracotta"
-        }
-
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
-                shape = RoundedCornerShape(16.dp),
+        Card(
+            colors = CardDefaults.cardColors(containerColor = colors.surface),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .settingHighlight(uiState.highlightedSettingKey == "app_theme")
+                .clickable { viewModel.setViewingThemeGallery(true) }
+        ) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .settingHighlight(uiState.highlightedSettingKey == "app_theme")
-                    .clickable { themeMenuExpanded = true }
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .size(40.dp)
+                        .background(colors.secondaryBackground, shape = CircleShape),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .background(colors.secondaryBackground, shape = CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = null,
-                            tint = colors.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
 
-                    Spacer(modifier = Modifier.width(14.dp))
+                Spacer(modifier = Modifier.width(14.dp))
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "App UI Theme",
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = themeSubtitle,
-                            color = colors.textSecondary,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
-                        )
-                    }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "App UI Theme",
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = themeSubtitle,
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
+                    )
+                }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(8.dp))
 
-                    val activePreview = themePalettePreview(uiState.appThemeMode)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(modifier = Modifier.width(34.dp).height(16.dp)) {
                         Box(
                             modifier = Modifier
-                                .size(14.dp)
+                                .size(15.dp)
+                                .zIndex(1f)
                                 .clip(CircleShape)
                                 .background(activePreview.background)
                                 .border(1.dp, colors.border, CircleShape)
                         )
                         Box(
                             modifier = Modifier
-                                .size(14.dp)
+                                .offset(x = 9.dp)
+                                .size(15.dp)
+                                .zIndex(2f)
+                                .clip(CircleShape)
+                                .background(activePreview.surface)
+                                .border(1.dp, colors.border, CircleShape)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .offset(x = 18.dp)
+                                .size(15.dp)
+                                .zIndex(3f)
                                 .clip(CircleShape)
                                 .background(activePreview.primary)
                         )
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowDown,
-                            contentDescription = "Choose theme",
-                            tint = colors.textSecondary
-                        )
                     }
-                }
-            }
-
-            AppDropdownMenu(
-                expanded = themeMenuExpanded,
-                onDismissRequest = { themeMenuExpanded = false }
-            ) {
-                listOf(
-                    AppThemeMode.SYSTEM,
-                    AppThemeMode.LIGHT_PREMIUM,
-                    AppThemeMode.DARK,
-                    AppThemeMode.MORNING_ALABASTER,
-                    AppThemeMode.NOCTURNE_STUDIO
-                ).forEach { mode ->
-                    val isSelected = mode == uiState.appThemeMode
-                    val preview = themePalettePreview(mode)
-                    AppDropdownMenuItem(
-                        text = themeLabel(mode),
-                        isSelected = isSelected,
-                        leadingIcon = {
-                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(preview.background)
-                                        .border(1.dp, colors.border, CircleShape)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(preview.primary)
-                                )
-                            }
-                        },
-                        trailingIcon = if (isSelected) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "Selected",
-                                    tint = colors.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        } else null,
-                        onClick = {
-                            viewModel.setAppThemeMode(mode)
-                            themeMenuExpanded = false
-                        }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "Open theme gallery",
+                        tint = colors.textSecondary
                     )
                 }
             }
