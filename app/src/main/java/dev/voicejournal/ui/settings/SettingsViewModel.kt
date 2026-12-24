@@ -11,6 +11,7 @@ import dev.voicejournal.data.backup.ExportManager
 import dev.voicejournal.data.backup.ImportManager
 import dev.voicejournal.data.backup.auto.AutoBackupConfig
 import dev.voicejournal.data.backup.auto.AutoBackupFolderStorage
+import dev.voicejournal.data.backup.auto.AutoBackupNotifier
 import dev.voicejournal.data.backup.auto.AutoBackupScheduler
 import dev.voicejournal.data.backup.auto.AutoBackupSecretStore
 import dev.voicejournal.data.backup.auto.AutoBackupStatus
@@ -119,7 +120,8 @@ class SettingsViewModel @Inject constructor(
     private val speechModelManager: SpeechModelManager,
     private val autoBackupSecretStore: AutoBackupSecretStore,
     private val autoBackupFolderStorage: AutoBackupFolderStorage,
-    private val autoBackupScheduler: AutoBackupScheduler
+    private val autoBackupScheduler: AutoBackupScheduler,
+    private val autoBackupNotifier: AutoBackupNotifier
 ) : ViewModel() {
 
     @Volatile
@@ -584,8 +586,17 @@ class SettingsViewModel @Inject constructor(
                         pendingEnableAutoBackupAfterPassword = true
                     )
                 }
-            } else if (!enabled && autoConfig.hasSavedPassphrase) {
-                userPreferencesManager.setAutoBackupPassphraseEncrypted(null)
+            } else if (!enabled) {
+                if (autoConfig.hasSavedPassphrase) {
+                    userPreferencesManager.setAutoBackupPassphraseEncrypted(null)
+                }
+                userPreferencesManager.clearAutoBackupErrorIfMatches(
+                    setOf(
+                        AutoBackupStatus.ERROR_PASSWORD_REQUIRED,
+                        AutoBackupStatus.ERROR_KEYSTORE_INVALIDATED
+                    )
+                )
+                autoBackupNotifier.clearFailureNotification()
             }
         }
     }
@@ -653,8 +664,8 @@ class SettingsViewModel @Inject constructor(
                     it.copy(
                         pendingEnableAutoBackupAfterFolder = false,
                         backupResultDialog = BackupResultDialog(
-                            title = "Folder Permission Denied",
-                            message = "VoiceJournal could not get persistent write access to that folder. Please choose a different folder."
+                            title = "Folder Access Needed",
+                            message = "Couldn't access that folder. Please choose another."
                         )
                     )
                 }
@@ -669,6 +680,13 @@ class SettingsViewModel @Inject constructor(
 
             val displayName = autoBackupFolderStorage.resolveFolderDisplayName(treeUri)
             userPreferencesManager.setAutoBackupFolder(treeUri.toString(), displayName)
+            userPreferencesManager.clearAutoBackupErrorIfMatches(
+                setOf(
+                    AutoBackupStatus.ERROR_NO_FOLDER,
+                    AutoBackupStatus.ERROR_PERMISSION_REVOKED
+                )
+            )
+            autoBackupNotifier.clearFailureNotification()
             _uiState.update { it.copy(isAutoBackupFolderAccessible = true) }
 
             val shouldEnable = _uiState.value.pendingEnableAutoBackupAfterFolder
@@ -707,7 +725,7 @@ class SettingsViewModel @Inject constructor(
                 userPreferencesManager.recordAutoBackupResult(
                     status = AutoBackupStatus.ERROR_PASSWORD_REQUIRED,
                     timestampMs = System.currentTimeMillis(),
-                    errorMessage = "Encryption is enabled. Set your automatic backup password to resume."
+                    errorMessage = "Set a password to resume backups."
                 )
             }
         }
@@ -718,6 +736,13 @@ class SettingsViewModel @Inject constructor(
             try {
                 val encrypted = autoBackupSecretStore.encrypt(passphrase)
                 userPreferencesManager.setAutoBackupPassphraseEncrypted(encrypted)
+                userPreferencesManager.clearAutoBackupErrorIfMatches(
+                    setOf(
+                        AutoBackupStatus.ERROR_PASSWORD_REQUIRED,
+                        AutoBackupStatus.ERROR_KEYSTORE_INVALIDATED
+                    )
+                )
+                autoBackupNotifier.clearFailureNotification()
             } catch (_: Exception) {
                 _uiState.update {
                     it.copy(
@@ -725,7 +750,7 @@ class SettingsViewModel @Inject constructor(
                         pendingEnableAutoBackupAfterPassword = false,
                         backupResultDialog = BackupResultDialog(
                             title = "Could Not Save Password",
-                            message = "Android Keystore could not save the automatic backup password. Please try again."
+                            message = "Couldn't save your password. Please try again."
                         )
                     )
                 }
@@ -780,9 +805,8 @@ class SettingsViewModel @Inject constructor(
                 }
             }
             autoBackupScheduler.cancelAll()
-            userPreferencesManager.setAutoBackupEnabled(false)
-            userPreferencesManager.setAutoBackupFolder(null, null)
-            userPreferencesManager.setAutoBackupPassphraseEncrypted(null)
+            autoBackupNotifier.clearFailureNotification()
+            userPreferencesManager.resetAutoBackupState()
             _uiState.update {
                 it.copy(
                     isAutoBackupFolderAccessible = false,

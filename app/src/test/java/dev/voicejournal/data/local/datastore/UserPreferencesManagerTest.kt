@@ -327,4 +327,79 @@ class UserPreferencesManagerTest {
         manager.setIndicVariantCode("mr")
         assertEquals("mr", manager.indicVariantCode.first())
     }
+
+    @Test
+    fun clearAutoBackupErrorIfMatches_restoresSuccessOrIdleWithoutTouchingOtherErrors() = runBlocking {
+        val manager = createPrefsManager()
+
+        // No prior success -> clears ERROR_PASSWORD_REQUIRED to IDLE
+        manager.recordAutoBackupResult(
+            status = dev.voicejournal.data.backup.auto.AutoBackupStatus.ERROR_PASSWORD_REQUIRED,
+            timestampMs = 1000L,
+            errorMessage = "Encryption is enabled."
+        )
+        manager.clearAutoBackupErrorIfMatches(
+            setOf(dev.voicejournal.data.backup.auto.AutoBackupStatus.ERROR_PASSWORD_REQUIRED)
+        )
+        val afterClearNoSuccess = manager.autoBackupConfig.first()
+        assertEquals(dev.voicejournal.data.backup.auto.AutoBackupStatus.IDLE, afterClearNoSuccess.lastStatus)
+        assertNull(afterClearNoSuccess.lastErrorMessage)
+
+        // Prior success -> clears ERROR_PASSWORD_REQUIRED back to SUCCESS
+        manager.recordAutoBackupResult(
+            status = dev.voicejournal.data.backup.auto.AutoBackupStatus.SUCCESS,
+            timestampMs = 2000L,
+            fileName = "VoiceJournal_AutoBackup_20261224_120000.vjbackup.zip"
+        )
+        manager.recordAutoBackupResult(
+            status = dev.voicejournal.data.backup.auto.AutoBackupStatus.ERROR_PASSWORD_REQUIRED,
+            timestampMs = 3000L,
+            errorMessage = "Encryption is enabled."
+        )
+        manager.clearAutoBackupErrorIfMatches(
+            setOf(dev.voicejournal.data.backup.auto.AutoBackupStatus.ERROR_PASSWORD_REQUIRED)
+        )
+        val afterClearWithSuccess = manager.autoBackupConfig.first()
+        assertEquals(dev.voicejournal.data.backup.auto.AutoBackupStatus.SUCCESS, afterClearWithSuccess.lastStatus)
+        assertNull(afterClearWithSuccess.lastErrorMessage)
+
+        // Unmatched error stays untouched
+        manager.recordAutoBackupResult(
+            status = dev.voicejournal.data.backup.auto.AutoBackupStatus.ERROR_STORAGE,
+            timestampMs = 4000L,
+            errorMessage = "No space left."
+        )
+        manager.clearAutoBackupErrorIfMatches(
+            setOf(dev.voicejournal.data.backup.auto.AutoBackupStatus.ERROR_PASSWORD_REQUIRED)
+        )
+        val unmatched = manager.autoBackupConfig.first()
+        assertEquals(dev.voicejournal.data.backup.auto.AutoBackupStatus.ERROR_STORAGE, unmatched.lastStatus)
+        assertEquals("No space left.", unmatched.lastErrorMessage)
+    }
+
+    @Test
+    fun resetAutoBackupState_clearsFolderStatusAndMetadata() = runBlocking {
+        val manager = createPrefsManager()
+        manager.setAutoBackupEnabled(true)
+        manager.setAutoBackupFolder("content://test/tree", "Automatic Backup")
+        manager.setAutoBackupPassphraseEncrypted("cipher")
+        manager.recordAutoBackupResult(
+            status = dev.voicejournal.data.backup.auto.AutoBackupStatus.SUCCESS,
+            timestampMs = 5000L,
+            fileName = "VoiceJournal_AutoBackup_20261224_120000.vjbackup.enc",
+            deletedCount = 2
+        )
+
+        manager.resetAutoBackupState()
+        val reset = manager.autoBackupConfig.first()
+        assertFalse(reset.enabled)
+        assertNull(reset.folderUriString)
+        assertNull(reset.folderDisplayName)
+        assertFalse(reset.hasSavedPassphrase)
+        assertEquals(0L, reset.lastSuccessAtMs)
+        assertEquals(dev.voicejournal.data.backup.auto.AutoBackupStatus.IDLE, reset.lastStatus)
+        assertNull(reset.lastErrorMessage)
+        assertNull(reset.lastFileName)
+        assertEquals(0, reset.lastDeletedCount)
+    }
 }

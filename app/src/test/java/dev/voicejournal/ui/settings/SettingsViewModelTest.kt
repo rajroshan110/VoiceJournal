@@ -29,6 +29,12 @@ class SettingsViewModelTest {
         val passwordResults = SettingRegistry.search("password")
         assertTrue(passwordResults.any { it.id == "encrypt_backup" && it.targetSubScreen == SettingsSubScreen.SYNC_BACKUP })
 
+        val autoBackupResults = SettingRegistry.search("automatic")
+        assertTrue(autoBackupResults.any { it.id == "auto_backup" && it.targetSubScreen == SettingsSubScreen.SYNC_BACKUP })
+
+        val retentionResults = SettingRegistry.search("3 days")
+        assertTrue(retentionResults.any { it.id == "auto_backup" && it.targetSubScreen == SettingsSubScreen.SYNC_BACKUP })
+
         val emptyResults = SettingRegistry.search("non_existent_query_xyz")
         assertTrue(emptyResults.isEmpty())
     }

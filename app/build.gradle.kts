@@ -16,8 +16,8 @@ android {
         applicationId = "dev.voicejournal"
         minSdk = 29
         targetSdk = 35
-        versionCode = 115
-        versionName = "1.0.7"
+        versionCode = 116
+        versionName = "1.0.7-dev1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -155,6 +155,10 @@ dependencies {
 
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.haze)
+
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.hilt.work)
+    ksp(libs.androidx.hilt.compiler)
 
     implementation("androidx.biometric:biometric:1.2.0-alpha05")
     implementation(files("libs/sherpa-onnx-2.0.3.aar"))
