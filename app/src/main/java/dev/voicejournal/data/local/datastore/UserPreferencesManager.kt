@@ -19,6 +19,7 @@ import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.ui.journal.components.SortOption
 import dev.voicejournal.ui.theme.AppThemeMode
 import kotlinx.coroutines.CoroutineScope
+import dev.voicejournal.ui.designsystem.theme.AppThemeCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -72,6 +73,8 @@ class UserPreferencesManager @Inject constructor(
         val APP_THEME_MODE = stringPreferencesKey("app_theme_mode")
         val SORT_OPTION = stringPreferencesKey("sort_option")
         val FOLDER_IS_GRID_VIEW = booleanPreferencesKey("folder_is_grid_view")
+        val SYSTEM_LIGHT_THEME = stringPreferencesKey("system_light_theme")
+        val SYSTEM_DARK_THEME = stringPreferencesKey("system_dark_theme")
         val TAG_IS_GRID_VIEW = booleanPreferencesKey("tag_is_grid_view")
         val INSIGHT_DATE_RANGE_MODE = stringPreferencesKey("insight_date_range_mode")
         val JOURNAL_FEED_STYLE = stringPreferencesKey("journal_feed_style")
@@ -178,6 +181,26 @@ class UserPreferencesManager @Inject constructor(
     }
 
     val timeFormat: Flow<TimeFormat> = dataStore.data.map { prefs ->
+    val systemLightTheme: StateFlow<AppThemeMode> = dataStore.data.map { prefs ->
+        val modeStr = prefs[SYSTEM_LIGHT_THEME] ?: AppThemeMode.LIGHT_PREMIUM.name
+        val parsed = try {
+            AppThemeMode.valueOf(modeStr)
+        } catch (e: Exception) {
+            AppThemeMode.LIGHT_PREMIUM
+        }
+        AppThemeCatalog.normalizeLightMode(parsed)
+    }.stateIn(scope, SharingStarted.Eagerly, AppThemeMode.LIGHT_PREMIUM)
+
+    val systemDarkTheme: StateFlow<AppThemeMode> = dataStore.data.map { prefs ->
+        val modeStr = prefs[SYSTEM_DARK_THEME] ?: AppThemeMode.DARK.name
+        val parsed = try {
+            AppThemeMode.valueOf(modeStr)
+        } catch (e: Exception) {
+            AppThemeMode.DARK
+        }
+        AppThemeCatalog.normalizeDarkMode(parsed)
+    }.stateIn(scope, SharingStarted.Eagerly, AppThemeMode.DARK)
+
         val formatStr = prefs[TIME_FORMAT] ?: TimeFormat.SYSTEM_DEFAULT.name
         try {
             TimeFormat.valueOf(formatStr)
@@ -431,6 +454,18 @@ class UserPreferencesManager @Inject constructor(
         dataStore.edit { prefs ->
             prefs[JOURNAL_FEED_STYLE] = style.name
         }
+    suspend fun setSystemLightTheme(mode: AppThemeMode) {
+        dataStore.edit { prefs ->
+            prefs[SYSTEM_LIGHT_THEME] = AppThemeCatalog.normalizeLightMode(mode).name
+        }
+    }
+
+    suspend fun setSystemDarkTheme(mode: AppThemeMode) {
+        dataStore.edit { prefs ->
+            prefs[SYSTEM_DARK_THEME] = AppThemeCatalog.normalizeDarkMode(mode).name
+        }
+    }
+
     }
 
     suspend fun setStartOfWeek(start: StartOfWeek) {

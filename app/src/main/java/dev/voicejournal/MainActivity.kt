@@ -74,6 +74,8 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         setContent {
             val appThemeMode by userPreferencesManager.appThemeMode.collectAsState(initial = AppThemeMode.SYSTEM)
+            val systemLightTheme by userPreferencesManager.systemLightTheme.collectAsState(initial = AppThemeMode.LIGHT_PREMIUM)
+            val systemDarkTheme by userPreferencesManager.systemDarkTheme.collectAsState(initial = AppThemeMode.DARK)
             val isScreenPrivacyEnabled by userPreferencesManager.isScreenPrivacyEnabled.collectAsState(initial = false)
             val appLockConfig by userPreferencesManager.appLockConfig.collectAsState(initial = null)
             val securityRecoveryReason by userPreferencesManager.securityRecoveryReason.collectAsState(initial = SecurityRecoveryReason.NONE)
@@ -134,7 +136,11 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            VoiceTheme(themeMode = appThemeMode) {
+            VoiceTheme(
+                themeMode = appThemeMode,
+                preferredLightMode = systemLightTheme,
+                preferredDarkMode = systemDarkTheme
+            ) {
                 CompositionLocalProvider(LocalNavigationBarConfig provides navBarConfig) {
                 if (securityRecoveryReason != SecurityRecoveryReason.NONE) {
                     AppAlertDialog(
