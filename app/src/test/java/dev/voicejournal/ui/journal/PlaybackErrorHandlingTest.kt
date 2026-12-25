@@ -56,6 +56,7 @@ class PlaybackErrorHandlingTest {
             every { timeFormat } returns flowOf(TimeFormat.SYSTEM_DEFAULT)
             every { isMarkdownEnabled } returns flowOf(false)
             every { isSpeechToTextEnabled } returns flowOf(true)
+            every { isInternetAccessEnabled } returns flowOf(true)
             every { journalFeedStyle } returns flowOf(JournalFeedStyle.EDITORIAL)
             every { isFolderEnabledState } returns MutableStateFlow(true)
             every { isTopicsEnabledState } returns MutableStateFlow(true)

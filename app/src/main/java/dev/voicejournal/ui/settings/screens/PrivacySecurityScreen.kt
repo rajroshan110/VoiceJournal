@@ -165,7 +165,72 @@ fun PrivacySecurityScreen(
                     }
                 }
 
-                // Data Management - Delete All Journals (positioned directly below Screen Privacy)
+                // Internet Access Control Card (App-level offline gate)
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = colors.surface),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .settingHighlight(uiState.highlightedSettingKey == "is_internet_access_enabled")
+                        .clickable { viewModel.setInternetAccessEnabled(!uiState.isInternetAccessEnabled) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .background(colors.secondaryBackground, shape = CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = colors.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(14.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Internet Access",
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = if (uiState.isInternetAccessEnabled) {
+                                    "Allowed · Used only to download offline transcription models"
+                                } else {
+                                    "Blocked · App stays completely offline"
+                                },
+                                color = colors.textSecondary,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Switch(
+                            checked = uiState.isInternetAccessEnabled,
+                            onCheckedChange = { viewModel.setInternetAccessEnabled(it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = colors.onPrimary,
+                                checkedTrackColor = colors.primary,
+                                uncheckedThumbColor = colors.textSecondary,
+                                uncheckedTrackColor = colors.surfaceVariant
+                            )
+                        )
+                    }
+                }
+
+                // Data Management - Delete All Journals (positioned directly below Internet Access)
                 DestructiveActionRow(
                     title = "Delete All Journals",
                     subtitle = "Permanently wipe database tables and local media files",

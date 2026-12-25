@@ -335,6 +335,167 @@ fun DateTimePicker(
 }
 
 /**
+ * Standalone themed time picker dialog matching VoiceJournal's DateTimePicker styling.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppTimePickerDialog(
+    initialHour: Int,
+    initialMinute: Int,
+    is24Hour: Boolean = false,
+    title: String = "Select Time",
+    onTimeSelected: (hour: Int, minute: Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = AppTheme.colors
+    val windowInfo = AppTheme.windowInfo
+    val configuration = LocalConfiguration.current
+    val isLandscape = windowInfo.isCompactLandscape || configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    var selectedHour by rememberSaveable { mutableIntStateOf(initialHour.coerceIn(0, 23)) }
+    var selectedMinute by rememberSaveable { mutableIntStateOf(initialMinute.coerceIn(0, 59)) }
+    var isMinuteMode by rememberSaveable { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        if (isLandscape) {
+            Surface(
+                shape = RoundedCornerShape(ComponentDimens.DialogCornerRadius),
+                color = colors.surface,
+                modifier = Modifier
+                    .widthIn(max = (windowInfo.normalizedWidthDp * 0.85f).dp.coerceAtMost(460.dp))
+                    .wrapContentHeight()
+                    .padding(horizontal = Spacing.SpaceLg, vertical = Spacing.SpaceX2s)
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = Spacing.SpaceXs, vertical = Spacing.SpaceXs)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                            modifier = Modifier.padding(start = Spacing.SpaceXs)
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = onDismiss,
+                                contentPadding = PaddingValues(horizontal = Spacing.SpaceXs, vertical = Spacing.SpaceX2s)
+                            ) {
+                                Text("Cancel", color = colors.textSecondary, style = MaterialTheme.typography.labelLarge)
+                            }
+                            Spacer(modifier = Modifier.width(Spacing.SpaceX2s))
+                            AppCompactPillButton(
+                                onClick = { onTimeSelected(selectedHour, selectedMinute) },
+                                contentPadding = PaddingValues(horizontal = Spacing.SpaceMd, vertical = Spacing.SpaceX2s)
+                            ) {
+                                Text("OK", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(Spacing.SpaceX2s))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = (windowInfo.normalizedHeightDp * 0.76f).dp.coerceAtMost(280.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        LandscapeTimePicker(
+                            selectedHour = selectedHour,
+                            selectedMinute = selectedMinute,
+                            isMinuteMode = isMinuteMode,
+                            onHourChange = { selectedHour = it },
+                            onMinuteChange = { selectedMinute = it },
+                            onModeChange = { isMinuteMode = it }
+                        )
+                    }
+                }
+            }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(ComponentDimens.DialogCornerRadius),
+                color = colors.surface,
+                modifier = Modifier
+                    .widthIn(max = 360.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = Spacing.SpaceLg)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(Spacing.SpaceLg),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(Spacing.SpaceLg))
+
+                    val portraitTimePickerState = rememberTimePickerState(
+                        initialHour = selectedHour,
+                        initialMinute = selectedMinute,
+                        is24Hour = is24Hour
+                    )
+                    LaunchedEffect(portraitTimePickerState.hour, portraitTimePickerState.minute) {
+                        selectedHour = portraitTimePickerState.hour
+                        selectedMinute = portraitTimePickerState.minute
+                    }
+                    TimePicker(
+                        state = portraitTimePickerState,
+                        layoutType = TimePickerLayoutType.Vertical,
+                        colors = TimePickerDefaults.colors(
+                            selectorColor = colors.primary,
+                            timeSelectorSelectedContainerColor = colors.primary,
+                            timeSelectorSelectedContentColor = colors.onPrimary,
+                            timeSelectorUnselectedContainerColor = colors.surfaceVariant,
+                            timeSelectorUnselectedContentColor = colors.textPrimary,
+                            periodSelectorSelectedContainerColor = colors.primary.copy(alpha = 0.2f),
+                            periodSelectorSelectedContentColor = colors.primary,
+                            periodSelectorUnselectedContentColor = colors.textSecondary,
+                            periodSelectorBorderColor = colors.border,
+                            clockDialColor = colors.surfaceVariant,
+                            clockDialSelectedContentColor = colors.onPrimary,
+                            clockDialUnselectedContentColor = colors.textPrimary
+                        )
+                    )
+
+                    Spacer(modifier = Modifier.height(Spacing.SpaceLg))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = onDismiss) {
+                            Text("Cancel", color = colors.textSecondary, style = MaterialTheme.typography.labelLarge)
+                        }
+                        Spacer(modifier = Modifier.width(Spacing.SpaceXs))
+                        AppPrimaryButton(
+                            onClick = { onTimeSelected(selectedHour, selectedMinute) },
+                            contentPadding = PaddingValues(horizontal = Spacing.SpaceLg, vertical = Spacing.SpaceXs)
+                        ) {
+                            Text("OK", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
  * Backwards-compatibility alias for [DateTimePicker].
  */
 @Deprecated("Use DateTimePicker instead", ReplaceWith("DateTimePicker(initialDateTimeMillis, initialTab, onDateTimeSelected, onDismiss)"))

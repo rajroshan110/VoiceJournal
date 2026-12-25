@@ -70,6 +70,7 @@ class NoteDetailImageProcessingTest {
         every { prefs.isMoodEnabledState } returns MutableStateFlow(true)
         every { prefs.isMarkdownEnabled } returns flowOf(false)
         every { prefs.isSpeechToTextEnabled } returns flowOf(true)
+        every { prefs.isInternetAccessEnabled } returns flowOf(true)
         every { prefs.isFolderEnabled } returns flowOf(true)
         every { prefs.isTopicsEnabled } returns flowOf(true)
         every { prefs.isPeopleEnabled } returns flowOf(true)

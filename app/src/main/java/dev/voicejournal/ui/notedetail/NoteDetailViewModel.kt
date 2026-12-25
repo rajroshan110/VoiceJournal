@@ -135,6 +135,7 @@ data class NoteDetailUiState(
     val timeFormat: TimeFormat = TimeFormat.SYSTEM_DEFAULT,
     val isMarkdownEnabled: Boolean = false,
     val isSpeechToTextEnabled: Boolean = true,
+    val isInternetAccessEnabled: Boolean = true,
     val isFolderEnabled: Boolean = true,
     val isTopicsEnabled: Boolean = true,
     val isPeopleEnabled: Boolean = true,
@@ -298,6 +299,11 @@ class NoteDetailViewModel internal constructor(
         viewModelScope.launch {
             userPreferencesManager.isSpeechToTextEnabled.collect { enabled ->
                 _uiState.update { it.copy(isSpeechToTextEnabled = enabled) }
+            }
+        }
+        viewModelScope.launch {
+            userPreferencesManager.isInternetAccessEnabled.collect { enabled ->
+                _uiState.update { it.copy(isInternetAccessEnabled = enabled) }
             }
         }
         viewModelScope.launch {
@@ -1376,6 +1382,10 @@ class NoteDetailViewModel internal constructor(
         isModelDownloadCancelled = false
         _uiState.update { it.copy(isDownloadingModel = true) }
         viewModelScope.launch {
+            if (!_uiState.value.isInternetAccessEnabled) {
+                userPreferencesManager.setInternetAccessEnabled(true)
+                _uiState.update { it.copy(isInternetAccessEnabled = true) }
+            }
             val success = if (targetSpec == SttModelSpec.INDIC_CONFORMER && targetVariant != null) {
                 generateTranscriptUseCase.ensureIndicVariantDownloaded(targetVariant)
             } else {

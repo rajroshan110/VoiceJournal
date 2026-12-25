@@ -90,6 +90,7 @@ class UserPreferencesManager @Inject constructor(
         val APP_LOCK_TIMEOUT = stringPreferencesKey("app_lock_timeout")
         val CUSTOM_PIN_ENCRYPTED = stringPreferencesKey("custom_pin_encrypted")
         val IS_SCREEN_PRIVACY_ENABLED = booleanPreferencesKey("is_screen_privacy_enabled")
+        val IS_INTERNET_ACCESS_ENABLED = booleanPreferencesKey("is_internet_access_enabled")
         val ENCRYPT_BACKUP_ENABLED = booleanPreferencesKey("encrypt_backup_enabled")
         val IS_SPEECH_TO_TEXT_ENABLED = booleanPreferencesKey("is_speech_to_text_enabled")
         val IS_FOLDER_ENABLED = booleanPreferencesKey("is_folder_enabled")
@@ -788,6 +789,16 @@ class UserPreferencesManager @Inject constructor(
             prefs[NAV_BAR_HEIGHT_PERCENT] = NavigationBarConfig.DEFAULT_HEIGHT_PERCENT
             prefs[NAV_BAR_MAX_WIDTH_PERCENT] = NavigationBarConfig.DEFAULT_MAX_WIDTH_PERCENT
             prefs[NAV_BAR_BUTTON_SPACING_DP] = NavigationBarConfig.DEFAULT_BUTTON_SPACING_DP
+        }
+    }
+
+    val isInternetAccessEnabled: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[IS_INTERNET_ACCESS_ENABLED] ?: true
+    }
+
+    suspend fun setInternetAccessEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[IS_INTERNET_ACCESS_ENABLED] = enabled
         }
     }
 

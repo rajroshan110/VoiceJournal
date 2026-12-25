@@ -81,6 +81,9 @@ data class SettingsUiState(
     val appLockTimeout: AppLockTimeout = AppLockTimeout.IMMEDIATELY,
     val hasCustomPin: Boolean = false,
     val isScreenPrivacyEnabled: Boolean = false,
+    val isInternetAccessEnabled: Boolean = true,
+    val pendingInternetDownloadSpec: SttModelSpec? = null,
+    val pendingInternetDownloadIndicVariant: IndicConformerVariant? = null,
     val isEncryptBackupEnabled: Boolean = false,
     val autoBackupConfig: AutoBackupConfig = AutoBackupConfig(),
     val reminderConfig: ReminderConfig = ReminderConfig(),
@@ -200,6 +203,11 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             userPreferencesManager.isScreenPrivacyEnabled.collect { enabled ->
                 _uiState.update { it.copy(isScreenPrivacyEnabled = enabled) }
+            }
+        }
+        viewModelScope.launch {
+            userPreferencesManager.isInternetAccessEnabled.collect { enabled ->
+                _uiState.update { it.copy(isInternetAccessEnabled = enabled) }
             }
         }
         viewModelScope.launch {
@@ -895,7 +903,50 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setInternetAccessEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesManager.setInternetAccessEnabled(enabled)
+        }
+    }
+
+    fun dismissInternetRequiredPrompt() {
+        _uiState.update {
+            it.copy(
+                pendingInternetDownloadSpec = null,
+                pendingInternetDownloadIndicVariant = null
+            )
+        }
+    }
+
+    fun enableInternetAndResumeDownload() {
+        val spec = _uiState.value.pendingInternetDownloadSpec
+        val indicVariant = _uiState.value.pendingInternetDownloadIndicVariant
+        _uiState.update {
+            it.copy(
+                pendingInternetDownloadSpec = null,
+                pendingInternetDownloadIndicVariant = null,
+                isInternetAccessEnabled = true
+            )
+        }
+        viewModelScope.launch {
+            userPreferencesManager.setInternetAccessEnabled(true)
+            when {
+                indicVariant != null -> downloadIndicVariant(indicVariant)
+                spec != null -> downloadSttModel(spec)
+            }
+        }
+    }
+
     fun downloadIndicVariant(variant: IndicConformerVariant) {
+        if (!_uiState.value.isInternetAccessEnabled) {
+            _uiState.update {
+                it.copy(
+                    pendingInternetDownloadSpec = SttModelSpec.INDIC_CONFORMER,
+                    pendingInternetDownloadIndicVariant = variant
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             downloadCancelledByUser = false
             _uiState.update {
@@ -980,6 +1031,15 @@ class SettingsViewModel @Inject constructor(
     fun downloadSttModel(spec: SttModelSpec = _uiState.value.selectedModelSpec) {
         if (spec == SttModelSpec.INDIC_CONFORMER) {
             downloadIndicVariant(_uiState.value.selectedIndicVariant)
+            return
+        }
+        if (!_uiState.value.isInternetAccessEnabled) {
+            _uiState.update {
+                it.copy(
+                    pendingInternetDownloadSpec = spec,
+                    pendingInternetDownloadIndicVariant = null
+                )
+            }
             return
         }
         viewModelScope.launch {

@@ -1,7 +1,6 @@
 package dev.voicejournal.ui.settings.screens
 
 import android.Manifest
-import android.app.TimePickerDialog
 import android.content.pm.PackageManager
 import android.os.Build
 import android.text.format.DateFormat
@@ -58,8 +57,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import dev.voicejournal.reminder.ReminderConfig
-import dev.voicejournal.reminder.ReminderPromptPicker
 import dev.voicejournal.reminder.formatReminderTime
+import dev.voicejournal.ui.notedetail.components.AppTimePickerDialog
 import dev.voicejournal.domain.model.AudioFormat
 import dev.voicejournal.domain.model.InsightDateRangeMode
 import dev.voicejournal.domain.model.JournalFeedStyle
@@ -364,86 +363,12 @@ fun GeneralSettingsScreen(
             }
         }
 
-        // Time Format
-        val timeFormatSubtitle = when (uiState.timeFormat) {
-            TimeFormat.SYSTEM_DEFAULT -> "System Default"
-            TimeFormat.TWELVE_HOUR -> "12-Hour (4:32 PM)"
-            TimeFormat.TWENTY_FOUR_HOUR -> "24-Hour (16:32)"
-        }
-        SettingSegmentedRow(
-            title = "Time format",
-            subtitle = timeFormatSubtitle,
-            icon = Icons.Default.Info,
-            options = listOf(TimeFormat.SYSTEM_DEFAULT, TimeFormat.TWELVE_HOUR, TimeFormat.TWENTY_FOUR_HOUR),
-            selectedOption = uiState.timeFormat,
-            onOptionSelected = { viewModel.setTimeFormat(it) },
-            optionLabel = { format ->
-                when (format) {
-                    TimeFormat.SYSTEM_DEFAULT -> "System"
-                    TimeFormat.TWELVE_HOUR -> "12 Hr"
-                    TimeFormat.TWENTY_FOUR_HOUR -> "24 Hr"
-                }
-            },
-            modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "time_format")
-        )
+        // --- Ordered by daily usage & requirement (top 3 unchanged above) ---
 
-        // Start of the Week
-        val startOfWeekSubtitle = when (uiState.startOfWeek) {
-            StartOfWeek.SYSTEM_DEFAULT -> "System Default"
-            StartOfWeek.MONDAY -> "Monday"
-            StartOfWeek.SUNDAY -> "Sunday"
-        }
-        SettingSegmentedRow(
-            title = "Start of the week",
-            subtitle = startOfWeekSubtitle,
-            icon = Icons.Default.DateRange,
-            options = listOf(StartOfWeek.SYSTEM_DEFAULT, StartOfWeek.MONDAY, StartOfWeek.SUNDAY),
-            selectedOption = uiState.startOfWeek,
-            onOptionSelected = { viewModel.setStartOfWeek(it) },
-            optionLabel = { day ->
-                when (day) {
-                    StartOfWeek.SYSTEM_DEFAULT -> "System"
-                    StartOfWeek.MONDAY -> "Mon"
-                    StartOfWeek.SUNDAY -> "Sun"
-                }
-            },
-            modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "start_of_week")
-        )
-
-        // Insight Date Range Mode
-        val dateRangeSubtitle = when (uiState.insightDateRangeMode) {
-            InsightDateRangeMode.LAST_DAYS -> "Last 7 / 30 Days (Rolling window)"
-            InsightDateRangeMode.CURRENT_CALENDAR -> "Current Calendar Week / Month"
-        }
-        SettingSegmentedRow(
-            title = "Insight Date Range Mode",
-            subtitle = dateRangeSubtitle,
-            icon = Icons.Default.DateRange,
-            options = listOf(InsightDateRangeMode.LAST_DAYS, InsightDateRangeMode.CURRENT_CALENDAR),
-            selectedOption = uiState.insightDateRangeMode,
-            onOptionSelected = { viewModel.setInsightDateRangeMode(it) },
-            optionLabel = { mode ->
-                when (mode) {
-                    InsightDateRangeMode.LAST_DAYS -> "7 / 30 Days"
-                    InsightDateRangeMode.CURRENT_CALENDAR -> "Month"
-                }
-            },
-            modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "insight_date_range")
-        )
-
-        // Rich Text Editor Toggle (3rd position from bottom)
-        SettingToggleRow(
-            title = "Rich text editor",
-            subtitle = "Show rich text formatting toolbar when writing notes",
-            icon = Icons.Default.Edit,
-            checked = uiState.isMarkdownEnabled,
-            onCheckedChange = { viewModel.setMarkdownEnabled(it) },
-            modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "is_markdown_enabled")
-        )
-
-        // Daily Journal Reminder (OFF by default)
+        // 4. Daily Reminder (OFF by default; daily habit trigger)
         val context = LocalContext.current
         val reminder = uiState.reminderConfig
+        var showReminderTimePicker by rememberSaveable { mutableStateOf(false) }
         val use24Hour = when (uiState.timeFormat) {
             TimeFormat.TWELVE_HOUR -> false
             TimeFormat.TWENTY_FOUR_HOUR -> true
@@ -543,22 +468,12 @@ fun GeneralSettingsScreen(
                     ) {
                         HorizontalDivider(color = colors.border.copy(alpha = 0.5f))
 
-                        // Time picker row
+                        // Time picker row (opens VoiceJournal's themed AppTimePickerDialog)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    TimePickerDialog(
-                                        context,
-                                        { _, selectedHour, selectedMinute ->
-                                            viewModel.setReminderTime(selectedHour, selectedMinute)
-                                        },
-                                        reminder.hour,
-                                        reminder.minute,
-                                        use24Hour
-                                    ).show()
-                                }
+                                .clickable { showReminderTimePicker = true }
                                 .padding(vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
@@ -640,20 +555,26 @@ fun GeneralSettingsScreen(
                                 )
                             )
                         }
-
-                        // Subtle preview of the prompt tone for this time of day
-                        val (previewTitle, _) = ReminderPromptPicker.pick(reminder.hour, 0)
-                        Text(
-                            text = "Sample prompt: \"$previewTitle\"",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary.copy(alpha = 0.85f)
-                        )
                     }
                 }
             }
         }
 
-        // Audio Recording Quality
+        if (showReminderTimePicker) {
+            AppTimePickerDialog(
+                initialHour = reminder.hour,
+                initialMinute = reminder.minute,
+                is24Hour = use24Hour,
+                title = "Reminder Time",
+                onTimeSelected = { hour, minute ->
+                    viewModel.setReminderTime(hour, minute)
+                    showReminderTimePicker = false
+                },
+                onDismiss = { showReminderTimePicker = false }
+            )
+        }
+
+        // 5. Audio Recording Quality (core daily capture format)
         val audioSubtitle = when (uiState.audioFormat) {
             AudioFormat.WAV_16KHZ -> "Uncompressed Lossless PCM · ~1.92 MB/min"
             AudioFormat.M4A_AAC_128KBPS -> "Compressed AAC 128kbps · ~0.96 MB/min"
@@ -672,6 +593,83 @@ fun GeneralSettingsScreen(
                 }
             },
             modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "audio_format")
+        )
+
+        // 6. Rich Text Editor Toggle (used every time a note is written/edited)
+        SettingToggleRow(
+            title = "Rich text editor",
+            subtitle = "Show rich text formatting toolbar when writing notes",
+            icon = Icons.Default.Edit,
+            checked = uiState.isMarkdownEnabled,
+            onCheckedChange = { viewModel.setMarkdownEnabled(it) },
+            modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "is_markdown_enabled")
+        )
+
+        // 7. Time Format (global display preference)
+        val timeFormatSubtitle = when (uiState.timeFormat) {
+            TimeFormat.SYSTEM_DEFAULT -> "System Default"
+            TimeFormat.TWELVE_HOUR -> "12-Hour (4:32 PM)"
+            TimeFormat.TWENTY_FOUR_HOUR -> "24-Hour (16:32)"
+        }
+        SettingSegmentedRow(
+            title = "Time format",
+            subtitle = timeFormatSubtitle,
+            icon = Icons.Default.Info,
+            options = listOf(TimeFormat.SYSTEM_DEFAULT, TimeFormat.TWELVE_HOUR, TimeFormat.TWENTY_FOUR_HOUR),
+            selectedOption = uiState.timeFormat,
+            onOptionSelected = { viewModel.setTimeFormat(it) },
+            optionLabel = { format ->
+                when (format) {
+                    TimeFormat.SYSTEM_DEFAULT -> "System"
+                    TimeFormat.TWELVE_HOUR -> "12 Hr"
+                    TimeFormat.TWENTY_FOUR_HOUR -> "24 Hr"
+                }
+            },
+            modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "time_format")
+        )
+
+        // 8. Start of the Week (occasional calendar preference)
+        val startOfWeekSubtitle = when (uiState.startOfWeek) {
+            StartOfWeek.SYSTEM_DEFAULT -> "System Default"
+            StartOfWeek.MONDAY -> "Monday"
+            StartOfWeek.SUNDAY -> "Sunday"
+        }
+        SettingSegmentedRow(
+            title = "Start of the week",
+            subtitle = startOfWeekSubtitle,
+            icon = Icons.Default.DateRange,
+            options = listOf(StartOfWeek.SYSTEM_DEFAULT, StartOfWeek.MONDAY, StartOfWeek.SUNDAY),
+            selectedOption = uiState.startOfWeek,
+            onOptionSelected = { viewModel.setStartOfWeek(it) },
+            optionLabel = { day ->
+                when (day) {
+                    StartOfWeek.SYSTEM_DEFAULT -> "System"
+                    StartOfWeek.MONDAY -> "Mon"
+                    StartOfWeek.SUNDAY -> "Sun"
+                }
+            },
+            modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "start_of_week")
+        )
+
+        // 9. Insight Date Range Mode (occasional analytics preference)
+        val dateRangeSubtitle = when (uiState.insightDateRangeMode) {
+            InsightDateRangeMode.LAST_DAYS -> "Last 7 / 30 Days (Rolling window)"
+            InsightDateRangeMode.CURRENT_CALENDAR -> "Current Calendar Week / Month"
+        }
+        SettingSegmentedRow(
+            title = "Insight Date Range Mode",
+            subtitle = dateRangeSubtitle,
+            icon = Icons.Default.DateRange,
+            options = listOf(InsightDateRangeMode.LAST_DAYS, InsightDateRangeMode.CURRENT_CALENDAR),
+            selectedOption = uiState.insightDateRangeMode,
+            onOptionSelected = { viewModel.setInsightDateRangeMode(it) },
+            optionLabel = { mode ->
+                when (mode) {
+                    InsightDateRangeMode.LAST_DAYS -> "7 / 30 Days"
+                    InsightDateRangeMode.CURRENT_CALENDAR -> "Month"
+                }
+            },
+            modifier = Modifier.settingHighlight(uiState.highlightedSettingKey == "insight_date_range")
         )
     }
 }

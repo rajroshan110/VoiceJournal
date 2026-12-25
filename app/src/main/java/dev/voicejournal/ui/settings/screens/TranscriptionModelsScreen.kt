@@ -279,6 +279,53 @@ fun TranscriptionModelsScreen(
         )
     }
 
+    if (uiState.pendingInternetDownloadSpec != null || uiState.pendingInternetDownloadIndicVariant != null) {
+        val pendingIndic = uiState.pendingInternetDownloadIndicVariant
+        val pendingSpec = uiState.pendingInternetDownloadSpec
+        val targetLabel = when {
+            pendingIndic != null -> "IndicConformer — ${pendingIndic.displayName}"
+            pendingSpec != null -> pendingSpec.displayName
+            else -> "transcription model"
+        }
+        AppAlertDialog(
+            onDismissRequest = { viewModel.dismissInternetRequiredPrompt() },
+            title = {
+                Text(
+                    text = "Internet Access Is Off",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Internet Access is turned off in Privacy & Security. Enable it to download $targetLabel for offline transcription?",
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.enableInternetAndResumeDownload() }) {
+                    Text(
+                        text = "Enable & Download",
+                        color = colors.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissInternetRequiredPrompt() }) {
+                    Text(
+                        text = "Cancel",
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        )
+    }
+
     if (showIndicVariantSheet) {
         IndicVariantPickerBottomSheet(
             selectedVariant = uiState.selectedIndicVariant,

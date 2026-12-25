@@ -101,6 +101,7 @@ fun NoteDetailScreen(
     var showDeleteConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showDeleteSelectedTracksDialog by rememberSaveable { mutableStateOf(false) }
     var showArchiveConfirmDialog by rememberSaveable { mutableStateOf(false) }
+    var showDraftConfirmDialog by rememberSaveable { mutableStateOf(false) }
 
     var selectedLightboxImage by rememberSaveable { mutableStateOf<String?>(null) }
     val focusRequester = remember { FocusRequester() }
@@ -334,8 +335,12 @@ fun NoteDetailScreen(
                 autosaveStatus = uiState.autosaveStatus,
                 onToggleDraft = if (!viewModel.isEntryEmpty()) {
                     {
-                        viewModel.toggleDraftStatus { msg ->
-                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        if (uiState.isDraft) {
+                            viewModel.toggleDraftStatus { msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            showDraftConfirmDialog = true
                         }
                     }
                 } else null,
@@ -972,6 +977,54 @@ fun NoteDetailScreen(
         )
     }
 
+    // Move to Drafts Confirmation Dialog
+    if (showDraftConfirmDialog) {
+        AppAlertDialog(
+            onDismissRequest = { showDraftConfirmDialog = false },
+            title = {
+                Text(
+                    text = "Move to Drafts?",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Are you sure you want to move this note to Drafts? It will be hidden from your Journal and Calendar tabs until you publish it again.",
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDraftConfirmDialog = false
+                        viewModel.toggleDraftStatus { msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Text(
+                        text = "Move to Drafts",
+                        color = colors.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDraftConfirmDialog = false }) {
+                    Text(
+                        text = "Cancel",
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        )
+    }
+
     // Archive Confirmation Dialog
     if (showArchiveConfirmDialog) {
         AppAlertDialog(
@@ -1106,7 +1159,11 @@ fun NoteDetailScreen(
             text = {
                 Column {
                     Text(
-                        text = "$modelLabel (~${sizeMb} MB) is required for offline audio transcription. Would you like to download it now?",
+                        text = if (!uiState.isInternetAccessEnabled) {
+                            "Internet Access is turned off in Privacy & Security. Enable it to download $modelLabel (~${sizeMb} MB) for offline audio transcription?"
+                        } else {
+                            "$modelLabel (~${sizeMb} MB) is required for offline audio transcription. Would you like to download it now?"
+                        },
                         color = colors.textSecondary,
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -1144,7 +1201,7 @@ fun NoteDetailScreen(
                 if (!isDownloading) {
                     TextButton(onClick = { viewModel.confirmDownloadModel() }) {
                         Text(
-                            text = "Download",
+                            text = if (!uiState.isInternetAccessEnabled) "Enable & Download" else "Download",
                             color = colors.primary,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold

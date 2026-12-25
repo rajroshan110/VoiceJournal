@@ -96,6 +96,7 @@ class NoteDetailAutosaveTest {
         every { prefs.isMoodEnabledState } returns MutableStateFlow(true)
         every { prefs.isMarkdownEnabled } returns flowOf(true)
         every { prefs.isSpeechToTextEnabled } returns flowOf(true)
+        every { prefs.isInternetAccessEnabled } returns flowOf(true)
         every { prefs.isFolderEnabled } returns flowOf(true)
         every { prefs.isTopicsEnabled } returns flowOf(true)
         every { prefs.isPeopleEnabled } returns flowOf(true)
