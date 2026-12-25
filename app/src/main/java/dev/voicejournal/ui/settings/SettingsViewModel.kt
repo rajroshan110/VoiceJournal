@@ -905,6 +905,18 @@ class SettingsViewModel @Inject constructor(
 
     fun setInternetAccessEnabled(enabled: Boolean) {
         viewModelScope.launch {
+            if (!enabled) {
+                downloadCancelledByUser = true
+                speechModelManager.cancelDownload()
+                _uiState.update {
+                    it.copy(
+                        downloadingModelSpec = null,
+                        downloadingIndicVariant = null,
+                        downloadProgress = null,
+                        sttModelDownloadState = if (it.isModelDownloaded) ModelDownloadState.Downloaded else ModelDownloadState.Idle
+                    )
+                }
+            }
             userPreferencesManager.setInternetAccessEnabled(enabled)
         }
     }

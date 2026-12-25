@@ -154,6 +154,13 @@ class HybridSpeechToTextEngine private constructor(
 
     init {
         engineScope.launch {
+            userPreferencesManager.isInternetAccessEnabled.collect { allowed ->
+                if (!allowed) {
+                    cancelDownload()
+                }
+            }
+        }
+        engineScope.launch {
             userPreferencesManager.sttModel.collect { prefId ->
                 val resolved = SttModelSpec.fromId(prefId) ?: computeDefaultModel()
                 _selectedModel.value = resolved

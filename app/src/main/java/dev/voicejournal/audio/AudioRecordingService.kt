@@ -13,6 +13,13 @@ import androidx.core.app.NotificationCompat
 import dagger.hilt.android.AndroidEntryPoint
 import dev.voicejournal.MainActivity
 import dev.voicejournal.R
+import dev.voicejournal.domain.repository.JournalRepository
+import kotlinx.coroutines.CoroutineScope
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -25,6 +32,10 @@ class AudioRecordingService : Service() {
     @Inject
     lateinit var audioRecorderManager: AudioRecorderManager
 
+    @Inject
+    lateinit var journalRepository: JournalRepository
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var activeEntryId: Long = -1L
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -34,10 +45,16 @@ class AudioRecordingService : Service() {
         createNotificationChannel()
     }
 
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: return START_NOT_STICKY
         if (intent.hasExtra(EXTRA_ENTRY_ID)) {
-            activeEntryId = intent.getLongExtra(EXTRA_ENTRY_ID, -1L)
+            val id = intent.getLongExtra(EXTRA_ENTRY_ID, -1L)
+            if (id > 0L) activeEntryId = id
         }
 
         when (action) {
@@ -46,24 +63,41 @@ class AudioRecordingService : Service() {
                 startForegroundCompat(NOTIFICATION_ID, notification)
             }
             ACTION_PAUSE -> {
-                val notification = buildNotification(isPaused = true)
-                try {
-                    val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    manager.notify(NOTIFICATION_ID, notification)
-                } catch (_: Throwable) {}
+                updateNotification(isPaused = true)
             }
             ACTION_TOGGLE_PAUSE -> {
                 if (audioRecorderManager.isPaused) {
-                    audioRecorderManager.resumeRecording()
+                    audioRecorderManager.resumeRecording(entryId = activeEntryId)
                     updateNotification(isPaused = false)
                 } else {
-                    audioRecorderManager.pauseRecording()
+                    audioRecorderManager.pauseRecording(entryId = activeEntryId)
                     updateNotification(isPaused = true)
                 }
             }
             ACTION_STOP_AND_SAVE -> {
-                audioRecorderManager.requestExternalStop()
-                stopForegroundAndSelf()
+                if (audioRecorderManager.hasExternalStopListener) {
+                    // Live NoteDetailViewModel will stop, preserve live waveform, save & clear marker
+                    audioRecorderManager.requestExternalStop()
+                    stopForegroundAndSelf()
+                } else {
+                    // ViewModel was destroyed (e.g., AppLock unmount or app swiped): stop & persist here
+                    serviceScope.launch {
+                        try {
+                            val marker = ActiveRecordingTracker.read(this@AudioRecordingService)
+                            val finalFile = audioRecorderManager.stopRecording()
+                            if (marker != null && finalFile != null && finalFile.exists()) {
+                                ActiveRecordingTracker.save(
+                                    this@AudioRecordingService,
+                                    marker.copy(wavFilePath = finalFile.absolutePath)
+                                )
+                            }
+                            journalRepository.refreshAndHealData()
+                        } catch (_: Throwable) {
+                        } finally {
+                            stopForegroundAndSelf()
+                        }
+                    }
+                }
             }
             ACTION_STOP -> {
                 stopForegroundAndSelf()
@@ -115,12 +149,17 @@ class AudioRecordingService : Service() {
     }
 
     private fun buildNotification(isPaused: Boolean): Notification {
+        val resolvedEntryId = if (activeEntryId > 0L) {
+            activeEntryId
+        } else {
+            ActiveRecordingTracker.read(this)?.entryId ?: -1L
+        }
         val openIntent = Intent(this, MainActivity::class.java).apply {
             action = "dev.voicejournal.action.OPEN_RECORDING_NOTE"
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("from_notification", true)
-            if (activeEntryId > 0L) {
-                putExtra("open_entry_id", activeEntryId)
+            if (resolvedEntryId > 0L) {
+                putExtra("open_entry_id", resolvedEntryId)
             }
         }
         val contentIntent = PendingIntent.getActivity(
@@ -150,7 +189,14 @@ class AudioRecordingService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val statusText = if (isPaused) "Recording paused" else "Recording voice note…"
+        val elapsedMs = (audioRecorderManager.state.value as? RecordingState.Recording)?.durationMs ?: 0L
+        val statusText = if (isPaused) {
+            val totalSec = (elapsedMs / 1000L).coerceAtLeast(0L)
+            val formatted = String.format(Locale.getDefault(), "%02d:%02d", totalSec / 60L, totalSec % 60L)
+            "Recording paused · $formatted"
+        } else {
+            "Recording voice note…"
+        }
         val toggleLabel = if (isPaused) "Resume" else "Pause"
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -159,6 +205,8 @@ class AudioRecordingService : Service() {
             .setContentText(statusText)
             .setContentIntent(contentIntent)
             .setOngoing(true)
+            .setWhen(System.currentTimeMillis() - elapsedMs)
+            .setShowWhen(!isPaused)
             .setUsesChronometer(!isPaused)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)

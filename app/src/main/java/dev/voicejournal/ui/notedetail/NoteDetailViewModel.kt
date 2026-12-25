@@ -381,6 +381,7 @@ class NoteDetailViewModel internal constructor(
                             if (state.micFabState != MicFabState.IDLE) {
                                 state.copy(
                                     isRecording = true,
+                                    micFabState = if (recState.isPaused) MicFabState.PAUSED else MicFabState.RECORDING,
                                     recordingDurationMs = recState.durationMs
                                 )
                             } else {
@@ -635,6 +636,11 @@ class NoteDetailViewModel internal constructor(
                     if (wasNew) {
                         isCreatedInCurrentSession = true
                         loadedEntryId = savedId
+                        if (_uiState.value.micFabState != MicFabState.IDLE) {
+                            ActiveRecordingTracker.read(context)?.let { marker ->
+                                ActiveRecordingTracker.save(context, marker.copy(entryId = savedId, isNewEntry = false))
+                            }
+                        }
                     }
                     val committedAdditions = state.audioTracks.map { it.path }.toSet() + state.attachedImages.toSet()
                     pendingFileAdditions.removeAll(committedAdditions)
@@ -1023,23 +1029,35 @@ class NoteDetailViewModel internal constructor(
             pausedRecordingAccumulatedMs = 0L
             val prefFormat = userPreferencesManager.audioFormat.first()
             val wavFile = audioRecorderManager.startRecording(prefFormat, entryId = _uiState.value.entryId)
-            ActiveRecordingTracker.save(
-                context = context,
-                marker = ActiveRecordingMarker(
-                    entryId = _uiState.value.entryId,
-                    entryUuid = entryUuid,
-                    wavFilePath = wavFile.absolutePath,
-                    requestedFormat = prefFormat,
-                    startedAtMs = System.currentTimeMillis(),
-                    isNewEntry = _uiState.value.entryId <= 0L
+            if (audioRecorderManager.state.value !is RecordingState.Error) {
+                ActiveRecordingTracker.save(
+                    context = context,
+                    marker = ActiveRecordingMarker(
+                        entryId = _uiState.value.entryId,
+                        entryUuid = entryUuid,
+                        wavFilePath = wavFile.absolutePath,
+                        requestedFormat = prefFormat,
+                        startedAtMs = System.currentTimeMillis(),
+                        isNewEntry = _uiState.value.entryId <= 0L
+                    )
                 )
-            )
-            _uiState.value = _uiState.value.copy(
-                micFabState = MicFabState.RECORDING,
-                isRecording = true,
-                audioFormat = prefFormat,
-                recordingDurationMs = 0L
-            )
+                _uiState.value = _uiState.value.copy(
+                    micFabState = MicFabState.RECORDING,
+                    isRecording = true,
+                    audioFormat = prefFormat,
+                    recordingDurationMs = 0L
+                )
+            } else {
+                ActiveRecordingTracker.clear(context)
+                _uiState.value = _uiState.value.copy(
+                    micFabState = MicFabState.IDLE,
+                    isRecording = false,
+                    recordingDurationMs = 0L,
+                    errorTitle = "Recording Error",
+                    errorMessage = (audioRecorderManager.state.value as? RecordingState.Error)?.msg
+                        ?: "Could not start recording."
+                )
+            }
         }
     }
 

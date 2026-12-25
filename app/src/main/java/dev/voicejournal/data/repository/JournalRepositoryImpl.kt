@@ -632,6 +632,12 @@ class JournalRepositoryImpl @Inject constructor(
                 rawWaveformAmplitudes = amps
             )
 
+            val recoveredFormat = if (wavFile.extension.equals("m4a", ignoreCase = true)) {
+                AudioFormat.M4A_AAC_128KBPS
+            } else {
+                AudioFormat.WAV_16KHZ
+            }
+
             if (existingRow != null) {
                 val entry = existingRow.entry
                 val currentTracks = entry.audioTracksJson.toAudioTracks().ifEmpty {
@@ -656,7 +662,7 @@ class JournalRepositoryImpl @Inject constructor(
                     journalEntryDao.updateEntry(
                         entry.copy(
                             audioPath = primary.path,
-                            audioFormat = AudioFormat.WAV_16KHZ.name,
+                            audioFormat = recoveredFormat.name,
                             duration = primary.durationMs,
                             audioTracksJson = updatedTracks.toTracksJson(),
                             updatedAt = System.currentTimeMillis()
@@ -671,7 +677,7 @@ class JournalRepositoryImpl @Inject constructor(
                     updatedAt = System.currentTimeMillis(),
                     title = null,
                     audioPath = recoveredTrack.path,
-                    audioFormat = AudioFormat.WAV_16KHZ,
+                    audioFormat = recoveredFormat,
                     duration = recoveredTrack.durationMs,
                     audioTracks = listOf(recoveredTrack),
                     isDraft = true

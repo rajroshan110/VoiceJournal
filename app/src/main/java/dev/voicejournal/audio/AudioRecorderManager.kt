@@ -24,7 +24,11 @@ import kotlin.math.sqrt
 
 sealed class RecordingState {
     object Idle : RecordingState()
-    data class Recording(val durationMs: Long, val amplitude: Float) : RecordingState()
+    data class Recording(
+        val durationMs: Long,
+        val amplitude: Float,
+        val isPaused: Boolean = false
+    ) : RecordingState()
     data class Stopped(val file: File, val durationMs: Long, val format: AudioFormat) : RecordingState()
     data class Error(val msg: String) : RecordingState()
 }
@@ -35,6 +39,8 @@ class AudioRecorderManager(private val context: Context) {
 
     private val _externalStopRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val externalStopRequests: SharedFlow<Unit> = _externalStopRequests.asSharedFlow()
+    val hasExternalStopListener: Boolean
+        get() = _externalStopRequests.subscriptionCount.value > 0
 
     private var audioRecord: AudioRecord? = null
     private var recordingJob: Job? = null
@@ -90,6 +96,7 @@ class AudioRecorderManager(private val context: Context) {
 
             if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
                 releaseAudioRecordSafely()
+                ActiveRecordingTracker.markActiveInProcess(null)
                 _state.value = RecordingState.Error("Failed to initialize AudioRecord")
                 return wavFile
             }
@@ -117,9 +124,9 @@ class AudioRecorderManager(private val context: Context) {
                                 val liveDur = totalActiveDurationMs + activeSegment
                                 val amplitude = calculateRms(buffer, read)
                                 recordAmplitudeSample(amplitude)
-                                _state.value = RecordingState.Recording(liveDur, amplitude)
+                                _state.value = RecordingState.Recording(liveDur, amplitude, isPaused = false)
                             } else {
-                                _state.value = RecordingState.Recording(totalActiveDurationMs, 0f)
+                                _state.value = RecordingState.Recording(totalActiveDurationMs, 0f, isPaused = true)
                             }
                         }
                     }
@@ -134,10 +141,12 @@ class AudioRecorderManager(private val context: Context) {
             }
         } catch (e: SecurityException) {
             releaseAudioRecordSafely()
+            ActiveRecordingTracker.markActiveInProcess(null)
             AudioRecordingService.stop(context)
             _state.value = RecordingState.Error("Permission denied: ${e.message}")
         } catch (e: Exception) {
             releaseAudioRecordSafely()
+            ActiveRecordingTracker.markActiveInProcess(null)
             AudioRecordingService.stop(context)
             _state.value = RecordingState.Error(e.message ?: "Unknown error")
         }
@@ -165,7 +174,7 @@ class AudioRecorderManager(private val context: Context) {
             totalActiveDurationMs += (System.currentTimeMillis() - segmentStartTimeMs).coerceAtLeast(0L)
             segmentStartTimeMs = 0L
             isPaused = true
-            _state.value = RecordingState.Recording(totalActiveDurationMs, 0f)
+            _state.value = RecordingState.Recording(totalActiveDurationMs, 0f, isPaused = true)
             AudioRecordingService.updatePaused(context, isPaused = true, entryId = entryId)
         }
     }
@@ -174,6 +183,7 @@ class AudioRecorderManager(private val context: Context) {
         if (isPaused) {
             segmentStartTimeMs = System.currentTimeMillis()
             isPaused = false
+            _state.value = RecordingState.Recording(totalActiveDurationMs, 0f, isPaused = false)
             AudioRecordingService.updatePaused(context, isPaused = false, entryId = entryId)
         }
     }
