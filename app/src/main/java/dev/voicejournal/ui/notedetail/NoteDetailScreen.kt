@@ -72,6 +72,9 @@ import dev.voicejournal.ui.notedetail.components.MicRecordingPill
 import dev.voicejournal.ui.notedetail.components.NoteDetailHeader
 import dev.voicejournal.ui.notedetail.components.UserTextInput
 import dev.voicejournal.ui.designsystem.theme.AppTheme
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.voicejournal.util.TimeFormatter
 import java.io.File
@@ -102,10 +105,10 @@ fun NoteDetailScreen(
     var selectedLightboxImage by rememberSaveable { mutableStateOf<String?>(null) }
     val focusRequester = remember { FocusRequester() }
     var lastBackPressTime by rememberSaveable { mutableLongStateOf(0L) }
-    var showUnsavedPromptDialog by rememberSaveable { mutableStateOf(false) }
-    var showDraftOrDiscardDialog by rememberSaveable { mutableStateOf(false) }
     var showDiscardRecordingConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var modelPickerTrackId by remember { mutableStateOf<String?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     fun handleExit() {
         if (trackSelectionState.isSelectionMode) {
@@ -124,24 +127,43 @@ fun NoteDetailScreen(
             return
         }
 
-        val isNewOrDraft = uiState.isDraft || uiState.entryId <= 0
-        if (isNewOrDraft) {
-            if (viewModel.hasContentModifications()) {
-                showDraftOrDiscardDialog = true
-            } else {
-                navController.popBackStack()
-            }
-        } else {
-            if (!viewModel.isEntryEmpty() && uiState.hasUnsavedChanges) {
-                showUnsavedPromptDialog = true
-            } else {
-                navController.popBackStack()
-            }
-        }
+        // Instant autosave: flush immediately and navigate back with zero confirmation dialog
+        viewModel.flushAutosaveNow()
+        navController.popBackStack()
     }
 
     BackHandler(enabled = true) {
         handleExit()
+    }
+
+    // Flush autosave on ON_PAUSE / ON_STOP (before app backgrounding, RAM kill, or AppLock engagement)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                viewModel.flushAutosaveNow()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Show 5-second Undo Snackbar when removing an image or audio track under instant autosave
+    val mediaUndoLabel = uiState.lastRemovedMediaUndoLabel
+    LaunchedEffect(mediaUndoLabel) {
+        if (!mediaUndoLabel.isNullOrBlank()) {
+            val result = snackbarHostState.showSnackbar(
+                message = mediaUndoLabel,
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                viewModel.undoLastMediaRemoval()
+            } else {
+                viewModel.clearMediaUndoBanner()
+            }
+        }
     }
 
     DisposableEffect(Unit) {
@@ -292,6 +314,9 @@ fun NoteDetailScreen(
     Scaffold(
         containerColor = colors.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = {
+            SnackbarHost(hostState = snackbarHostState)
+        },
         topBar = {
             NoteDetailHeader(
                 onClose = { handleExit() },
@@ -1133,163 +1158,6 @@ fun NoteDetailScreen(
                             text = "Cancel",
                             color = colors.textSecondary,
                             style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                }
-            }
-        )
-    }
-
-    // Draft Note and Discard Confirmation Dialog for New Notes & Drafts
-    if (showDraftOrDiscardDialog) {
-        AppAlertDialog(
-            onDismissRequest = { showDraftOrDiscardDialog = false },
-            title = {
-                Text(
-                    text = "Save to Drafts?",
-                    color = colors.textPrimary,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Text(
-                    text = "You have unsaved changes. Would you like to save this note as a draft or discard it?",
-                    color = colors.textSecondary,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    contentPadding = PaddingValues(horizontal = Spacing.SpaceXs),
-                    onClick = {
-                        showDraftOrDiscardDialog = false
-                        viewModel.saveDraftOnExit {
-                            Toast.makeText(context, "Saved to Drafts", Toast.LENGTH_SHORT).show()
-                            navController.popBackStack()
-                        }
-                    }
-                ) {
-                    Text(
-                        text = "Draft Note",
-                        color = colors.primary,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            },
-            dismissButton = {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)
-                ) {
-                    TextButton(
-                        contentPadding = PaddingValues(horizontal = Spacing.SpaceXs),
-                        onClick = { showDraftOrDiscardDialog = false }
-                    ) {
-                        Text(
-                            text = "Cancel",
-                            color = colors.textSecondary,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                    TextButton(
-                        contentPadding = PaddingValues(horizontal = Spacing.SpaceXs),
-                        onClick = {
-                            showDraftOrDiscardDialog = false
-                            viewModel.discardRecordingAndReset()
-                            navController.popBackStack()
-                        }
-                    ) {
-                        Text(
-                            text = "Discard",
-                            color = colors.error,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-        )
-    }
-
-    // Unsaved Progress Confirmation Dialog for Existing Notes
-    if (showUnsavedPromptDialog) {
-        AppAlertDialog(
-            onDismissRequest = { showUnsavedPromptDialog = false },
-            title = {
-                Text(
-                    text = "Save Changes?",
-                    color = colors.textPrimary,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Text(
-                    text = "Would you like to save your progress before leaving?",
-                    color = colors.textSecondary,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    contentPadding = PaddingValues(horizontal = Spacing.SpaceXs),
-                    onClick = {
-                        showUnsavedPromptDialog = false
-                        viewModel.saveEntryWithFeedback { msg ->
-                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            navController.popBackStack()
-                        }
-                    }
-                ) {
-                    Text(
-                        text = "Save",
-                        color = colors.primary,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            },
-            dismissButton = {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)
-                ) {
-                    TextButton(
-                        contentPadding = PaddingValues(horizontal = Spacing.SpaceXs),
-                        onClick = { showUnsavedPromptDialog = false }
-                    ) {
-                        Text(
-                            text = "Cancel",
-                            color = colors.textSecondary,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                    TextButton(
-                        contentPadding = PaddingValues(horizontal = Spacing.SpaceXs),
-                        onClick = {
-                            showUnsavedPromptDialog = false
-                            navController.popBackStack()
-                        }
-                    ) {
-                        Text(
-                            text = "Discard",
-                            color = colors.error,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false
                         )
                     }
                 }

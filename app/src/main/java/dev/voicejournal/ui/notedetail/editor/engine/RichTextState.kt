@@ -30,8 +30,38 @@ class RichTextState(
 
     private val undoRedoManager = UndoRedoManager()
 
-    val canUndo: Boolean get() = undoRedoManager.canUndo
-    val canRedo: Boolean get() = undoRedoManager.canRedo
+    // Reactive Compose state backing canUndo/canRedo so header buttons always recompose
+    // even when only the title changed or history stacks mutated.
+    var canUndo by mutableStateOf(false)
+        private set
+
+    var canRedo by mutableStateOf(false)
+        private set
+
+    var titleText by mutableStateOf("")
+        private set
+
+    private fun syncHistoryFlags() {
+        canUndo = undoRedoManager.canUndo
+        canRedo = undoRedoManager.canRedo
+    }
+
+    fun setTitleInternal(newTitle: String) {
+        titleText = newTitle
+    }
+
+    fun onTitleChange(newTitle: String) {
+        if (newTitle == titleText) return
+        val kind = when {
+            newTitle.length - titleText.length > 2 || titleText.length - newTitle.length > 2 -> MutationKind.STRUCTURAL
+            newTitle.contains('\n') -> MutationKind.STRUCTURAL
+            newTitle.length > titleText.length -> MutationKind.TITLE_TYPING
+            else -> MutationKind.TITLE_DELETION
+        }
+        undoRedoManager.pushState(document, selection, kind, title = titleText)
+        titleText = newTitle
+        syncHistoryFlags()
+    }
 
     val textFieldValue: TextFieldValue
         get() = TextFieldValue(text = document.text, selection = selection, composition = composition)
@@ -76,6 +106,7 @@ class RichTextState(
             undoRedoManager.clear()
             pendingActiveStyles = emptySet()
         }
+        syncHistoryFlags()
         updateActiveStylesForCursor(selection)
     }
 
@@ -87,7 +118,7 @@ class RichTextState(
 
     fun removeLinkAtCursor() {
         val link = getLinkAtCursor() ?: return
-        undoRedoManager.pushState(document, selection, forceSnapshot = true)
+        undoRedoManager.pushState(document, selection, MutationKind.STRUCTURAL, title = titleText)
         val updated = FormattingEngine.removeSpan(document, link.type, link.start, link.end)
         commitMutation(updated, selection)
     }
@@ -101,7 +132,7 @@ class RichTextState(
         val end = maxOf(selection.start, selection.end)
         if (start == end) return
 
-        undoRedoManager.pushState(document, selection, forceSnapshot = true)
+        undoRedoManager.pushState(document, selection, MutationKind.STRUCTURAL, title = titleText)
         val existingLink = document.spans.firstOrNull { it.type is SpanType.Link && it.intersects(start, end) }
         val updated = if (existingLink != null) {
             FormattingEngine.removeSpan(document, existingLink.type, start, end)
@@ -140,55 +171,46 @@ class RichTextState(
             return
         }
 
-        // Save current snapshot for Undo before modifying (coalesces continuous typing/deletion sessions)
-        val isNewline = newText.length > oldText.length && newText.endsWith("\n")
+        // Compute exact common prefix/suffix diff so IME autocorrect, paste-replace,
+        // and spell-check replacements adjust spans accurately instead of drifting.
+        val minLen = minOf(oldText.length, newText.length)
+        var prefixLen = 0
+        while (prefixLen < minLen && oldText[prefixLen] == newText[prefixLen]) {
+            prefixLen++
+        }
+        var suffixLen = 0
+        while (
+            suffixLen < (minLen - prefixLen) &&
+            oldText[oldText.length - 1 - suffixLen] == newText[newText.length - 1 - suffixLen]
+        ) {
+            suffixLen++
+        }
+        val charsDeleted = oldText.length - prefixLen - suffixLen
+        val charsInserted = newText.length - prefixLen - suffixLen
+        val insertedSlice = if (charsInserted > 0) newText.substring(prefixLen, prefixLen + charsInserted) else ""
+
+        // Save current snapshot for Undo before modifying:
+        // force boundaries on newlines anywhere, multi-char pastes, or simultaneous replacements.
         val mutationKind = when {
-            isNewline -> MutationKind.STRUCTURAL
-            newText.length > oldText.length -> MutationKind.TYPING
+            insertedSlice.contains('\n') -> MutationKind.STRUCTURAL
+            charsInserted > 1 && charsDeleted > 0 -> MutationKind.STRUCTURAL
+            charsInserted > 10 || charsDeleted > 10 -> MutationKind.STRUCTURAL
+            charsInserted > 0 -> MutationKind.TYPING
             else -> MutationKind.DELETION
         }
-        undoRedoManager.pushState(document, selection, mutationKind)
+        undoRedoManager.pushState(document, selection, mutationKind, title = titleText)
 
-        // Text content changed (typing or deletion)
-        val deltaLength = newText.length - oldText.length
-        var updatedDoc: RichTextDocument
-        var updatedSel = newSelection
-
-        if (deltaLength > 0) {
-            // Insertion
-            val changePos = newValue.selection.start - deltaLength
-            if (changePos >= 0 && changePos <= oldText.length) {
-                updatedDoc = FormattingEngine.adjustSpansOnTextChange(
-                    oldDocument = document,
-                    newText = newText,
-                    changePos = changePos,
-                    charsDeleted = 0,
-                    charsInserted = deltaLength,
-                    activeStyles = pendingActiveStyles
-                )
-            } else {
-                updatedDoc = document.copy(text = newText)
-            }
-        } else {
-            // Deletion
-            val deleteCount = -deltaLength
-            val changePos = newValue.selection.start
-            if (changePos >= 0 && changePos + deleteCount <= oldText.length) {
-                updatedDoc = FormattingEngine.adjustSpansOnTextChange(
-                    oldDocument = document,
-                    newText = newText,
-                    changePos = changePos,
-                    charsDeleted = deleteCount,
-                    charsInserted = 0,
-                    activeStyles = emptySet()
-                )
-            } else {
-                updatedDoc = document.copy(text = newText)
-            }
-        }
+        val updatedDoc = FormattingEngine.adjustSpansOnTextChange(
+            oldDocument = document,
+            newText = newText,
+            changePos = prefixLen,
+            charsDeleted = charsDeleted,
+            charsInserted = charsInserted,
+            activeStyles = if (charsInserted > 0) pendingActiveStyles else emptySet()
+        )
 
         composition = newValue.composition
-        commitMutation(updatedDoc, updatedSel)
+        commitMutation(updatedDoc, newSelection)
     }
 
     fun insertLink(displayText: String, url: String) {
@@ -204,7 +226,7 @@ class RichTextState(
             "https://$url"
         }
 
-        undoRedoManager.pushState(document, selection, forceSnapshot = true)
+        undoRedoManager.pushState(document, selection, MutationKind.STRUCTURAL, title = titleText)
 
         val oldText = document.text
         val newText = oldText.substring(0, start) + effectiveText + oldText.substring(end)
@@ -260,42 +282,46 @@ class RichTextState(
                 pendingActiveStyles + spanType
             }
         } else {
-            undoRedoManager.pushState(document, selection, forceSnapshot = true)
+            undoRedoManager.pushState(document, selection, MutationKind.STRUCTURAL, title = titleText)
             val updated = FormattingEngine.toggleSpan(document, spanType, selection)
             commitMutation(updated, selection)
         }
     }
 
     fun toggleParagraph(paragraphType: ParagraphType) {
-        undoRedoManager.pushState(document, selection, forceSnapshot = true)
+        undoRedoManager.pushState(document, selection, MutationKind.STRUCTURAL, title = titleText)
         val updated = FormattingEngine.toggleParagraph(document, paragraphType, selection)
         commitMutation(updated, selection)
     }
 
     fun setAlignment(alignment: TextAlignment?) {
-        undoRedoManager.pushState(document, selection, forceSnapshot = true)
+        undoRedoManager.pushState(document, selection, MutationKind.STRUCTURAL, title = titleText)
         val updated = FormattingEngine.setAlignment(document, alignment, selection)
         commitMutation(updated, selection)
     }
 
     fun cycleAlignment() {
-        undoRedoManager.pushState(document, selection, forceSnapshot = true)
+        undoRedoManager.pushState(document, selection, MutationKind.STRUCTURAL, title = titleText)
         val updated = FormattingEngine.cycleAlignment(document, selection)
         commitMutation(updated, selection)
     }
 
-    fun undo() {
-        val snapshot = undoRedoManager.undo(document, selection) ?: return
+    fun undo(): EditorSnapshot? {
+        val snapshot = undoRedoManager.undo(document, selection, currentTitle = titleText) ?: return null
         composition = null
         pendingActiveStyles = emptySet()
+        titleText = snapshot.title
         commitMutation(snapshot.document, snapshot.selection)
+        return snapshot
     }
 
-    fun redo() {
-        val snapshot = undoRedoManager.redo(document, selection) ?: return
+    fun redo(): EditorSnapshot? {
+        val snapshot = undoRedoManager.redo(document, selection, currentTitle = titleText) ?: return null
         composition = null
         pendingActiveStyles = emptySet()
+        titleText = snapshot.title
         commitMutation(snapshot.document, snapshot.selection)
+        return snapshot
     }
 
     private fun updateActiveStylesForCursor(sel: TextRange) {

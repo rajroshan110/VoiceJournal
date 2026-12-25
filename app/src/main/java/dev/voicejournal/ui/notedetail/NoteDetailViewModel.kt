@@ -12,6 +12,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.voicejournal.audio.ActiveRecordingMarker
+import dev.voicejournal.audio.ActiveRecordingTracker
 import dev.voicejournal.audio.AudioFileRepair
 import dev.voicejournal.audio.AudioPlayerManager
 import dev.voicejournal.audio.AudioRecorderManager
@@ -46,7 +48,12 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,13 +76,30 @@ data class TrackSelectionState(
     val totalSelectedCount: Int get() = selectedTrackIds.size + selectedImagePaths.size
 }
 
+enum class AutosaveStatus {
+    IDLE,
+    SAVING,
+    SAVED,
+    ERROR
+}
+
+data class RemovedMediaUndo(
+    val tracks: List<AudioTrack> = emptyList(),
+    val images: List<String> = emptyList(),
+    val label: String = ""
+)
+
 data class NoteSnapshot(
     val titleText: String = "",
     val userHtml: String = "",
     val selectedMood: String = "😊",
     val attachedImages: List<String> = emptyList(),
     val tags: List<Tag> = emptyList(),
-    val audioTrackPaths: List<String> = emptyList()
+    val audioTrackPaths: List<String> = emptyList(),
+    val createdAt: Long = 0L,
+    val isDraft: Boolean = false,
+    val isArchived: Boolean = false,
+    val transcriptsByTrackId: Map<String, String?> = emptyMap()
 )
 
 data class DownloadedModelOption(
@@ -130,6 +154,10 @@ data class NoteDetailUiState(
     val isDownloadingModel: Boolean = false,
     val hasUnsavedChanges: Boolean = false,
     val isDraft: Boolean = false,
+    val isArchived: Boolean = false,
+    val autosaveStatus: AutosaveStatus = AutosaveStatus.IDLE,
+    val lastAutosavedAtMs: Long? = null,
+    val lastRemovedMediaUndoLabel: String? = null,
     val errorTitle: String? = null,
     val errorMessage: String? = null
 ) {
@@ -231,10 +259,21 @@ class NoteDetailViewModel internal constructor(
 
     private var pausedRecordingAccumulatedMs: Long = 0L
     private var initialSnapshot: NoteSnapshot = NoteSnapshot()
+    private var lastPersistedSnapshot: NoteSnapshot? = null
+    private var entryUuid: String = UUID.randomUUID().toString()
+    private var isCreatedInCurrentSession = false
+    @Volatile private var isHydratingFromDb = false
+
+    private val saveMutex = Mutex()
+    private var autosaveJob: Job? = null
+    private val persistenceScope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
     private val pendingFileDeletions = mutableSetOf<String>()
     private val pendingFileAdditions = mutableSetOf<String>()
+    private val deferredFileDeletions = mutableSetOf<String>()
+    private var lastRemovedMedia: RemovedMediaUndo? = null
     @Volatile private var isSaving = false
+    @Volatile private var isDeletingEntry = false
     @Volatile private var isModelDownloadCancelled = false
 
     private var isInitialized = false
@@ -452,11 +491,24 @@ class NoteDetailViewModel internal constructor(
             }
         }
 
-        // Automatically observe rich text document updates to track unsaved modifications immediately
+        // Observe recorder stop requests triggered from the foreground service notification
+        viewModelScope.launch {
+            audioRecorderManager.externalStopRequests.collect {
+                if (_uiState.value.micFabState != MicFabState.IDLE) {
+                    saveCurrentRecordingTrack {}
+                }
+            }
+        }
+
+        // Automatically observe rich text document updates to schedule debounced autosave
         viewModelScope.launch {
             snapshotFlow { richTextState.document }
                 .collect {
+                    if (isHydratingFromDb || !isInitialized) return@collect
                     updateUnsavedChangesState()
+                    if (createCurrentSnapshot() != lastPersistedSnapshot) {
+                        scheduleDebouncedAutosave()
+                    }
                 }
         }
     }
@@ -470,16 +522,192 @@ class NoteDetailViewModel internal constructor(
             selectedMood = state.selectedMood,
             attachedImages = state.attachedImages,
             tags = state.tags,
-            audioTrackPaths = state.audioTracks.map { it.path }
+            audioTrackPaths = state.audioTracks.map { it.path },
+            createdAt = state.createdAt,
+            isDraft = state.isDraft,
+            isArchived = state.isArchived,
+            transcriptsByTrackId = state.audioTracks.associate { it.id to it.transcript }
         )
     }
 
     private fun updateUnsavedChangesState() {
         val current = createCurrentSnapshot()
-        val isDirty = current != initialSnapshot || pendingFileDeletions.isNotEmpty() || pendingFileAdditions.isNotEmpty()
+        val isDirty = current != lastPersistedSnapshot
         if (_uiState.value.hasUnsavedChanges != isDirty) {
             _uiState.value = _uiState.value.copy(hasUnsavedChanges = isDirty)
         }
+    }
+
+    private fun scheduleDebouncedAutosave(delayMs: Long = AUTOSAVE_DEBOUNCE_MS) {
+        if (isDeletingEntry || isHydratingFromDb) return
+        autosaveJob?.cancel()
+        autosaveJob = viewModelScope.launch {
+            delay(delayMs)
+            persistCurrentEntry(forceUpdateTimestamp = false)
+        }
+    }
+
+    fun flushAutosaveNow(onComplete: (() -> Unit)? = null) {
+        if (isDeletingEntry || isHydratingFromDb) {
+            onComplete?.invoke()
+            return
+        }
+        autosaveJob?.cancel()
+        autosaveJob = null
+        persistenceScope.launch {
+            persistCurrentEntry(forceUpdateTimestamp = false)
+            onComplete?.invoke()
+        }
+    }
+
+    private suspend fun persistCurrentEntry(forceUpdateTimestamp: Boolean = false): Long? {
+        return withContext(NonCancellable) {
+            saveMutex.withLock {
+                if (isDeletingEntry) return@withLock null
+                val state = _uiState.value
+                val snapshot = createCurrentSnapshot()
+                val plainText = RichTextHtmlSerializer.toPlainText(richTextState.document)
+                val isEmpty = state.titleText.isBlank() &&
+                    plainText.isBlank() &&
+                    state.audioTracks.isEmpty() &&
+                    state.attachedImages.isEmpty()
+
+                if (state.entryId <= 0L && isEmpty) {
+                    return@withLock null
+                }
+                if (!forceUpdateTimestamp && state.entryId > 0L && snapshot == lastPersistedSnapshot) {
+                    return@withLock state.entryId
+                }
+
+                // If a note that already exists was completely cleared, avoid overwriting with empty
+                // mid-edit; empty brand-new notes are cleaned up when leaving the screen.
+                if (state.entryId > 0L && isEmpty) {
+                    _uiState.update { it.copy(hasUnsavedChanges = false) }
+                    return@withLock state.entryId
+                }
+
+                isSaving = true
+                _uiState.update { it.copy(autosaveStatus = AutosaveStatus.SAVING) }
+
+                val primaryTrack = state.audioTracks.firstOrNull()
+                val updatedAt = System.currentTimeMillis()
+                val entryToSave = JournalEntry(
+                    id = if (state.entryId > 0L) state.entryId else 0L,
+                    uuid = entryUuid,
+                    createdAt = state.createdAt,
+                    updatedAt = updatedAt,
+                    title = state.titleText.ifBlank { null },
+                    audioPath = primaryTrack?.path ?: "",
+                    audioFormat = state.audioFormat,
+                    duration = primaryTrack?.durationMs ?: 0L,
+                    transcript = primaryTrack?.transcript,
+                    transcriptCreatedAt = primaryTrack?.transcriptCreatedAt,
+                    transcriptModel = primaryTrack?.transcriptModel,
+                    transcriptLanguage = primaryTrack?.transcriptLanguage,
+                    transcriptVersion = primaryTrack?.transcriptVersion,
+                    userText = snapshot.userHtml,
+                    moodEmoji = state.selectedMood,
+                    hasTranscript = !primaryTrack?.transcript.isNullOrEmpty(),
+                    tags = state.tags,
+                    images = state.attachedImages.mapIndexed { index, path ->
+                        EntryImage(
+                            entryId = if (state.entryId > 0L) state.entryId else 0L,
+                            imagePath = path,
+                            displayOrder = index
+                        )
+                    },
+                    audioTracks = state.audioTracks,
+                    isArchived = state.isArchived,
+                    isDraft = state.isDraft,
+                    isPinned = if (state.isArchived || state.isDraft) false else (state.entry?.isPinned ?: false),
+                    deletedAt = state.entry?.deletedAt
+                )
+
+                try {
+                    val savedId = saveEntryUseCase(entryToSave)
+                    val wasNew = state.entryId <= 0L
+                    if (wasNew) {
+                        isCreatedInCurrentSession = true
+                        loadedEntryId = savedId
+                    }
+                    val committedAdditions = state.audioTracks.map { it.path }.toSet() + state.attachedImages.toSet()
+                    pendingFileAdditions.removeAll(committedAdditions)
+                    lastPersistedSnapshot = snapshot
+                    val savedEntry = entryToSave.copy(id = savedId)
+                    _uiState.update { current ->
+                        current.copy(
+                            entryId = savedId,
+                            entry = savedEntry,
+                            updatedAt = updatedAt,
+                            hasUnsavedChanges = createCurrentSnapshot() != snapshot,
+                            autosaveStatus = AutosaveStatus.SAVED,
+                            lastAutosavedAtMs = updatedAt
+                        )
+                    }
+                    savedId
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e("NoteDetailViewModel", "Autosave failed: ${e.message}")
+                    _uiState.update {
+                        it.copy(
+                            autosaveStatus = AutosaveStatus.ERROR,
+                            errorTitle = "Auto-save failed",
+                            errorMessage = "Could not save your changes right now. Please check available storage."
+                        )
+                    }
+                    null
+                } finally {
+                    isSaving = false
+                }
+            }
+        }
+    }
+
+    fun undo() {
+        val snapshot = richTextState.undo() ?: return
+        _uiState.update { it.copy(titleText = snapshot.title) }
+        updateUnsavedChangesState()
+        flushAutosaveNow()
+    }
+
+    fun redo() {
+        val snapshot = richTextState.redo() ?: return
+        _uiState.update { it.copy(titleText = snapshot.title) }
+        updateUnsavedChangesState()
+        flushAutosaveNow()
+    }
+
+    fun undoLastMediaRemoval() {
+        val undo = lastRemovedMedia ?: return
+        lastRemovedMedia = null
+        val restoredPaths = undo.tracks.map { it.path } + undo.images
+        deferredFileDeletions.removeAll(restoredPaths.toSet())
+        pendingFileDeletions.removeAll(restoredPaths.toSet())
+
+        _uiState.update { state ->
+            val mergedTracks = (state.audioTracks + undo.tracks.filter { r ->
+                state.audioTracks.none { it.id == r.id || it.path == r.path }
+            }).take(3)
+            val mergedImages = (state.attachedImages + undo.images.filter { it !in state.attachedImages }).take(4)
+            state.copy(
+                audioTracks = mergedTracks,
+                attachedImages = mergedImages,
+                lastRemovedMediaUndoLabel = null
+            )
+        }
+        updateUnsavedChangesState()
+        flushAutosaveNow()
+    }
+
+    fun clearMediaUndoBanner() {
+        if (_uiState.value.lastRemovedMediaUndoLabel != null) {
+            _uiState.update { it.copy(lastRemovedMediaUndoLabel = null) }
+        }
+    }
+
+    companion object {
+        internal const val AUTOSAVE_DEBOUNCE_MS = 500L
     }
 
     // --- Multi-Item (Audio & Images) Selection & Deletion Methods ---
@@ -563,37 +791,33 @@ class NoteDetailViewModel internal constructor(
             audioPlayerManager.stop()
         }
 
-        // 1. Stage audio track deletions
-        val filesToDeleteNow = mutableListOf<String>()
-        tracksToDelete.forEach { track ->
-            if (track.path in pendingFileAdditions) {
-                pendingFileAdditions.remove(track.path)
-                filesToDeleteNow.add(track.path)
-            } else {
-                pendingFileDeletions.add(track.path)
-            }
-        }
-
-        // 2. Stage image deletions
+        // Defer physical deletion until screen exit so the user can Undo immediately
         val remainingImages = _uiState.value.attachedImages.filter { it !in imagesToDelete }
-        imagesToDelete.forEach { imgPath ->
-            if (imgPath in pendingFileAdditions) {
-                pendingFileAdditions.remove(imgPath)
-                filesToDeleteNow.add(imgPath)
-            } else {
-                pendingFileDeletions.add(imgPath)
-            }
+        val removedFiles = tracksToDelete.map { it.path } + imagesToDelete.toList()
+        deferredFileDeletions.addAll(removedFiles)
+        val undoLabel = when {
+            tracksToDelete.isNotEmpty() && imagesToDelete.isNotEmpty() -> "Removed ${tracksToDelete.size + imagesToDelete.size} items"
+            tracksToDelete.size == 1 -> "Voice note removed"
+            tracksToDelete.size > 1 -> "${tracksToDelete.size} voice notes removed"
+            imagesToDelete.size == 1 -> "Photo removed"
+            else -> "${imagesToDelete.size} photos removed"
         }
-        deletePhysicalFilesAsync(filesToDeleteNow)
+        lastRemovedMedia = RemovedMediaUndo(
+            tracks = tracksToDelete,
+            images = imagesToDelete.toList(),
+            label = undoLabel
+        )
 
         _uiState.value = _uiState.value.copy(
             audioTracks = remainingTracks,
             attachedImages = remainingImages,
             playingTrackId = if (_uiState.value.playingTrackId in idsToDelete) null else _uiState.value.playingTrackId,
-            expandedTrackId = if (_uiState.value.expandedTrackId in idsToDelete) null else _uiState.value.expandedTrackId
+            expandedTrackId = if (_uiState.value.expandedTrackId in idsToDelete) null else _uiState.value.expandedTrackId,
+            lastRemovedMediaUndoLabel = undoLabel
         )
         clearTrackSelection()
         updateUnsavedChangesState()
+        flushAutosaveNow()
     }
 
     fun resetNewEntryState(
@@ -612,8 +836,15 @@ class NoteDetailViewModel internal constructor(
         pausedRecordingAccumulatedMs = 0L
         pendingFileDeletions.clear()
         pendingFileAdditions.clear()
+        deferredFileDeletions.clear()
+        lastRemovedMedia = null
+        entryUuid = UUID.randomUUID().toString()
+        isCreatedInCurrentSession = false
         clearTrackSelection()
+        isHydratingFromDb = true
+        richTextState.setTitleInternal("")
         richTextState.setDocument(RichTextDocument.EMPTY)
+        isHydratingFromDb = false
         val initialTags = mutableListOf<Tag>()
         if (!initialFolder.isNullOrBlank()) {
             initialTags.add(Tag(name = initialFolder, type = TagType.FOLDER))
@@ -659,10 +890,14 @@ class NoteDetailViewModel internal constructor(
                 isModelDownloaded = current.isModelDownloaded,
                 modelDownloadProgress = current.modelDownloadProgress,
                 isDownloadingModel = current.isDownloadingModel,
-                hasUnsavedChanges = false
+                hasUnsavedChanges = false,
+                isDraft = false,
+                isArchived = false,
+                autosaveStatus = AutosaveStatus.IDLE
             )
         }
         initialSnapshot = createCurrentSnapshot()
+        lastPersistedSnapshot = initialSnapshot
     }
 
     private fun findMatchingTrack(
@@ -698,65 +933,76 @@ class NoteDetailViewModel internal constructor(
 
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
-            getEntryByIdUseCase(id).collect { entry ->
-                entry?.let { e ->
-                    val tracks = e.allAudioTracks.take(3)
-                    val currentPlayState = audioPlayerManager.playbackState.value
-                    var activeTrackId: String? = null
-                    var isPlaying = false
-                    var currentPos = 0L
+            // One-shot initial load: prevents subsequent Room emissions triggered by our own
+            // autosaves from clobbering active edits, cursor, IME composition, or Undo history.
+            val entry = getEntryByIdUseCase(id).first()
+            entry?.let { e ->
+                val tracks = e.allAudioTracks.take(3)
+                val currentPlayState = audioPlayerManager.playbackState.value
+                var activeTrackId: String? = null
+                var isPlaying = false
+                var currentPos = 0L
 
-                    when (currentPlayState) {
-                        is PlayerState.Playing -> {
-                            if (currentPlayState.entryId == e.id || tracks.any { it.path == currentPlayState.audioPath }) {
-                                val match = tracks.find { it.path == currentPlayState.audioPath } ?: tracks.firstOrNull()
-                                activeTrackId = match?.id
-                                isPlaying = true
-                                currentPos = currentPlayState.currentPosition
-                            }
+                when (currentPlayState) {
+                    is PlayerState.Playing -> {
+                        if (currentPlayState.entryId == e.id || tracks.any { it.path == currentPlayState.audioPath }) {
+                            val match = tracks.find { it.path == currentPlayState.audioPath } ?: tracks.firstOrNull()
+                            activeTrackId = match?.id
+                            isPlaying = true
+                            currentPos = currentPlayState.currentPosition
                         }
-                        is PlayerState.Paused -> {
-                            if (currentPlayState.entryId == e.id || tracks.any { it.path == currentPlayState.audioPath }) {
-                                val match = tracks.find { it.path == currentPlayState.audioPath } ?: tracks.firstOrNull()
-                                activeTrackId = match?.id
-                                isPlaying = false
-                                currentPos = currentPlayState.currentPosition
-                            }
-                        }
-                        else -> {}
                     }
-
-                    val doc = RichTextHtmlSerializer.fromHtml(e.userText)
-                    // Keep the current caret when refreshing the document. On the first
-                    // screen load this is TextRange.Zero, so BasicTextField does not
-                    // bring the document's end into view before the user's first tap.
-                    richTextState.setDocument(doc, richTextState.selection)
-
-                    pendingFileDeletions.clear()
-                    pendingFileAdditions.clear()
-
-                    _uiState.value = _uiState.value.copy(
-                        entryId = e.id,
-                        entry = e,
-                        createdAt = e.createdAt,
-                        updatedAt = e.updatedAt,
-                        titleText = e.title ?: "",
-                        userText = RichTextHtmlSerializer.toHtml(doc),
-                        attachedImages = e.images.map { it.imagePath },
-                        tags = e.tags,
-                        selectedMood = e.moodEmoji ?: "😊",
-                        audioFormat = e.audioFormat,
-                        audioTracks = tracks,
-                        playingTrackId = activeTrackId,
-                        isPlaying = isPlaying,
-                        currentPositionMs = currentPos,
-                        hasUnsavedChanges = false,
-                        isDraft = e.isDraft
-                    )
-                    extractMissingTrackWaveforms(tracks)
-                    initialSnapshot = createCurrentSnapshot()
-                    updateUnsavedChangesState()
+                    is PlayerState.Paused -> {
+                        if (currentPlayState.entryId == e.id || tracks.any { it.path == currentPlayState.audioPath }) {
+                            val match = tracks.find { it.path == currentPlayState.audioPath } ?: tracks.firstOrNull()
+                            activeTrackId = match?.id
+                            isPlaying = false
+                            currentPos = currentPlayState.currentPosition
+                        }
+                    }
+                    else -> {}
                 }
+
+                entryUuid = e.uuid.ifBlank { UUID.randomUUID().toString() }
+                isCreatedInCurrentSession = false
+                val doc = RichTextHtmlSerializer.fromHtml(e.userText)
+                isHydratingFromDb = true
+                richTextState.setTitleInternal(e.title ?: "")
+                // Keep the current caret at start on first load so BasicTextField does not
+                // jump to the end before the user's first tap.
+                richTextState.setDocument(doc, richTextState.selection)
+                isHydratingFromDb = false
+
+                pendingFileDeletions.clear()
+                pendingFileAdditions.clear()
+                deferredFileDeletions.clear()
+                lastRemovedMedia = null
+
+                _uiState.value = _uiState.value.copy(
+                    entryId = e.id,
+                    entry = e,
+                    createdAt = e.createdAt,
+                    updatedAt = e.updatedAt,
+                    titleText = e.title ?: "",
+                    userText = RichTextHtmlSerializer.toHtml(doc),
+                    attachedImages = e.images.map { it.imagePath },
+                    tags = e.tags,
+                    selectedMood = e.moodEmoji ?: "😊",
+                    audioFormat = e.audioFormat,
+                    audioTracks = tracks,
+                    playingTrackId = activeTrackId,
+                    isPlaying = isPlaying,
+                    currentPositionMs = currentPos,
+                    hasUnsavedChanges = false,
+                    isDraft = e.isDraft,
+                    isArchived = e.isArchived,
+                    autosaveStatus = AutosaveStatus.SAVED,
+                    lastAutosavedAtMs = e.updatedAt
+                )
+                extractMissingTrackWaveforms(tracks)
+                initialSnapshot = createCurrentSnapshot()
+                lastPersistedSnapshot = initialSnapshot
+                updateUnsavedChangesState()
             }
         }
     }
@@ -770,7 +1016,18 @@ class NoteDetailViewModel internal constructor(
         viewModelScope.launch {
             pausedRecordingAccumulatedMs = 0L
             val prefFormat = userPreferencesManager.audioFormat.first()
-            audioRecorderManager.startRecording(prefFormat)
+            val wavFile = audioRecorderManager.startRecording(prefFormat, entryId = _uiState.value.entryId)
+            ActiveRecordingTracker.save(
+                context = context,
+                marker = ActiveRecordingMarker(
+                    entryId = _uiState.value.entryId,
+                    entryUuid = entryUuid,
+                    wavFilePath = wavFile.absolutePath,
+                    requestedFormat = prefFormat,
+                    startedAtMs = System.currentTimeMillis(),
+                    isNewEntry = _uiState.value.entryId <= 0L
+                )
+            )
             _uiState.value = _uiState.value.copy(
                 micFabState = MicFabState.RECORDING,
                 isRecording = true,
@@ -782,14 +1039,14 @@ class NoteDetailViewModel internal constructor(
 
     fun pauseRecordingTrack() {
         if (_uiState.value.micFabState == MicFabState.RECORDING) {
-            audioRecorderManager.pauseRecording()
+            audioRecorderManager.pauseRecording(entryId = _uiState.value.entryId)
             _uiState.value = _uiState.value.copy(micFabState = MicFabState.PAUSED)
         }
     }
 
     fun resumeRecordingTrack() {
         if (_uiState.value.micFabState == MicFabState.PAUSED) {
-            audioRecorderManager.resumeRecording()
+            audioRecorderManager.resumeRecording(entryId = _uiState.value.entryId)
             _uiState.value = _uiState.value.copy(micFabState = MicFabState.RECORDING)
         }
     }
@@ -799,6 +1056,7 @@ class NoteDetailViewModel internal constructor(
         if (currentTracks.size >= 3) {
             viewModelScope.launch {
                 audioRecorderManager.cancelRecording()
+                ActiveRecordingTracker.clear(context)
                 pausedRecordingAccumulatedMs = 0L
                 _uiState.value = _uiState.value.copy(micFabState = MicFabState.IDLE, isRecording = false)
                 onLimitReached()
@@ -818,7 +1076,6 @@ class NoteDetailViewModel internal constructor(
                     durationMs = if (totalDur > 0) totalDur else 1000L,
                     rawWaveformAmplitudes = recordedWave
                 )
-                pendingFileAdditions.add(resultFile.absolutePath)
                 val updatedTracks = (currentTracks + newTrack).take(3)
                 _uiState.value = _uiState.value.copy(
                     audioTracks = updatedTracks,
@@ -827,7 +1084,13 @@ class NoteDetailViewModel internal constructor(
                     recordingDurationMs = 0L
                 )
                 updateUnsavedChangesState()
+                // Persist track into Room BEFORE clearing the recovery marker!
+                val savedId = persistCurrentEntry(forceUpdateTimestamp = true)
+                if (savedId != null) {
+                    ActiveRecordingTracker.clear(context)
+                }
             } else {
+                ActiveRecordingTracker.clear(context)
                 _uiState.value = _uiState.value.copy(
                     micFabState = MicFabState.IDLE,
                     isRecording = false,
@@ -840,6 +1103,7 @@ class NoteDetailViewModel internal constructor(
     fun discardRecordingAndReset() {
         viewModelScope.launch {
             audioRecorderManager.cancelRecording()
+            ActiveRecordingTracker.clear(context)
             pausedRecordingAccumulatedMs = 0L
             _uiState.value = _uiState.value.copy(
                 micFabState = MicFabState.IDLE,
@@ -949,11 +1213,33 @@ class NoteDetailViewModel internal constructor(
             )
         }
         clearErrorMessage()
-        // Discard any uncommitted temporary draft files created during unsaved session
-        val filesToDelete = pendingFileAdditions.toList()
-        pendingFileAdditions.clear()
-        pendingFileDeletions.clear()
-        deletePhysicalFilesAsync(filesToDelete)
+
+        // Cancel any pending debounce and flush latest state safely without deleting new media.
+        // Never wipe pendingFileAdditions here (AppLock or OS unmount may trigger onDispose!).
+        autosaveJob?.cancel()
+        autosaveJob = null
+        val filesStillReferenced = _uiState.value.audioTracks.map { it.path }.toSet() +
+            _uiState.value.attachedImages.toSet()
+        val unreferencedDeferred = deferredFileDeletions.filter { it !in filesStillReferenced }
+        deferredFileDeletions.clear()
+        lastRemovedMedia = null
+
+        val shouldDeleteEmptyNewNote = isCreatedInCurrentSession &&
+            !isDeletingEntry &&
+            _uiState.value.entryId > 0L &&
+            isEntryEmpty()
+        val emptyNewNoteId = if (shouldDeleteEmptyNewNote) _uiState.value.entryId else -1L
+
+        persistenceScope.launch {
+            if (emptyNewNoteId > 0L) {
+                try {
+                    deleteEntryUseCase(emptyNewNoteId)
+                } catch (_: Exception) {}
+            } else {
+                persistCurrentEntry(forceUpdateTimestamp = false)
+            }
+            unreferencedDeferred.forEach { deletePhysicalFileSync(it) }
+        }
     }
 
     fun seekTrackToFraction(track: AudioTrack, fraction: Float) {
@@ -1384,49 +1670,20 @@ class NoteDetailViewModel internal constructor(
     }
 
     private fun saveCurrentEntryStateSilently() {
-        val dbStart = System.currentTimeMillis()
-        val state = _uiState.value
-        if (state.entryId <= 0) return
-        val primaryTrack = state.audioTracks.firstOrNull()
-        val userTextToSave = RichTextHtmlSerializer.toHtml(richTextState.document)
-        val entryToSave = JournalEntry(
-            id = state.entryId,
-            createdAt = state.createdAt,
-            updatedAt = System.currentTimeMillis(),
-            title = state.titleText.ifBlank { null },
-            audioPath = primaryTrack?.path ?: "",
-            audioFormat = state.audioFormat,
-            duration = primaryTrack?.durationMs ?: 0L,
-            transcript = primaryTrack?.transcript,
-            transcriptCreatedAt = primaryTrack?.transcriptCreatedAt,
-            transcriptModel = primaryTrack?.transcriptModel,
-            transcriptLanguage = primaryTrack?.transcriptLanguage,
-            transcriptVersion = primaryTrack?.transcriptVersion,
-            userText = userTextToSave,
-            moodEmoji = state.selectedMood,
-            hasTranscript = !primaryTrack?.transcript.isNullOrEmpty(),
-            tags = state.tags,
-            images = state.attachedImages.mapIndexed { index, p ->
-                EntryImage(entryId = state.entryId, imagePath = p, displayOrder = index)
-            },
-            audioTracks = state.audioTracks,
-            isArchived = state.entry?.isArchived ?: false,
-            isPinned = state.entry?.isPinned ?: false,
-            deletedAt = state.entry?.deletedAt
-        )
-        viewModelScope.launch {
-            saveEntryUseCase(entryToSave)
-        }
+        flushAutosaveNow()
     }
 
     fun setDateTime(createdAt: Long) {
         _uiState.value = _uiState.value.copy(createdAt = createdAt)
         updateUnsavedChangesState()
+        flushAutosaveNow()
     }
 
     fun setTitleText(title: String) {
+        richTextState.onTitleChange(title)
         _uiState.value = _uiState.value.copy(titleText = title)
         updateUnsavedChangesState()
+        scheduleDebouncedAutosave()
     }
 
     fun setInputText(text: String) {
@@ -1435,16 +1692,19 @@ class NoteDetailViewModel internal constructor(
         }
         _uiState.value = _uiState.value.copy(userText = RichTextHtmlSerializer.toHtml(richTextState.document))
         updateUnsavedChangesState()
+        scheduleDebouncedAutosave()
     }
 
     fun setMood(mood: String) {
         _uiState.value = _uiState.value.copy(selectedMood = mood)
         updateUnsavedChangesState()
+        flushAutosaveNow()
     }
 
     fun setTags(newTags: List<Tag>) {
         _uiState.value = _uiState.value.copy(tags = newTags)
         updateUnsavedChangesState()
+        flushAutosaveNow()
     }
 
     fun addAudioFile(uriString: String) {
@@ -1468,10 +1728,10 @@ class NoteDetailViewModel internal constructor(
                     durationMs = durMs,
                     rawWaveformAmplitudes = extractedAmps
                 )
-                pendingFileAdditions.add(destFile.absolutePath)
                 val updatedTracks = (_uiState.value.audioTracks + newTrack).take(3)
                 _uiState.value = _uiState.value.copy(audioTracks = updatedTracks)
                 updateUnsavedChangesState()
+                flushAutosaveNow()
             }
         }
     }
@@ -1511,8 +1771,8 @@ class NoteDetailViewModel internal constructor(
                     }
                 }
                 if (added) {
-                    pendingFileAdditions.add(permanentPath)
                     updateUnsavedChangesState()
+                    flushAutosaveNow()
                 } else {
                     deletePhysicalFilesAsync(listOf(permanentPath))
                 }
@@ -1697,16 +1957,19 @@ class NoteDetailViewModel internal constructor(
     }
 
     fun removeImage(uriString: String) {
-        if (uriString in pendingFileAdditions) {
-            pendingFileAdditions.remove(uriString)
-            deletePhysicalFilesAsync(listOf(uriString))
-        } else {
-            pendingFileDeletions.add(uriString)
-        }
+        deferredFileDeletions.add(uriString)
+        lastRemovedMedia = RemovedMediaUndo(
+            images = listOf(uriString),
+            label = "Photo removed"
+        )
         _uiState.update { state ->
-            state.copy(attachedImages = state.attachedImages.filter { it != uriString })
+            state.copy(
+                attachedImages = state.attachedImages.filter { it != uriString },
+                lastRemovedMediaUndoLabel = "Photo removed"
+            )
         }
         updateUnsavedChangesState()
+        flushAutosaveNow()
     }
 
     fun deleteSingleImage(uriString: String) {
@@ -1718,6 +1981,7 @@ class NoteDetailViewModel internal constructor(
         if (current.none { it.name.equals(tag.name, ignoreCase = true) }) {
             _uiState.value = _uiState.value.copy(tags = current + tag)
             updateUnsavedChangesState()
+            flushAutosaveNow()
         }
     }
 
@@ -1726,91 +1990,64 @@ class NoteDetailViewModel internal constructor(
             tags = _uiState.value.tags.filter { it != tag }
         )
         updateUnsavedChangesState()
+        flushAutosaveNow()
+    }
+
+    fun toggleDraftStatus(onFeedback: (String) -> Unit) {
+        if (isEntryEmpty()) {
+            onFeedback("Cannot move an empty note to Drafts")
+            return
+        }
+        val moveToDraft = !_uiState.value.isDraft
+        _uiState.update {
+            it.copy(
+                isDraft = moveToDraft,
+                isArchived = if (moveToDraft) false else it.isArchived
+            )
+        }
+        updateUnsavedChangesState()
+        viewModelScope.launch {
+            val savedId = persistCurrentEntry(forceUpdateTimestamp = true)
+            if (savedId != null) {
+                onFeedback(if (moveToDraft) "Moved to Drafts" else "Published to Journal")
+            }
+        }
+    }
+
+    fun toggleArchiveStatus(onFeedback: (String) -> Unit) {
+        if (isEntryEmpty()) {
+            onFeedback("Cannot archive an empty note!")
+            return
+        }
+        if (_uiState.value.isDraft) {
+            onFeedback("Publish the draft before archiving")
+            return
+        }
+        val moveToArchive = !_uiState.value.isArchived
+        _uiState.update { it.copy(isArchived = moveToArchive) }
+        updateUnsavedChangesState()
+        viewModelScope.launch {
+            val savedId = persistCurrentEntry(forceUpdateTimestamp = true)
+            if (savedId != null) {
+                onFeedback(if (moveToArchive) "Note archived" else "Note unarchived")
+            }
+        }
     }
 
     fun saveEntryWithFeedback(onFeedback: (String) -> Unit) {
-        val state = _uiState.value
         viewModelScope.launch {
-            var updatedTracks = state.audioTracks
-            if (state.micFabState != MicFabState.IDLE) {
-                val resultFile = audioRecorderManager.stopRecording()
-                val totalDur = state.recordingDurationMs
-                if (resultFile != null && resultFile.exists() && resultFile.length() > 0L && updatedTracks.size < 3) {
-                    val recordedWave = audioRecorderManager.consumeRecordedWaveform()
-                    val newTrack = AudioTrack(path = resultFile.absolutePath, durationMs = totalDur, rawWaveformAmplitudes = recordedWave)
-                    pendingFileAdditions.add(resultFile.absolutePath)
-                    updatedTracks = (updatedTracks + newTrack).take(3)
-                }
+            if (_uiState.value.micFabState != MicFabState.IDLE) {
+                saveCurrentRecordingTrack {}
             }
-
-            val primaryTrack = updatedTracks.firstOrNull()
-            val primaryAudioPath = primaryTrack?.path ?: ""
-            val primaryDuration = primaryTrack?.durationMs ?: 0L
-
-            val userTextToSave = RichTextHtmlSerializer.toHtml(richTextState.document)
-            val plainText = RichTextHtmlSerializer.toPlainText(richTextState.document)
-
-            val isEmpty = state.titleText.isBlank() && plainText.isBlank() && updatedTracks.isEmpty() && state.attachedImages.isEmpty()
-            if (isEmpty) {
+            if (isEntryEmpty()) {
                 onFeedback("Empty note!")
                 return@launch
             }
-
-            val entryToSave = JournalEntry(
-                id = if (state.entryId > 0) state.entryId else 0L,
-                createdAt = state.createdAt,
-                updatedAt = System.currentTimeMillis(),
-                title = state.titleText.ifBlank { null },
-                audioPath = primaryAudioPath,
-                audioFormat = state.audioFormat,
-                duration = primaryDuration,
-                transcript = primaryTrack?.transcript,
-                transcriptCreatedAt = primaryTrack?.transcriptCreatedAt,
-                transcriptModel = primaryTrack?.transcriptModel,
-                transcriptLanguage = primaryTrack?.transcriptLanguage,
-                transcriptVersion = primaryTrack?.transcriptVersion,
-                userText = userTextToSave,
-                moodEmoji = state.selectedMood,
-                hasTranscript = !primaryTrack?.transcript.isNullOrEmpty(),
-                tags = state.tags,
-                images = state.attachedImages.mapIndexed { index, path ->
-                    EntryImage(entryId = if (state.entryId > 0) state.entryId else 0L, imagePath = path, displayOrder = index)
-                },
-                audioTracks = updatedTracks,
-                isArchived = state.entry?.isArchived ?: false,
-                isDraft = false,
-                isPinned = state.entry?.isPinned ?: false,
-                deletedAt = state.entry?.deletedAt
-            )
-
-            val committedAdditions = pendingFileAdditions.toSet()
-            pendingFileAdditions.clear()
-            isSaving = true
-
-            val savedId = saveEntryUseCase(entryToSave)
-            audioPlayerManager.stop()
-
-            val filesToDelete = pendingFileDeletions.toList()
-            pendingFileDeletions.clear()
-            withContext(ioDispatcher) {
-                filesToDelete.forEach { deletePhysicalFileSync(it) }
+            val savedId = persistCurrentEntry(forceUpdateTimestamp = false)
+            if (savedId != null) {
+                clearTrackSelection()
+                onFeedback("Note saved")
             }
-
-            val savedEntry = entryToSave.copy(id = savedId)
-
-            _uiState.value = _uiState.value.copy(
-                entryId = savedId,
-                entry = savedEntry,
-                audioTracks = updatedTracks,
-                micFabState = MicFabState.IDLE,
-                isRecording = false,
-                hasUnsavedChanges = false,
-                isDraft = false
-            )
-            initialSnapshot = createCurrentSnapshot()
-            clearTrackSelection()
-            isSaving = false
-            onFeedback("Note saved")
         }
     }
 
@@ -1829,78 +2066,21 @@ class NoteDetailViewModel internal constructor(
     }
 
     fun saveDraftOnExit(onSuccess: () -> Unit) {
-        if (isSaving) {
+        if (isEntryEmpty()) {
             onSuccess()
             return
         }
-        if (!hasContentModifications()) {
-            onSuccess()
-            return
-        }
-        val state = _uiState.value
-        
+        _uiState.update { it.copy(isDraft = true, isArchived = false) }
         viewModelScope.launch {
-            var updatedTracks = state.audioTracks
-            if (state.micFabState != MicFabState.IDLE) {
-                val resultFile = audioRecorderManager.stopRecording()
-                val totalDur = state.recordingDurationMs
-                if (resultFile != null && resultFile.exists() && resultFile.length() > 0L && updatedTracks.size < 3) {
-                    val recordedWave = audioRecorderManager.consumeRecordedWaveform()
-                    val newTrack = AudioTrack(path = resultFile.absolutePath, durationMs = totalDur, rawWaveformAmplitudes = recordedWave)
-                    pendingFileAdditions.add(resultFile.absolutePath)
-                    updatedTracks = (updatedTracks + newTrack).take(3)
-                }
-            }
-
-            val primaryTrack = updatedTracks.firstOrNull()
-            val primaryAudioPath = primaryTrack?.path ?: ""
-            val primaryDuration = primaryTrack?.durationMs ?: 0L
-            val userTextToSave = RichTextHtmlSerializer.toHtml(richTextState.document)
-    
-            val entryToSave = JournalEntry(
-                id = if (state.entryId > 0) state.entryId else 0L,
-                createdAt = state.createdAt,
-                updatedAt = System.currentTimeMillis(),
-                title = state.titleText.ifBlank { null },
-                audioPath = primaryAudioPath,
-                audioFormat = state.audioFormat,
-                duration = primaryDuration,
-                transcript = primaryTrack?.transcript,
-                transcriptCreatedAt = primaryTrack?.transcriptCreatedAt,
-                transcriptModel = primaryTrack?.transcriptModel,
-                transcriptLanguage = primaryTrack?.transcriptLanguage,
-                transcriptVersion = primaryTrack?.transcriptVersion,
-                userText = userTextToSave,
-                moodEmoji = state.selectedMood,
-                hasTranscript = !primaryTrack?.transcript.isNullOrEmpty(),
-                tags = state.tags,
-                images = state.attachedImages.mapIndexed { index, path ->
-                    EntryImage(entryId = if (state.entryId > 0) state.entryId else 0L, imagePath = path, displayOrder = index)
-                },
-                audioTracks = updatedTracks,
-                isArchived = false,
-                isDraft = true,
-                deletedAt = null
-            )
-    
-            // Clear synchronously before coroutine to prevent onLeaveScreen race
-            pendingFileAdditions.clear()
-
-            val savedId = saveEntryUseCase(entryToSave)
-            audioPlayerManager.stop()
-
-            val filesToDelete = pendingFileDeletions.toList()
-            pendingFileDeletions.clear()
-            withContext(ioDispatcher) {
-                filesToDelete.forEach { deletePhysicalFileSync(it) }
-            }
-
-            _uiState.value = _uiState.value.copy(entryId = savedId, isDraft = true, hasUnsavedChanges = false)
+            persistCurrentEntry(forceUpdateTimestamp = true)
             onSuccess()
         }
     }
 
     fun deleteEntry(onSuccess: () -> Unit) {
+        isDeletingEntry = true
+        autosaveJob?.cancel()
+        autosaveJob = null
         val id = _uiState.value.entryId
         viewModelScope.launch {
             if (id > 0) {
@@ -1918,58 +2098,12 @@ class NoteDetailViewModel internal constructor(
 
     fun archiveCurrentNote(onSuccess: () -> Unit) {
         if (isEntryEmpty() || _uiState.value.isDraft) return
-        val state = _uiState.value
-
-        // Clear synchronously before coroutine to prevent onLeaveScreen race
-        pendingFileAdditions.clear()
-
+        _uiState.update { it.copy(isArchived = true) }
         viewModelScope.launch {
-            if (state.entryId > 0) {
-                val existing = state.entry
-                if (existing != null) {
-                    saveEntryUseCase(existing.copy(isArchived = true, isPinned = false))
-                }
-            } else {
-                var updatedTracks = state.audioTracks
-                if (state.micFabState != MicFabState.IDLE) {
-                    val resultFile = audioRecorderManager.stopRecording()
-                    val totalDur = state.recordingDurationMs
-                    if (resultFile != null && resultFile.exists() && resultFile.length() > 0L && updatedTracks.size < 3) {
-                        val recordedWave = audioRecorderManager.consumeRecordedWaveform()
-                        val newTrack = AudioTrack(path = resultFile.absolutePath, durationMs = totalDur, rawWaveformAmplitudes = recordedWave)
-                        updatedTracks = (updatedTracks + newTrack).take(3)
-                    }
-                }
-
-                val primaryTrack = updatedTracks.firstOrNull()
-                val userTextToSave = RichTextHtmlSerializer.toHtml(richTextState.document)
-                val entryToSave = JournalEntry(
-                    id = 0L,
-                    createdAt = state.createdAt,
-                    updatedAt = System.currentTimeMillis(),
-                    title = state.titleText.ifBlank { null },
-                    audioPath = primaryTrack?.path ?: "",
-                    audioFormat = state.audioFormat,
-                    duration = primaryTrack?.durationMs ?: 0L,
-                    transcript = primaryTrack?.transcript,
-                    userText = userTextToSave,
-                    moodEmoji = state.selectedMood,
-                    hasTranscript = !primaryTrack?.transcript.isNullOrEmpty(),
-                    tags = state.tags,
-                    images = state.attachedImages.mapIndexed { index, path ->
-                        EntryImage(entryId = 0L, imagePath = path, displayOrder = index)
-                    },
-                    audioTracks = updatedTracks,
-                    isArchived = true
-                )
-                saveEntryUseCase(entryToSave)
+            val savedId = persistCurrentEntry(forceUpdateTimestamp = true)
+            if (savedId != null) {
+                onSuccess()
             }
-            val filesToDelete = pendingFileDeletions.toList()
-            pendingFileDeletions.clear()
-            withContext(ioDispatcher) {
-                filesToDelete.forEach { deletePhysicalFileSync(it) }
-            }
-            onSuccess()
         }
     }
 }

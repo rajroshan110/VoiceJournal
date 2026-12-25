@@ -38,6 +38,7 @@ private fun getTabIndex(route: String?): Int {
 fun AppNavHost(
     navController: NavHostController,
     openEntryId: Long = -1L,
+    openNewNote: Boolean = false,
     onEntryNavigated: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -47,19 +48,27 @@ fun AppNavHost(
     }
 
     val currentTargetId by androidx.compose.runtime.rememberUpdatedState(openEntryId)
-    androidx.compose.runtime.LaunchedEffect(currentTargetId) {
+    val currentOpenNewNote by androidx.compose.runtime.rememberUpdatedState(openNewNote)
+    androidx.compose.runtime.LaunchedEffect(currentTargetId, currentOpenNewNote) {
         val targetId = currentTargetId
-        if (targetId != -1L) {
+        val shouldCreateNew = currentOpenNewNote
+        if (targetId != -1L || shouldCreateNew) {
             while (navController.currentDestination == null) {
                 kotlinx.coroutines.delay(50L)
             }
-            val currentRoute = navController.currentDestination?.route
-            val isAlreadyOnTargetNote = currentRoute?.startsWith("NoteDetail") == true &&
-                    navController.currentBackStackEntry?.arguments?.getLong("entryId") == targetId
-            if (!isAlreadyOnTargetNote) {
-                val targetRoute = Screen.NoteDetail.createRoute(targetId)
-                navController.navigate(targetRoute) {
+            if (shouldCreateNew) {
+                navController.navigate(Screen.NoteDetail.createRoute(-1L)) {
                     launchSingleTop = true
+                }
+            } else {
+                val currentRoute = navController.currentDestination?.route
+                val isAlreadyOnTargetNote = currentRoute?.startsWith("NoteDetail") == true &&
+                    navController.currentBackStackEntry?.arguments?.getLong("entryId") == targetId
+                if (!isAlreadyOnTargetNote) {
+                    val targetRoute = Screen.NoteDetail.createRoute(targetId)
+                    navController.navigate(targetRoute) {
+                        launchSingleTop = true
+                    }
                 }
             }
             onEntryNavigated()
