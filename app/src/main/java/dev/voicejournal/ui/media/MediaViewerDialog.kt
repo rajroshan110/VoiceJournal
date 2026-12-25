@@ -4,12 +4,14 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,12 +53,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +70,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -108,6 +113,10 @@ fun MediaViewerDialog(
     state: MediaViewerState,
     timeFormat: TimeFormat = TimeFormat.SYSTEM_DEFAULT,
     supportsUndo: Boolean = false,
+    undoLabel: String? = null,
+    undoId: Long = 0L,
+    onUndoDelete: (() -> Unit)? = null,
+    onDismissUndo: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onDelete: ((MediaAttachment) -> Unit)? = null,
     onSetAsCover: ((MediaAttachment) -> Unit)? = null
@@ -118,22 +127,64 @@ fun MediaViewerDialog(
     }
 
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val colors = AppTheme.colors
 
-    // Mutable snapshot so deleting or setting cover updates the pager smoothly without tearing down the Dialog
-    val localItems = remember(state.items) {
+    // Track viewer items in sync with upstream state (supports delete-with-advance AND undo restore to original index)
+    val localItems = remember {
         mutableStateListOf<MediaAttachment>().apply { addAll(state.items) }
     }
-
+    var pendingRestoreId by remember { mutableStateOf<String?>(null) }
     val safeInitialIndex = state.initialIndex.coerceIn(0, (localItems.size - 1).coerceAtLeast(0))
     val pagerState = rememberPagerState(
         initialPage = safeInitialIndex,
         pageCount = { localItems.size }
     )
     val filmstripState = rememberLazyListState(initialFirstVisibleItemIndex = safeInitialIndex)
+
+    // Sync localItems when upstream state changes (e.g., Undo restores a photo to its original index)
+    LaunchedEffect(state.items) {
+        val oldIds = localItems.map { it.id }
+        val newIds = state.items.map { it.id }
+        if (oldIds != newIds) {
+            val addedId = newIds.firstOrNull { it !in oldIds }
+            localItems.clear()
+            localItems.addAll(state.items)
+            if (localItems.isEmpty()) return@LaunchedEffect
+            if (addedId != null) {
+                pendingRestoreId = addedId
+            } else {
+                val clamped = pagerState.currentPage.coerceIn(0, localItems.lastIndex)
+                withFrameNanos { }
+                pagerState.scrollToPage(clamped)
+            }
+        }
+    }
+
+    // Wait until HorizontalPager commits the updated pageCount before scrolling back to a restored photo
+    LaunchedEffect(pendingRestoreId, localItems.size) {
+        val restoreId = pendingRestoreId ?: return@LaunchedEffect
+        val targetPage = localItems.indexOfFirst { it.id == restoreId }
+        if (targetPage >= 0) {
+            withFrameNanos { }
+            pagerState.animateScrollToPage(targetPage)
+            if (localItems.size > 1) {
+                filmstripState.animateScrollToItem((targetPage - 1).coerceAtLeast(0))
+            }
+        }
+        pendingRestoreId = null
+    }
+
+    // Auto-dismiss in-viewer Undo banner after 5 seconds (resets cleanly on every new delete via undoId)
+    LaunchedEffect(undoLabel, undoId) {
+        if (!undoLabel.isNullOrBlank()) {
+            kotlinx.coroutines.delay(5000L)
+            onDismissUndo?.invoke()
+        }
+    }
 
     var showChrome by rememberSaveable { mutableStateOf(true) }
     var isCurrentPageZoomed by remember { mutableStateOf(false) }
@@ -142,11 +193,19 @@ fun MediaViewerDialog(
     var pendingDeleteItem by remember { mutableStateOf<MediaAttachment?>(null) }
     var isSavingToGallery by remember { mutableStateOf(false) }
     var isExiting by remember { mutableStateOf(false) }
+    var isDraggingToDismiss by remember { mutableStateOf(false) }
 
     val enterProgress = remember { Animatable(0f) }
-    val dismissDragY = remember { Animatable(0f) }
-    val dismissThresholdPx = remember(density) { with(density) { 120.dp.toPx() } }
+    // Synchronous float state avoids spawning a coroutine per touch move frame
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val dismissAnimY = remember { Animatable(0f) }
+    var useAnimY by remember { mutableStateOf(false) }
+
+    val dismissThresholdPx = remember(density) { with(density) { 88.dp.toPx() } }
+    val screenHeightPx = remember(configuration, density) { with(density) { configuration.screenHeightDp.dp.toPx() } }
     var hasCrossedDismissThreshold by remember { mutableStateOf(false) }
+
+    fun currentDismissY(): Float = if (useAnimY) dismissAnimY.value else dragOffsetY
 
     LaunchedEffect(Unit) {
         enterProgress.animateTo(1f, MotionSpecs.viewerEnter())
@@ -243,7 +302,7 @@ fun MediaViewerDialog(
                     .fillMaxSize()
                     .graphicsLayer {
                         val dragAlpha = MediaGeometry.computeDismissScrimAlpha(
-                            dragOffsetY = dismissDragY.value,
+                            dragOffsetY = currentDismissY(),
                             dismissThresholdPx = dismissThresholdPx
                         )
                         alpha = dragAlpha * enterProgress.value
@@ -256,15 +315,16 @@ fun MediaViewerDialog(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val enterScale = 0.94f + 0.06f * enterProgress.value
+                        val y = currentDismissY()
+                        val enterScale = 0.92f + 0.08f * enterProgress.value
                         val dragScale = MediaGeometry.computeDismissScale(
-                            dragOffsetY = dismissDragY.value,
+                            dragOffsetY = y,
                             dismissThresholdPx = dismissThresholdPx
                         )
                         val combinedScale = enterScale * dragScale
                         scaleX = combinedScale
                         scaleY = combinedScale
-                        translationY = dismissDragY.value
+                        translationY = y
                         alpha = enterProgress.value
                     }
             ) {
@@ -295,29 +355,32 @@ fun MediaViewerDialog(
                         },
                         onVerticalDismissDragStart = {
                             hasCrossedDismissThreshold = false
+                            useAnimY = false
+                            isDraggingToDismiss = true
                         },
                         onVerticalDismissDrag = { deltaY ->
-                            scope.launch {
-                                val nextY = dismissDragY.value + deltaY
-                                dismissDragY.snapTo(nextY)
-                                val crossed = abs(nextY) >= dismissThresholdPx
-                                if (crossed && !hasCrossedDismissThreshold) {
-                                    hasCrossedDismissThreshold = true
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                } else if (!crossed && hasCrossedDismissThreshold) {
-                                    hasCrossedDismissThreshold = false
-                                }
+                            val nextY = dragOffsetY + deltaY
+                            dragOffsetY = nextY
+                            val crossed = abs(nextY) >= dismissThresholdPx
+                            if (crossed && !hasCrossedDismissThreshold) {
+                                hasCrossedDismissThreshold = true
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            } else if (!crossed && hasCrossedDismissThreshold) {
+                                hasCrossedDismissThreshold = false
                             }
                         },
                         onVerticalDismissDragEnd = { velocityY ->
-                            val shouldDismiss = abs(dismissDragY.value) >= dismissThresholdPx || abs(velocityY) > 1400f
+                            val startY = dragOffsetY
+                            val shouldDismiss = abs(startY) >= dismissThresholdPx || abs(velocityY) > 900f
                             if (shouldDismiss) {
-                                val direction = if (dismissDragY.value >= 0f) 1f else -1f
+                                val direction = if (startY > 0f || (startY == 0f && velocityY >= 0f)) 1f else -1f
                                 isExiting = true
                                 scope.launch {
+                                    dismissAnimY.snapTo(startY)
+                                    useAnimY = true
                                     launch {
-                                        dismissDragY.animateTo(
-                                            targetValue = dismissDragY.value + direction * dismissThresholdPx * 2.2f,
+                                        dismissAnimY.animateTo(
+                                            targetValue = direction * screenHeightPx * 0.72f,
                                             animationSpec = MotionSpecs.viewerExit()
                                         )
                                     }
@@ -327,7 +390,18 @@ fun MediaViewerDialog(
                                 }.invokeOnCompletion { onDismiss() }
                             } else {
                                 scope.launch {
-                                    dismissDragY.animateTo(0f, MotionSpecs.ViewerZoomSpring)
+                                    dismissAnimY.snapTo(startY)
+                                    useAnimY = true
+                                    isDraggingToDismiss = false
+                                    dismissAnimY.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessHigh
+                                        )
+                                    )
+                                    dragOffsetY = 0f
+                                    useAnimY = false
                                 }
                             }
                         },
@@ -338,7 +412,7 @@ fun MediaViewerDialog(
                 }
             }
 
-            val chromeVisible = showChrome && !isExiting && abs(dismissDragY.value) < 18f
+            val chromeVisible = showChrome && !isExiting && !isDraggingToDismiss
 
             // Top Chrome Bar
             AnimatedVisibility(
@@ -375,77 +449,114 @@ fun MediaViewerDialog(
                 )
             }
 
-            // Bottom Chrome (Thumbnail Filmstrip + Action Bar)
-            AnimatedVisibility(
-                visible = chromeVisible,
-                enter = fadeIn(MotionSpecs.viewerChromeToggle()) +
-                    slideInVertically(MotionSpecs.viewerChromeToggle()) { it / 2 },
-                exit = fadeOut(MotionSpecs.viewerChromeToggle()) +
-                    slideOutVertically(MotionSpecs.viewerChromeToggle()) { it / 2 },
-                modifier = Modifier.align(Alignment.BottomCenter)
+            // Bottom Chrome (In-viewer Undo Pill + Thumbnail Filmstrip + Action Bar)
+            val showUndoBanner = !undoLabel.isNullOrBlank() && onUndoDelete != null && !isExiting
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.72f)
+                AnimatedVisibility(
+                    visible = showUndoBanner,
+                    enter = fadeIn(MotionSpecs.viewerChromeToggle()) +
+                        slideInVertically(MotionSpecs.viewerChromeToggle()) { it / 2 },
+                    exit = fadeOut(MotionSpecs.viewerChromeToggle()) +
+                        slideOutVertically(MotionSpecs.viewerChromeToggle()) { it / 2 }
+                ) {
+                    ViewerUndoBanner(
+                        message = undoLabel.orEmpty(),
+                        accentColor = colors.primary,
+                        onUndoClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onUndoDelete?.invoke()
+                        },
+                        modifier = Modifier
+                            .padding(horizontal = Spacing.SpaceLg)
+                            .padding(bottom = Spacing.SpaceXs)
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = chromeVisible,
+                    enter = fadeIn(MotionSpecs.viewerChromeToggle()) +
+                        slideInVertically(MotionSpecs.viewerChromeToggle()) { it / 2 },
+                    exit = fadeOut(MotionSpecs.viewerChromeToggle()) +
+                        slideOutVertically(MotionSpecs.viewerChromeToggle()) { it / 2 }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.52f),
+                                        Color.Black.copy(alpha = 0.88f)
+                                    )
                                 )
                             )
-                        )
-                        .navigationBarsPadding()
-                        .padding(top = Spacing.SpaceLg, bottom = Spacing.SpaceMd),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    if (localItems.size > 1) {
-                        LazyRow(
-                            state = filmstripState,
-                            contentPadding = PaddingValues(horizontal = Spacing.SpaceLg),
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = Spacing.SpaceMd)
-                        ) {
-                            itemsIndexed(
-                                items = localItems,
-                                key = { _, item -> item.id }
-                            ) { index, item ->
-                                FilmstripThumbnail(
-                                    attachment = item,
-                                    index = index,
-                                    totalCount = localItems.size,
-                                    isSelected = index == currentIndex,
-                                    accentColor = colors.primary,
-                                    onClick = {
-                                        if (index != currentIndex) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            scope.launch {
-                                                pagerState.animateScrollToPage(index)
+                            .padding(top = Spacing.SpaceLg, bottom = Spacing.SpaceMd),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        if (localItems.size > 1) {
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.88f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                                shape = RoundedCornerShape(Radius.RadiusLg),
+                                modifier = Modifier
+                                    .padding(horizontal = Spacing.SpaceLg)
+                                    .padding(bottom = Spacing.SpaceMd)
+                            ) {
+                                LazyRow(
+                                    state = filmstripState,
+                                    contentPadding = PaddingValues(
+                                        horizontal = Spacing.SpaceXs,
+                                        vertical = Spacing.SpaceX2s
+                                    ),
+                                    horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    itemsIndexed(
+                                        items = localItems,
+                                        key = { _, item -> item.id }
+                                    ) { index, item ->
+                                        FilmstripThumbnail(
+                                            attachment = item,
+                                            index = index,
+                                            totalCount = localItems.size,
+                                            isSelected = index == currentIndex,
+                                            accentColor = colors.primary,
+                                            onClick = {
+                                                if (index != currentIndex) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    scope.launch {
+                                                        pagerState.animateScrollToPage(index)
+                                                    }
+                                                }
                                             }
-                                        }
+                                        )
                                     }
-                                )
+                                }
                             }
                         }
-                    }
 
-                    ViewerBottomActionBar(
-                        isSaving = isSavingToGallery,
-                        canDelete = state.canEdit && onDelete != null,
-                        onShareClick = {
-                            currentAttachment?.let { MediaFileActions.shareMedia(context, it) }
-                        },
-                        onSaveClick = {
-                            currentAttachment?.let { performSaveToGallery(it) }
-                        },
-                        onInfoClick = { showInfoSheet = true },
-                        onDeleteClick = {
-                            currentAttachment?.let { pendingDeleteItem = it }
-                        }
-                    )
+                        ViewerBottomActionBar(
+                            isSaving = isSavingToGallery,
+                            canDelete = state.canEdit && onDelete != null,
+                            onShareClick = {
+                                currentAttachment?.let { MediaFileActions.shareMedia(context, it) }
+                            },
+                            onSaveClick = {
+                                currentAttachment?.let { performSaveToGallery(it) }
+                            },
+                            onInfoClick = { showInfoSheet = true },
+                            onDeleteClick = {
+                                currentAttachment?.let { pendingDeleteItem = it }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -543,7 +654,8 @@ private fun ViewerTopBar(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color.Black.copy(alpha = 0.72f),
+                        Color.Black.copy(alpha = 0.86f),
+                        Color.Black.copy(alpha = 0.48f),
                         Color.Transparent
                     )
                 )
@@ -554,7 +666,7 @@ private fun ViewerTopBar(
     ) {
         AppCircleIconButton(
             onClick = onBackClick,
-            containerColor = Color.Black.copy(alpha = 0.45f),
+            containerColor = Color.Black.copy(alpha = 0.72f),
             contentColor = Color.White,
             contentDescription = "Close photo viewer"
         ) {
@@ -565,35 +677,46 @@ private fun ViewerTopBar(
             )
         }
 
-        Column(
+        Box(
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = Spacing.SpaceXs),
-            horizontalAlignment = Alignment.CenterHorizontally
+            contentAlignment = Alignment.Center
         ) {
-            val counterText = if (totalCount > 1) "${currentIndex + 1} / $totalCount" else "Photo"
-            Text(
-                text = counterText,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                maxLines = 1
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.75f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Surface(
+                color = Color.Black.copy(alpha = 0.78f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                shape = RoundedCornerShape(Radius.RadiusPill)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = Spacing.SpaceLg, vertical = Spacing.SpaceX2s),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    val counterText = if (totalCount > 1) "${currentIndex + 1} / $totalCount" else "Photo"
+                    Text(
+                        text = counterText,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.82f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
 
         Box {
             AppCircleIconButton(
                 onClick = onToggleOverflow,
-                containerColor = Color.Black.copy(alpha = 0.45f),
+                containerColor = Color.Black.copy(alpha = 0.72f),
                 contentColor = Color.White,
                 contentDescription = "More photo options"
             ) {
@@ -690,11 +813,6 @@ private fun FilmstripThumbnail(
         animationSpec = MotionSpecs.tweenFast(),
         label = "filmstrip_size"
     )
-    val thumbAlpha by animateFloatAsState(
-        targetValue = if (isSelected) 1f else 0.58f,
-        animationSpec = MotionSpecs.tweenFast(),
-        label = "filmstrip_alpha"
-    )
     val shape = RoundedCornerShape(Radius.RadiusSm)
     val request = remember(attachment.uri, attachment.placeholderCacheKey, context) {
         val modelObj: Any = if (attachment.uri.startsWith("/")) File(attachment.uri) else attachment.uri
@@ -713,15 +831,12 @@ private fun FilmstripThumbnail(
     Box(
         modifier = Modifier
             .size(thumbSize)
-            .graphicsLayer { alpha = thumbAlpha }
             .clip(shape)
-            .background(Color.White.copy(alpha = 0.12f))
-            .then(
-                if (isSelected) {
-                    Modifier.border(width = 2.dp, color = accentColor, shape = shape)
-                } else {
-                    Modifier
-                }
+            .background(Color.Black)
+            .border(
+                width = if (isSelected) 2.5.dp else 1.dp,
+                color = if (isSelected) accentColor else Color.White.copy(alpha = 0.30f),
+                shape = shape
             )
             .semantics {
                 contentDescription = if (isSelected) {
@@ -742,6 +857,46 @@ private fun FilmstripThumbnail(
 }
 
 @Composable
+private fun ViewerUndoBanner(
+    message: String,
+    accentColor: Color,
+    onUndoClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = Color(0xFF1C1C1E),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+        shape = RoundedCornerShape(Radius.RadiusMd),
+        shadowElevation = 6.dp,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(start = Spacing.SpaceLg, end = Spacing.SpaceXs, top = Spacing.SpaceX2s, bottom = Spacing.SpaceX2s),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onUndoClick) {
+                Text(
+                    text = "UNDO",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ViewerBottomActionBar(
     isSaving: Boolean,
     canDelete: Boolean,
@@ -751,7 +906,8 @@ private fun ViewerBottomActionBar(
     onDeleteClick: () -> Unit
 ) {
     Surface(
-        color = Color.Black.copy(alpha = 0.58f),
+        color = Color.Black.copy(alpha = 0.88f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
         shape = RoundedCornerShape(Radius.RadiusPill),
         modifier = Modifier.padding(horizontal = Spacing.SpaceLg)
     ) {

@@ -1,10 +1,8 @@
 package dev.voicejournal.ui.notedetail.components
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -17,10 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -35,10 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -54,14 +47,11 @@ import dev.voicejournal.ui.designsystem.tokens.Spacing
 import dev.voicejournal.ui.media.MediaViewerIcons
 import java.io.File
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ImageMosaic(
     images: List<String>,
-    isSelectionMode: Boolean = false,
-    selectedImages: Set<String> = emptySet(),
-    onImageClick: (Int) -> Unit,
-    onImageLongClick: (Int) -> Unit = {}
+    enabled: Boolean = true,
+    onImageClick: (Int) -> Unit
 ) {
     if (images.isEmpty()) return
 
@@ -78,6 +68,7 @@ fun ImageMosaic(
         modifier = Modifier
             .fillMaxWidth()
             .height(mosaicHeight)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.55f }
             .clip(RoundedCornerShape(Radius.RadiusLg))
     ) {
         when (images.size) {
@@ -85,10 +76,8 @@ fun ImageMosaic(
                 MosaicImageItem(
                     imagePath = images[0],
                     index = 0,
-                    isSelectionMode = isSelectionMode,
-                    isSelected = images[0] in selectedImages,
+                    enabled = enabled,
                     onImageClick = onImageClick,
-                    onImageLongClick = onImageLongClick,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -100,10 +89,8 @@ fun ImageMosaic(
                     MosaicImageItem(
                         imagePath = images[0],
                         index = 0,
-                        isSelectionMode = isSelectionMode,
-                        isSelected = images[0] in selectedImages,
+                        enabled = enabled,
                         onImageClick = onImageClick,
-                        onImageLongClick = onImageLongClick,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -111,10 +98,8 @@ fun ImageMosaic(
                     MosaicImageItem(
                         imagePath = images[1],
                         index = 1,
-                        isSelectionMode = isSelectionMode,
-                        isSelected = images[1] in selectedImages,
+                        enabled = enabled,
                         onImageClick = onImageClick,
-                        onImageLongClick = onImageLongClick,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -129,10 +114,8 @@ fun ImageMosaic(
                     MosaicImageItem(
                         imagePath = images[0],
                         index = 0,
-                        isSelectionMode = isSelectionMode,
-                        isSelected = images[0] in selectedImages,
+                        enabled = enabled,
                         onImageClick = onImageClick,
-                        onImageLongClick = onImageLongClick,
                         modifier = Modifier
                             .weight(1.2f)
                             .fillMaxHeight()
@@ -146,10 +129,8 @@ fun ImageMosaic(
                         MosaicImageItem(
                             imagePath = images[1],
                             index = 1,
-                            isSelectionMode = isSelectionMode,
-                            isSelected = images[1] in selectedImages,
+                            enabled = enabled,
                             onImageClick = onImageClick,
-                            onImageLongClick = onImageLongClick,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
@@ -157,10 +138,8 @@ fun ImageMosaic(
                         MosaicImageItem(
                             imagePath = images[2],
                             index = 2,
-                            isSelectionMode = isSelectionMode,
-                            isSelected = images[2] in selectedImages,
+                            enabled = enabled,
                             onImageClick = onImageClick,
-                            onImageLongClick = onImageLongClick,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
@@ -180,10 +159,8 @@ fun ImageMosaic(
                         MosaicImageItem(
                             imagePath = images[0],
                             index = 0,
-                            isSelectionMode = isSelectionMode,
-                            isSelected = images[0] in selectedImages,
+                            enabled = enabled,
                             onImageClick = onImageClick,
-                            onImageLongClick = onImageLongClick,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
@@ -191,10 +168,8 @@ fun ImageMosaic(
                         MosaicImageItem(
                             imagePath = images[1],
                             index = 1,
-                            isSelectionMode = isSelectionMode,
-                            isSelected = images[1] in selectedImages,
+                            enabled = enabled,
                             onImageClick = onImageClick,
-                            onImageLongClick = onImageLongClick,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
@@ -207,10 +182,8 @@ fun ImageMosaic(
                         MosaicImageItem(
                             imagePath = images[2],
                             index = 2,
-                            isSelectionMode = isSelectionMode,
-                            isSelected = images[2] in selectedImages,
+                            enabled = enabled,
                             onImageClick = onImageClick,
-                            onImageLongClick = onImageLongClick,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
@@ -219,10 +192,8 @@ fun ImageMosaic(
                             imagePath = images[3],
                             index = 3,
                             overflowCount = overflowCount,
-                            isSelectionMode = isSelectionMode,
-                            isSelected = images[3] in selectedImages,
+                            enabled = enabled,
                             onImageClick = onImageClick,
-                            onImageLongClick = onImageLongClick,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
@@ -234,21 +205,17 @@ fun ImageMosaic(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MosaicImageItem(
     imagePath: String,
     index: Int,
     overflowCount: Int = 0,
-    isSelectionMode: Boolean,
-    isSelected: Boolean,
+    enabled: Boolean = true,
     onImageClick: (Int) -> Unit,
-    onImageLongClick: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = AppTheme.colors
     val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
@@ -278,25 +245,11 @@ private fun MosaicImageItem(
             }
             .clip(shape)
             .background(colors.surfaceVariant)
-            .border(
-                width = if (isSelected) 3.dp else 0.dp,
-                color = if (isSelected) colors.primary else Color.Transparent,
-                shape = shape
-            )
-            .combinedClickable(
+            .clickable(
+                enabled = enabled,
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = {
-                    if (isSelectionMode) {
-                        onImageLongClick(index)
-                    } else {
-                        onImageClick(index)
-                    }
-                },
-                onLongClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onImageLongClick(index)
-                }
+                onClick = { onImageClick(index) }
             )
     ) {
         AsyncImage(
@@ -329,7 +282,7 @@ private fun MosaicImageItem(
             }
         }
 
-        if (overflowCount > 0 && !isSelectionMode) {
+        if (overflowCount > 0) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -348,30 +301,6 @@ private fun MosaicImageItem(
                         modifier = Modifier.padding(horizontal = Spacing.SpaceMd, vertical = Spacing.SpaceX2s)
                     )
                 }
-            }
-        }
-
-        if (isSelected) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(colors.primary.copy(alpha = 0.25f))
-            )
-
-            Box(
-                modifier = Modifier
-                    .padding(Spacing.SpaceXs)
-                    .size(24.dp)
-                    .background(colors.primary, CircleShape)
-                    .align(Alignment.TopEnd),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Check,
-                    contentDescription = "Selected Image",
-                    tint = colors.onPrimary,
-                    modifier = Modifier.size(16.dp)
-                )
             }
         }
     }

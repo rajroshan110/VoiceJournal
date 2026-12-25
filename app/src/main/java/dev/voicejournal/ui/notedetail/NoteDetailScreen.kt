@@ -154,9 +154,12 @@ fun NoteDetailScreen(
     }
 
     // Show 5-second Undo Snackbar when removing an image or audio track under instant autosave
+    // Suppress while MediaViewerDialog is open so it renders inside the viewer instead of behind the Dialog window.
     val mediaUndoLabel = uiState.lastRemovedMediaUndoLabel
-    LaunchedEffect(mediaUndoLabel) {
-        if (!mediaUndoLabel.isNullOrBlank()) {
+    val mediaUndoId = uiState.lastRemovedMediaUndoId
+    val isMediaViewerOpen = selectedMediaViewerIndex != null
+    LaunchedEffect(mediaUndoLabel, mediaUndoId, isMediaViewerOpen) {
+        if (!isMediaViewerOpen && !mediaUndoLabel.isNullOrBlank()) {
             val result = snackbarHostState.showSnackbar(
                 message = mediaUndoLabel,
                 actionLabel = "Undo",
@@ -437,16 +440,10 @@ fun NoteDetailScreen(
             if (uiState.attachedImages.isNotEmpty()) {
                 ImageMosaic(
                     images = uiState.attachedImages,
-                    isSelectionMode = trackSelectionState.isSelectionMode,
-                    selectedImages = trackSelectionState.selectedImagePaths,
+                    enabled = !trackSelectionState.isSelectionMode,
                     onImageClick = { idx ->
-                        if (idx in uiState.attachedImages.indices) {
+                        if (!trackSelectionState.isSelectionMode && idx in uiState.attachedImages.indices) {
                             selectedMediaViewerIndex = idx
-                        }
-                    },
-                    onImageLongClick = { idx ->
-                        if (idx in uiState.attachedImages.indices) {
-                            viewModel.toggleImageSelectionMode(uiState.attachedImages[idx])
                         }
                     }
                 )
@@ -971,14 +968,14 @@ fun NoteDetailScreen(
         )
     }
 
-    // Delete Selected Items (Voice Tracks & Images) Confirmation Dialog
+    // Delete Selected Voice Tracks Confirmation Dialog
     if (showDeleteSelectedTracksDialog) {
         val count = trackSelectionState.totalSelectedCount
         AppAlertDialog(
             onDismissRequest = { showDeleteSelectedTracksDialog = false },
             title = {
                 Text(
-                    text = "Delete selected items?",
+                    text = if (count == 1) "Delete selected voice note?" else "Delete selected voice notes?",
                     color = colors.textPrimary,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
@@ -986,7 +983,11 @@ fun NoteDetailScreen(
             },
             text = {
                 Text(
-                    text = "Are you sure you want to delete the selected $count item(s)?",
+                    text = if (count == 1) {
+                        "Are you sure you want to delete the selected voice note?"
+                    } else {
+                        "Are you sure you want to delete the selected $count voice notes?"
+                    },
                     color = colors.textSecondary,
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -1131,6 +1132,10 @@ fun NoteDetailScreen(
                 ),
                 timeFormat = uiState.timeFormat,
                 supportsUndo = true,
+                undoLabel = uiState.lastRemovedMediaUndoLabel,
+                undoId = uiState.lastRemovedMediaUndoId,
+                onUndoDelete = { viewModel.undoLastMediaRemoval() },
+                onDismissUndo = { viewModel.clearMediaUndoBanner() },
                 onDismiss = { selectedMediaViewerIndex = null },
                 onDelete = { attachment ->
                     viewModel.deleteSingleImage(attachment.uri)

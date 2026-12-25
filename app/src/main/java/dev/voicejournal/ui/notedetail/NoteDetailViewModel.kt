@@ -70,10 +70,9 @@ import kotlin.math.roundToInt
 
 data class TrackSelectionState(
     val isSelectionMode: Boolean = false,
-    val selectedTrackIds: Set<String> = emptySet(),
-    val selectedImagePaths: Set<String> = emptySet()
+    val selectedTrackIds: Set<String> = emptySet()
 ) {
-    val totalSelectedCount: Int get() = selectedTrackIds.size + selectedImagePaths.size
+    val totalSelectedCount: Int get() = selectedTrackIds.size
 }
 
 enum class AutosaveStatus {
@@ -160,6 +159,7 @@ data class NoteDetailUiState(
     val autosaveStatus: AutosaveStatus = AutosaveStatus.IDLE,
     val lastAutosavedAtMs: Long? = null,
     val lastRemovedMediaUndoLabel: String? = null,
+    val lastRemovedMediaUndoId: Long = 0L,
     val errorTitle: String? = null,
     val errorMessage: String? = null
 ) {
@@ -738,29 +738,26 @@ class NoteDetailViewModel internal constructor(
         const val MAX_ATTACHED_IMAGES = 10
     }
 
-    // --- Multi-Item (Audio & Images) Selection & Deletion Methods ---
+    // --- Multi-Track Audio Selection & Deletion Methods ---
 
     fun toggleTrackSelection(trackId: String) {
         val currentTracks = _trackSelectionState.value.selectedTrackIds
-        val currentImages = _trackSelectionState.value.selectedImagePaths
         val newTracks = if (trackId in currentTracks) {
             currentTracks - trackId
         } else {
             currentTracks + trackId
         }
 
-        val hasSelectedItems = newTracks.isNotEmpty() || currentImages.isNotEmpty()
         _trackSelectionState.value = _trackSelectionState.value.copy(
-            isSelectionMode = hasSelectedItems,
+            isSelectionMode = newTracks.isNotEmpty(),
             selectedTrackIds = newTracks
         )
     }
 
     fun toggleTrackSelectionMode(trackId: String) {
         val current = _trackSelectionState.value
-        val totalCount = current.totalSelectedCount
-        if (current.isSelectionMode && current.selectedTrackIds.contains(trackId) && totalCount == 1) {
-            _trackSelectionState.value = TrackSelectionState(isSelectionMode = false, selectedTrackIds = emptySet(), selectedImagePaths = emptySet())
+        if (current.isSelectionMode && current.selectedTrackIds.contains(trackId) && current.totalSelectedCount == 1) {
+            _trackSelectionState.value = TrackSelectionState()
         } else {
             _trackSelectionState.value = _trackSelectionState.value.copy(
                 isSelectionMode = true,
@@ -769,37 +766,8 @@ class NoteDetailViewModel internal constructor(
         }
     }
 
-    fun toggleImageSelection(imagePath: String) {
-        val currentTracks = _trackSelectionState.value.selectedTrackIds
-        val currentImages = _trackSelectionState.value.selectedImagePaths
-        val newImages = if (imagePath in currentImages) {
-            currentImages - imagePath
-        } else {
-            currentImages + imagePath
-        }
-
-        val hasSelectedItems = currentTracks.isNotEmpty() || newImages.isNotEmpty()
-        _trackSelectionState.value = _trackSelectionState.value.copy(
-            isSelectionMode = hasSelectedItems,
-            selectedImagePaths = newImages
-        )
-    }
-
-    fun toggleImageSelectionMode(imagePath: String) {
-        val current = _trackSelectionState.value
-        val totalCount = current.totalSelectedCount
-        if (current.isSelectionMode && current.selectedImagePaths.contains(imagePath) && totalCount == 1) {
-            _trackSelectionState.value = TrackSelectionState(isSelectionMode = false, selectedTrackIds = emptySet(), selectedImagePaths = emptySet())
-        } else {
-            _trackSelectionState.value = _trackSelectionState.value.copy(
-                isSelectionMode = true,
-                selectedImagePaths = current.selectedImagePaths + imagePath
-            )
-        }
-    }
-
     fun clearTrackSelection() {
-        _trackSelectionState.value = TrackSelectionState(isSelectionMode = false, selectedTrackIds = emptySet(), selectedImagePaths = emptySet())
+        _trackSelectionState.value = TrackSelectionState()
     }
 
     fun deleteSelectedAudioTracks() {
@@ -808,8 +776,7 @@ class NoteDetailViewModel internal constructor(
 
     fun deleteSelectedItems() {
         val idsToDelete = _trackSelectionState.value.selectedTrackIds
-        val imagesToDelete = _trackSelectionState.value.selectedImagePaths
-        if (idsToDelete.isEmpty() && imagesToDelete.isEmpty()) return
+        if (idsToDelete.isEmpty()) return
 
         val tracksToDelete = _uiState.value.audioTracks.filter { it.id in idsToDelete }
         val remainingTracks = _uiState.value.audioTracks.filter { it.id !in idsToDelete }
@@ -820,34 +787,22 @@ class NoteDetailViewModel internal constructor(
         }
 
         // Defer physical deletion until screen exit so the user can Undo immediately
-        val currentImages = _uiState.value.attachedImages
-        val indexedRemovedImages = currentImages.mapIndexedNotNull { idx, path ->
-            if (path in imagesToDelete) idx to path else null
-        }
-        val remainingImages = currentImages.filter { it !in imagesToDelete }
-        val removedFiles = tracksToDelete.map { it.path } + imagesToDelete.toList()
-        deferredFileDeletions.addAll(removedFiles)
-        val undoLabel = when {
-            tracksToDelete.isNotEmpty() && imagesToDelete.isNotEmpty() -> "Removed ${tracksToDelete.size + imagesToDelete.size} items"
-            tracksToDelete.size == 1 -> "Voice note removed"
-            tracksToDelete.size > 1 -> "${tracksToDelete.size} voice notes removed"
-            imagesToDelete.size == 1 -> "Photo removed"
-            else -> "${imagesToDelete.size} photos removed"
-        }
+        deferredFileDeletions.addAll(tracksToDelete.map { it.path })
+        val undoLabel = if (tracksToDelete.size == 1) "Voice note removed" else "${tracksToDelete.size} voice notes removed"
         lastRemovedMedia = RemovedMediaUndo(
             tracks = tracksToDelete,
-            images = imagesToDelete.toList(),
-            indexedImages = indexedRemovedImages,
             label = undoLabel
         )
 
-        _uiState.value = _uiState.value.copy(
-            audioTracks = remainingTracks,
-            attachedImages = remainingImages,
-            playingTrackId = if (_uiState.value.playingTrackId in idsToDelete) null else _uiState.value.playingTrackId,
-            expandedTrackId = if (_uiState.value.expandedTrackId in idsToDelete) null else _uiState.value.expandedTrackId,
-            lastRemovedMediaUndoLabel = undoLabel
-        )
+        _uiState.update { state ->
+            state.copy(
+                audioTracks = remainingTracks,
+                playingTrackId = if (state.playingTrackId in idsToDelete) null else state.playingTrackId,
+                expandedTrackId = if (state.expandedTrackId in idsToDelete) null else state.expandedTrackId,
+                lastRemovedMediaUndoLabel = undoLabel,
+                lastRemovedMediaUndoId = state.lastRemovedMediaUndoId + 1L
+            )
+        }
         clearTrackSelection()
         updateUnsavedChangesState()
         flushAutosaveNow()
@@ -2020,7 +1975,8 @@ class NoteDetailViewModel internal constructor(
         _uiState.update { state ->
             state.copy(
                 attachedImages = state.attachedImages.filter { it != uriString },
-                lastRemovedMediaUndoLabel = "Photo removed"
+                lastRemovedMediaUndoLabel = "Photo removed",
+                lastRemovedMediaUndoId = state.lastRemovedMediaUndoId + 1L
             )
         }
         updateUnsavedChangesState()

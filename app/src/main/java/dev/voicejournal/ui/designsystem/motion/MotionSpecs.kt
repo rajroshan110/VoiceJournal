@@ -16,7 +16,8 @@ object MotionSpecs {
     // Duration Tiers (ms)
     const val DurationInstant: Int = 100
     const val DurationFast: Int = 200
-    const val DurationViewerExit: Int = 180
+    const val DurationViewerEnter: Int = 150
+    const val DurationViewerExit: Int = 140
     const val DurationStandard: Int = 300
     const val DurationExpressive: Int = 375
     const val DurationShimmer: Int = 1200
@@ -48,7 +49,7 @@ object MotionSpecs {
     fun <T> tweenFast() = tween<T>(durationMillis = DurationFast, easing = EasingStandard)
     fun <T> tweenStandard() = tween<T>(durationMillis = DurationStandard, easing = EasingStandard)
     fun <T> tweenExit() = tween<T>(durationMillis = DurationFast, easing = EasingExit)
-    fun <T> viewerEnter() = tween<T>(durationMillis = DurationFast, easing = EasingEnter)
+    fun <T> viewerEnter() = tween<T>(durationMillis = DurationViewerEnter, easing = EasingEnter)
     fun <T> viewerExit() = tween<T>(durationMillis = DurationViewerExit, easing = EasingExit)
     fun <T> viewerChromeToggle() = tween<T>(durationMillis = DurationFast, easing = EasingStandard)
 }

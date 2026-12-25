@@ -242,8 +242,11 @@ class NoteDetailImageProcessingTest {
         )
 
         // Delete middle item and undo -> must return to index 1, not appended to end
+        val initialUndoId = viewModel.uiState.value.lastRemovedMediaUndoId
         viewModel.deleteSingleImage(imgA.absolutePath)
         testDispatcher.scheduler.advanceUntilIdle()
+        val firstDeleteUndoId = viewModel.uiState.value.lastRemovedMediaUndoId
+        assertTrue(firstDeleteUndoId > initialUndoId)
         assertEquals(
             listOf(imgC.absolutePath, imgB.absolutePath),
             viewModel.uiState.value.attachedImages
@@ -255,5 +258,10 @@ class NoteDetailImageProcessingTest {
             listOf(imgC.absolutePath, imgA.absolutePath, imgB.absolutePath),
             viewModel.uiState.value.attachedImages
         )
+
+        // Consecutive delete increments undo id again so in-viewer timer resets reliably
+        viewModel.deleteSingleImage(imgB.absolutePath)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.lastRemovedMediaUndoId > firstDeleteUndoId)
     }
 }
