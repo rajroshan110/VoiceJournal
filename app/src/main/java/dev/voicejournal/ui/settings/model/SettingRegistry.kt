@@ -96,6 +96,15 @@ object SettingRegistry {
             keywords = listOf("markdown", "rich", "text", "editor", "formatting", "toolbar")
         ),
         SearchResultItem(
+            id = "daily_reminder",
+            title = "Daily Reminder",
+            subtitle = "Optional gentle notification at your chosen time and days to record a note",
+            parentCategory = "General Settings > Journaling & Editor",
+            targetPreferenceKey = "daily_reminder",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("reminder", "notification", "daily", "alarm", "schedule", "10am", "prompt", "nudge", "habit")
+        ),
+        SearchResultItem(
             id = "insight_date_range",
             title = "Insight Date Range Mode",
             subtitle = "Calculate dashboard metrics by Last 7/30 days or Current Calendar Month",
@@ -148,6 +157,15 @@ object SettingRegistry {
             targetPreferenceKey = "is_screen_privacy_enabled",
             targetSubScreen = SettingsSubScreen.PRIVACY_SECURITY,
             keywords = listOf("privacy", "screenshot", "flag_secure", "screen", "preview", "hide")
+        ),
+        SearchResultItem(
+            id = "is_internet_access_enabled",
+            title = "Internet Access",
+            subtitle = "Allow or block all network connections used for downloading transcription models",
+            parentCategory = "Privacy & Security > Network",
+            targetPreferenceKey = "is_internet_access_enabled",
+            targetSubScreen = SettingsSubScreen.PRIVACY_SECURITY,
+            keywords = listOf("internet", "network", "offline", "wifi", "data", "download", "airgap", "permission")
         ),
         SearchResultItem(
             id = "encrypt_backup",

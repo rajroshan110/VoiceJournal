@@ -66,4 +66,51 @@ class UndoRedoManagerTest {
         assertFalse(manager.canUndo)
         assertFalse(manager.canRedo)
     }
+
+    @Test
+    fun `unified undo and redo restores both title and body chronologically`() {
+        val manager = UndoRedoManager()
+        val body1 = RichTextDocument(text = "Line 1")
+        val body2 = RichTextDocument(text = "Line 1 updated")
+
+        manager.pushState(body1, TextRange(6), MutationKind.STRUCTURAL, title = "Old Title")
+        manager.pushState(body1, TextRange(6), MutationKind.STRUCTURAL, title = "New Title")
+
+        val undone1 = manager.undo(body2, TextRange(14), currentTitle = "New Title")
+        assertNotNull(undone1)
+        assertEquals("New Title", undone1!!.title)
+        assertEquals("Line 1", undone1.document.text)
+
+        val undone2 = manager.undo(undone1.document, undone1.selection, currentTitle = undone1.title)
+        assertNotNull(undone2)
+        assertEquals("Old Title", undone2!!.title)
+
+        val redone = manager.redo(undone2.document, undone2.selection, currentTitle = undone2.title)
+        assertNotNull(redone)
+        assertEquals("New Title", redone!!.title)
+    }
+
+    @Test
+    fun `typing batching groups edits inside 700ms and splits after pause`() {
+        var now = 1_000L
+        val manager = UndoRedoManager(batchWindowMs = 700L, clock = { now })
+
+        manager.pushState(RichTextDocument(text = ""), TextRange.Zero, MutationKind.TYPING)
+        now += 300L
+        manager.pushState(RichTextDocument(text = "a"), TextRange(1), MutationKind.TYPING)
+        assertEquals(1, manager.undoSize)
+
+        now += 800L
+        manager.pushState(RichTextDocument(text = "ab"), TextRange(2), MutationKind.TYPING)
+        assertEquals(2, manager.undoSize)
+    }
+
+    @Test
+    fun `history enforces maxHistorySize cap of 100`() {
+        val manager = UndoRedoManager(maxHistorySize = 100)
+        for (i in 0 until 125) {
+            manager.pushState(RichTextDocument(text = "step $i"), TextRange(5), MutationKind.STRUCTURAL)
+        }
+        assertEquals(100, manager.undoSize)
+    }
 }

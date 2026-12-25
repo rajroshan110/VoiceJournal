@@ -11,8 +11,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -21,7 +24,11 @@ import kotlin.math.sqrt
 
 sealed class RecordingState {
     object Idle : RecordingState()
-    data class Recording(val durationMs: Long, val amplitude: Float) : RecordingState()
+    data class Recording(
+        val durationMs: Long,
+        val amplitude: Float,
+        val isPaused: Boolean = false
+    ) : RecordingState()
     data class Stopped(val file: File, val durationMs: Long, val format: AudioFormat) : RecordingState()
     data class Error(val msg: String) : RecordingState()
 }
@@ -30,10 +37,18 @@ class AudioRecorderManager(private val context: Context) {
     private val _state = MutableStateFlow<RecordingState>(RecordingState.Idle)
     val state: StateFlow<RecordingState> = _state
 
+    private val _externalStopRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val externalStopRequests: SharedFlow<Unit> = _externalStopRequests.asSharedFlow()
+    val hasExternalStopListener: Boolean
+        get() = _externalStopRequests.subscriptionCount.value > 0
+
     private var audioRecord: AudioRecord? = null
     private var recordingJob: Job? = null
     private var outputFile: File? = null
     private var activeFormat: AudioFormat = AudioFormat.M4A_AAC_128KBPS
+
+    val currentOutputFile: File? get() = outputFile
+    val currentFormat: AudioFormat get() = activeFormat
 
     private var totalActiveDurationMs: Long = 0L
     private var segmentStartTimeMs: Long = 0L
@@ -46,7 +61,11 @@ class AudioRecorderManager(private val context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    fun startRecording(format: AudioFormat): File {
+    fun requestExternalStop() {
+        _externalStopRequests.tryEmit(Unit)
+    }
+
+    fun startRecording(format: AudioFormat, entryId: Long = -1L): File {
         synchronized(recordedAmplitudeLock) {
             recordedAmplitudes.clear()
         }
@@ -54,9 +73,11 @@ class AudioRecorderManager(private val context: Context) {
         totalActiveDurationMs = 0L
         isPaused = false
         isStopRequested.set(false)
-        val extension = if (format == AudioFormat.WAV_16KHZ) ".wav" else ".m4a"
-        val file = MediaStorageManager.generateRecordingFile(context, extension)
-        outputFile = file
+        // Always capture raw PCM WAV while active so a crash, RAM kill, or power-off
+        // leaves a repairable file on disk (converted atomically to M4A on stop if selected).
+        val wavFile = MediaStorageManager.generateRecordingFile(context, ".wav")
+        outputFile = wavFile
+        ActiveRecordingTracker.markActiveInProcess(wavFile.absolutePath)
 
         val minBufferSize = AudioRecord.getMinBufferSize(
             16000,
@@ -75,31 +96,27 @@ class AudioRecorderManager(private val context: Context) {
 
             if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
                 releaseAudioRecordSafely()
+                ActiveRecordingTracker.markActiveInProcess(null)
                 _state.value = RecordingState.Error("Failed to initialize AudioRecord")
-                return file
+                return wavFile
             }
 
             audioRecord?.startRecording()
             segmentStartTimeMs = System.currentTimeMillis()
+            AudioRecordingService.start(context, entryId)
 
             recordingJob = scope.launch {
                 val buffer = ByteArray(minBufferSize)
                 var wavWriter: WavFileWriter? = null
-                var m4aEncoder: M4aEncoder? = null
 
                 try {
-                    if (format == AudioFormat.WAV_16KHZ) {
-                        wavWriter = WavFileWriter().apply { start(file) }
-                    } else {
-                        m4aEncoder = M4aEncoder().apply { start(file) }
-                    }
+                    wavWriter = WavFileWriter().apply { start(wavFile) }
 
                     while (!isStopRequested.get()) {
                         val read = audioRecord?.read(buffer, 0, minBufferSize) ?: 0
                         if (read > 0) {
                             if (!isPaused) {
-                                wavWriter?.writePcmChunk(buffer, read)
-                                m4aEncoder?.encodePcmChunk(buffer, read)
+                                wavWriter.writePcmChunk(buffer, read)
 
                                 val activeSegment = if (segmentStartTimeMs > 0L) {
                                     (System.currentTimeMillis() - segmentStartTimeMs).coerceAtLeast(0L)
@@ -107,9 +124,9 @@ class AudioRecorderManager(private val context: Context) {
                                 val liveDur = totalActiveDurationMs + activeSegment
                                 val amplitude = calculateRms(buffer, read)
                                 recordAmplitudeSample(amplitude)
-                                _state.value = RecordingState.Recording(liveDur, amplitude)
+                                _state.value = RecordingState.Recording(liveDur, amplitude, isPaused = false)
                             } else {
-                                _state.value = RecordingState.Recording(totalActiveDurationMs, 0f)
+                                _state.value = RecordingState.Recording(totalActiveDurationMs, 0f, isPaused = true)
                             }
                         }
                     }
@@ -119,19 +136,22 @@ class AudioRecorderManager(private val context: Context) {
                 } finally {
                     withContext(NonCancellable) {
                         try { wavWriter?.finish() } catch (_: Exception) {}
-                        try { m4aEncoder?.finish() } catch (_: Exception) {}
                     }
                 }
             }
         } catch (e: SecurityException) {
             releaseAudioRecordSafely()
+            ActiveRecordingTracker.markActiveInProcess(null)
+            AudioRecordingService.stop(context)
             _state.value = RecordingState.Error("Permission denied: ${e.message}")
         } catch (e: Exception) {
             releaseAudioRecordSafely()
+            ActiveRecordingTracker.markActiveInProcess(null)
+            AudioRecordingService.stop(context)
             _state.value = RecordingState.Error(e.message ?: "Unknown error")
         }
 
-        return file
+        return wavFile
     }
 
     private fun releaseAudioRecordSafely() {
@@ -149,19 +169,22 @@ class AudioRecorderManager(private val context: Context) {
         }
     }
 
-    fun pauseRecording() {
+    fun pauseRecording(entryId: Long = -1L) {
         if (!isPaused && segmentStartTimeMs > 0L) {
             totalActiveDurationMs += (System.currentTimeMillis() - segmentStartTimeMs).coerceAtLeast(0L)
             segmentStartTimeMs = 0L
             isPaused = true
-            _state.value = RecordingState.Recording(totalActiveDurationMs, 0f)
+            _state.value = RecordingState.Recording(totalActiveDurationMs, 0f, isPaused = true)
+            AudioRecordingService.updatePaused(context, isPaused = true, entryId = entryId)
         }
     }
 
-    fun resumeRecording() {
+    fun resumeRecording(entryId: Long = -1L) {
         if (isPaused) {
             segmentStartTimeMs = System.currentTimeMillis()
             isPaused = false
+            _state.value = RecordingState.Recording(totalActiveDurationMs, 0f, isPaused = false)
+            AudioRecordingService.updatePaused(context, isPaused = false, entryId = entryId)
         }
     }
 
@@ -178,14 +201,43 @@ class AudioRecorderManager(private val context: Context) {
         } catch (_: Exception) {}
         recordingJob?.join()
         releaseAudioRecordSafely()
+        AudioRecordingService.stop(context)
 
-        val file = outputFile
-        if (file != null) {
-            _state.value = RecordingState.Stopped(file, totalActiveDurationMs, activeFormat)
+        val wavFile = outputFile
+        outputFile = null
+        ActiveRecordingTracker.markActiveInProcess(null)
+        val finalFile = if (wavFile != null && wavFile.exists() && wavFile.length() > 44L) {
+            if (activeFormat == AudioFormat.M4A_AAC_128KBPS) {
+                withContext(Dispatchers.IO) {
+                    val m4aFile = File(wavFile.parentFile, "${wavFile.nameWithoutExtension}.m4a")
+                    val converted = WavToM4aConverter.convert(wavFile, m4aFile)
+                    if (converted) {
+                        try { wavFile.delete() } catch (_: Exception) {}
+                        m4aFile
+                    } else {
+                        // Keep intact WAV as crash-safe fallback if M4A encoding fails
+                        AudioFileRepair.repairWavFile(wavFile)
+                        wavFile
+                    }
+                }
+            } else {
+                wavFile
+            }
+        } else {
+            wavFile
+        }
+
+        if (finalFile != null) {
+            val actualFormat = if (finalFile.extension.equals("m4a", ignoreCase = true)) {
+                AudioFormat.M4A_AAC_128KBPS
+            } else {
+                AudioFormat.WAV_16KHZ
+            }
+            _state.value = RecordingState.Stopped(finalFile, totalActiveDurationMs, actualFormat)
         } else {
             _state.value = RecordingState.Idle
         }
-        return file
+        return finalFile
     }
 
     suspend fun cancelRecording() {
@@ -196,7 +248,10 @@ class AudioRecorderManager(private val context: Context) {
         } catch (_: Exception) {}
         recordingJob?.join()
         releaseAudioRecordSafely()
+        AudioRecordingService.stop(context)
         outputFile?.delete()
+        outputFile = null
+        ActiveRecordingTracker.markActiveInProcess(null)
         synchronized(recordedAmplitudeLock) {
             recordedAmplitudes.clear()
         }

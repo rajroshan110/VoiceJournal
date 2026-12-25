@@ -15,6 +15,8 @@ import dev.voicejournal.data.backup.auto.AutoBackupNotifier
 import dev.voicejournal.data.backup.auto.AutoBackupScheduler
 import dev.voicejournal.data.backup.auto.AutoBackupSecretStore
 import dev.voicejournal.data.backup.auto.AutoBackupStatus
+import dev.voicejournal.reminder.ReminderConfig
+import dev.voicejournal.reminder.ReminderScheduler
 import dev.voicejournal.data.backup.crypto.BackupCrypto
 import dev.voicejournal.data.backup.v1.dto.BackupErrorType
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
@@ -79,8 +81,12 @@ data class SettingsUiState(
     val appLockTimeout: AppLockTimeout = AppLockTimeout.IMMEDIATELY,
     val hasCustomPin: Boolean = false,
     val isScreenPrivacyEnabled: Boolean = false,
+    val isInternetAccessEnabled: Boolean = true,
+    val pendingInternetDownloadSpec: SttModelSpec? = null,
+    val pendingInternetDownloadIndicVariant: IndicConformerVariant? = null,
     val isEncryptBackupEnabled: Boolean = false,
     val autoBackupConfig: AutoBackupConfig = AutoBackupConfig(),
+    val reminderConfig: ReminderConfig = ReminderConfig(),
     val isAutoBackupRunning: Boolean = false,
     val isAutoBackupFolderAccessible: Boolean = false,
     val showAutoBackupPasswordDialog: Boolean = false,
@@ -121,7 +127,8 @@ class SettingsViewModel @Inject constructor(
     private val autoBackupSecretStore: AutoBackupSecretStore,
     private val autoBackupFolderStorage: AutoBackupFolderStorage,
     private val autoBackupScheduler: AutoBackupScheduler,
-    private val autoBackupNotifier: AutoBackupNotifier
+    private val autoBackupNotifier: AutoBackupNotifier,
+    private val reminderScheduler: ReminderScheduler
 ) : ViewModel() {
 
     @Volatile
@@ -199,6 +206,11 @@ class SettingsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            userPreferencesManager.isInternetAccessEnabled.collect { enabled ->
+                _uiState.update { it.copy(isInternetAccessEnabled = enabled) }
+            }
+        }
+        viewModelScope.launch {
             userPreferencesManager.isEncryptBackupEnabled.collect { enabled ->
                 _uiState.update { it.copy(isEncryptBackupEnabled = enabled) }
             }
@@ -219,6 +231,11 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             autoBackupScheduler.observeIsRunning().collect { running ->
                 _uiState.update { it.copy(isAutoBackupRunning = running) }
+            }
+        }
+        viewModelScope.launch {
+            userPreferencesManager.reminderConfig.collect { config ->
+                _uiState.update { it.copy(reminderConfig = config) }
             }
         }
         viewModelScope.launch {
@@ -886,7 +903,62 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setInternetAccessEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            if (!enabled) {
+                downloadCancelledByUser = true
+                speechModelManager.cancelDownload()
+                _uiState.update {
+                    it.copy(
+                        downloadingModelSpec = null,
+                        downloadingIndicVariant = null,
+                        downloadProgress = null,
+                        sttModelDownloadState = if (it.isModelDownloaded) ModelDownloadState.Downloaded else ModelDownloadState.Idle
+                    )
+                }
+            }
+            userPreferencesManager.setInternetAccessEnabled(enabled)
+        }
+    }
+
+    fun dismissInternetRequiredPrompt() {
+        _uiState.update {
+            it.copy(
+                pendingInternetDownloadSpec = null,
+                pendingInternetDownloadIndicVariant = null
+            )
+        }
+    }
+
+    fun enableInternetAndResumeDownload() {
+        val spec = _uiState.value.pendingInternetDownloadSpec
+        val indicVariant = _uiState.value.pendingInternetDownloadIndicVariant
+        _uiState.update {
+            it.copy(
+                pendingInternetDownloadSpec = null,
+                pendingInternetDownloadIndicVariant = null,
+                isInternetAccessEnabled = true
+            )
+        }
+        viewModelScope.launch {
+            userPreferencesManager.setInternetAccessEnabled(true)
+            when {
+                indicVariant != null -> downloadIndicVariant(indicVariant)
+                spec != null -> downloadSttModel(spec)
+            }
+        }
+    }
+
     fun downloadIndicVariant(variant: IndicConformerVariant) {
+        if (!_uiState.value.isInternetAccessEnabled) {
+            _uiState.update {
+                it.copy(
+                    pendingInternetDownloadSpec = SttModelSpec.INDIC_CONFORMER,
+                    pendingInternetDownloadIndicVariant = variant
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             downloadCancelledByUser = false
             _uiState.update {
@@ -971,6 +1043,15 @@ class SettingsViewModel @Inject constructor(
     fun downloadSttModel(spec: SttModelSpec = _uiState.value.selectedModelSpec) {
         if (spec == SttModelSpec.INDIC_CONFORMER) {
             downloadIndicVariant(_uiState.value.selectedIndicVariant)
+            return
+        }
+        if (!_uiState.value.isInternetAccessEnabled) {
+            _uiState.update {
+                it.copy(
+                    pendingInternetDownloadSpec = spec,
+                    pendingInternetDownloadIndicVariant = null
+                )
+            }
             return
         }
         viewModelScope.launch {
@@ -1283,6 +1364,51 @@ class SettingsViewModel @Inject constructor(
                     }
                 }
             }
+        }
+    }
+
+    fun setReminderEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesManager.setReminderEnabled(enabled)
+            val updated = _uiState.value.reminderConfig.copy(enabled = enabled)
+            if (enabled) {
+                reminderScheduler.scheduleNext(updated)
+            } else {
+                reminderScheduler.cancel()
+            }
+        }
+    }
+
+    fun setReminderTime(hour: Int, minute: Int) {
+        viewModelScope.launch {
+            userPreferencesManager.setReminderTime(hour, minute)
+            val updated = _uiState.value.reminderConfig.copy(hour = hour, minute = minute)
+            if (updated.enabled) {
+                reminderScheduler.scheduleNext(updated)
+            }
+        }
+    }
+
+    fun toggleReminderDay(dayOfWeek: Int) {
+        val current = _uiState.value.reminderConfig.activeDays
+        val next = if (dayOfWeek in current) {
+            if (current.size <= 1) return // Keep at least one day active
+            current - dayOfWeek
+        } else {
+            current + dayOfWeek
+        }
+        viewModelScope.launch {
+            userPreferencesManager.setReminderDays(next)
+            val updated = _uiState.value.reminderConfig.copy(daysOfWeek = next)
+            if (updated.enabled) {
+                reminderScheduler.scheduleNext(updated)
+            }
+        }
+    }
+
+    fun setReminderSmartSkip(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesManager.setReminderSmartSkip(enabled)
         }
     }
 

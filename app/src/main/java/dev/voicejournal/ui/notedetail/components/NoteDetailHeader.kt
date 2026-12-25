@@ -17,10 +17,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
+import dev.voicejournal.ui.components.getDraftIcon
+import dev.voicejournal.ui.notedetail.AutosaveStatus
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -108,6 +111,60 @@ private val ArchiveIcon: ImageVector by lazy {
     }.build()
 }
 
+private val UndoIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Rounded.Undo",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            fill = SolidColor(Color.Black),
+            pathFillType = PathFillType.NonZero
+        ) {
+            moveTo(12.5f, 8f)
+            curveTo(9.85f, 8f, 7.45f, 8.99f, 5.6f, 10.6f)
+            lineTo(2f, 7f)
+            verticalLineTo(16f)
+            horizontalLineTo(11f)
+            lineTo(7.38f, 12.38f)
+            curveTo(8.77f, 11.22f, 10.54f, 10.5f, 12.5f, 10.5f)
+            curveTo(16.04f, 10.5f, 19.05f, 12.81f, 20.1f, 16f)
+            lineTo(22.47f, 15.22f)
+            curveTo(21.08f, 11.03f, 17.15f, 8f, 12.5f, 8f)
+            close()
+        }
+    }.build()
+}
+
+private val RedoIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Rounded.Redo",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            fill = SolidColor(Color.Black),
+            pathFillType = PathFillType.NonZero
+        ) {
+            moveTo(18.4f, 10.6f)
+            curveTo(16.55f, 8.99f, 14.15f, 8f, 11.5f, 8f)
+            curveTo(6.85f, 8f, 2.92f, 11.03f, 1.54f, 15.22f)
+            lineTo(3.9f, 16f)
+            curveTo(4.95f, 12.81f, 7.95f, 10.5f, 11.5f, 10.5f)
+            curveTo(13.45f, 10.5f, 15.23f, 11.22f, 16.62f, 12.38f)
+            lineTo(13f, 16f)
+            horizontalLineTo(22f)
+            verticalLineTo(7f)
+            lineTo(18.4f, 10.6f)
+            close()
+        }
+    }.build()
+}
+
 val EMOTION_EMOJIS = listOf(
     "😊" to "Happy",
     "😌" to "Peaceful",
@@ -121,18 +178,24 @@ fun NoteDetailHeader(
     onClose: () -> Unit,
     onMoodSelect: (String) -> Unit,
     currentMood: String,
-    onSave: () -> Unit,
     onAddPhoto: () -> Unit,
     createdAt: Long = 0L,
     updatedAt: Long = 0L,
+    canUndo: Boolean = false,
+    canRedo: Boolean = false,
+    onUndo: () -> Unit = {},
+    onRedo: () -> Unit = {},
+    isDraft: Boolean = false,
+    isArchived: Boolean = false,
+    autosaveStatus: AutosaveStatus = AutosaveStatus.IDLE,
+    onToggleDraft: (() -> Unit)? = null,
+    onArchiveClick: (() -> Unit)? = null,
     onShareNote: (() -> Unit)? = null,
     onDeleteNote: (() -> Unit)? = null,
     isSelectionMode: Boolean = false,
     selectedCount: Int = 0,
-    showSaveButton: Boolean = false,
     onClearSelection: () -> Unit = {},
     onDeleteSelectedTracks: () -> Unit = {},
-    onArchiveClick: () -> Unit = {},
     timeFormat: TimeFormat = TimeFormat.SYSTEM_DEFAULT,
     isMoodEnabled: Boolean = true
 ) {
@@ -222,7 +285,7 @@ fun NoteDetailHeader(
                 .padding(horizontal = Spacing.SpaceMd, vertical = Spacing.SpaceXs),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left Cluster: Close (X) + Mood Selector + Archive + Add Attachment (+)
+            // Left Cluster: Close (X) + Mood Selector + Add Attachment (+)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (windowInfo.isNarrowPhone) Spacing.SpaceX3s else Spacing.SpaceX2s)
@@ -272,19 +335,6 @@ fun NoteDetailHeader(
                     }
                 }
 
-                // Minimalist Archive Button (Circle Archive)
-                AppCircleIconButton(
-                    onClick = onArchiveClick,
-                    visualSize = actionVisualSize,
-                    contentDescription = "Archive Note"
-                ) {
-                    Icon(
-                        imageVector = ArchiveIcon,
-                        contentDescription = null,
-                        modifier = Modifier.size(IconSize.IconMd)
-                    )
-                }
-
                 // Minimalist Attachment Button (Circle +)
                 AppCircleIconButton(
                     onClick = onAddPhoto,
@@ -302,29 +352,35 @@ fun NoteDetailHeader(
             // Flexible separator pinning Left Cluster to start and Right Cluster to end
             Spacer(modifier = Modifier.weight(1f))
 
-            // Right Cluster: Save + Options (⋮)
+            // Right Cluster: Undo + Redo + Options (⋮)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)
+                horizontalArrangement = Arrangement.spacedBy(if (windowInfo.isNarrowPhone) Spacing.SpaceX3s else Spacing.SpaceX2s)
             ) {
-                // Save Pill Button (Pure alpha fade in / fade out)
-                AnimatedVisibility(
-                    visible = showSaveButton,
-                    enter = fadeIn(animationSpec = tween(durationMillis = 200)),
-                    exit = fadeOut(animationSpec = tween(durationMillis = 200))
+                AppCircleIconButton(
+                    onClick = { if (canUndo) onUndo() },
+                    visualSize = actionVisualSize,
+                    contentColor = if (canUndo) colors.textPrimary else colors.textSecondary.copy(alpha = 0.35f),
+                    contentDescription = "Undo"
                 ) {
-                    AppCompactPillButton(
-                        onClick = onSave,
-                        modifier = Modifier.heightIn(min = 36.dp),
-                        contentPadding = PaddingValues(horizontal = Spacing.SpaceMd, vertical = Spacing.SpaceX2s)
-                    ) {
-                        Text(
-                            text = "Save",
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                    Icon(
+                        imageVector = UndoIcon,
+                        contentDescription = null,
+                        modifier = Modifier.size(IconSize.IconMd)
+                    )
+                }
+
+                AppCircleIconButton(
+                    onClick = { if (canRedo) onRedo() },
+                    visualSize = actionVisualSize,
+                    contentColor = if (canRedo) colors.textPrimary else colors.textSecondary.copy(alpha = 0.35f),
+                    contentDescription = "Redo"
+                ) {
+                    Icon(
+                        imageVector = RedoIcon,
+                        contentDescription = null,
+                        modifier = Modifier.size(IconSize.IconMd)
+                    )
                 }
 
                 // Minimalist 3-Dot Options Button (Circle ⋮) with smooth animated popup
@@ -411,13 +467,87 @@ fun NoteDetailHeader(
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     color = colors.textPrimary
                                                 )
+                                                Spacer(modifier = Modifier.height(Spacing.SpaceX2s))
+                                                val statusText = when (autosaveStatus) {
+                                                    AutosaveStatus.SAVING -> "Saving…"
+                                                    AutosaveStatus.SAVED -> if (isDraft) "Draft · Auto-saved" else "All changes saved"
+                                                    AutosaveStatus.ERROR -> "Auto-save failed"
+                                                    AutosaveStatus.IDLE -> if (isDraft) "Draft" else "Auto-save ready"
+                                                }
+                                                val statusColor = when (autosaveStatus) {
+                                                    AutosaveStatus.ERROR -> MaterialTheme.colorScheme.error
+                                                    AutosaveStatus.SAVED -> colors.primary
+                                                    else -> colors.textSecondary
+                                                }
+                                                Text(
+                                                    text = statusText,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = statusColor
+                                                )
                                             }
 
-                                            if (onShareNote != null || onDeleteNote != null) {
+                                            if (onToggleDraft != null || onArchiveClick != null || onShareNote != null || onDeleteNote != null) {
                                                 HorizontalDivider(
                                                     color = colors.divider.copy(alpha = 0.5f),
                                                     modifier = Modifier.padding(vertical = Spacing.SpaceX2s)
                                                 )
+                                            }
+                                            if (onToggleDraft != null) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .defaultMinSize(minHeight = ComponentDimens.DropdownItemMinHeight)
+                                                        .clip(RoundedCornerShape(Radius.RadiusSm))
+                                                        .clickable {
+                                                            moreMenuExpanded = false
+                                                            onToggleDraft()
+                                                        }
+                                                        .padding(horizontal = Spacing.SpaceLg, vertical = Spacing.SpaceXs),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceMd)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isDraft) Icons.Default.Check else getDraftIcon(colors.textPrimary),
+                                                        contentDescription = if (isDraft) "Publish to Journal" else "Move to Drafts",
+                                                        tint = if (isDraft) colors.primary else colors.textPrimary,
+                                                        modifier = Modifier.size(IconSize.IconSm)
+                                                    )
+                                                    Text(
+                                                        text = if (isDraft) "Publish to Journal" else "Move to Drafts",
+                                                        color = if (isDraft) colors.primary else colors.textPrimary,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
+                                            }
+                                            if (onArchiveClick != null && !isDraft) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .defaultMinSize(minHeight = ComponentDimens.DropdownItemMinHeight)
+                                                        .clip(RoundedCornerShape(Radius.RadiusSm))
+                                                        .clickable {
+                                                            moreMenuExpanded = false
+                                                            onArchiveClick()
+                                                        }
+                                                        .padding(horizontal = Spacing.SpaceLg, vertical = Spacing.SpaceXs),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceMd)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = ArchiveIcon,
+                                                        contentDescription = if (isArchived) "Unarchive Note" else "Archive Note",
+                                                        tint = colors.textPrimary,
+                                                        modifier = Modifier.size(IconSize.IconSm)
+                                                    )
+                                                    Text(
+                                                        text = if (isArchived) "Unarchive Note" else "Archive Note",
+                                                        color = colors.textPrimary,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
                                             }
                                             if (onShareNote != null) {
                                                 Row(

@@ -239,4 +239,60 @@ class RichTextStateTest {
         assertEquals(6, link?.start)
         assertEquals(20, link?.end) // 6 + "my new website".length (14) = 20
     }
+
+    @Test
+    fun `IME replacement adjusts trailing spans accurately`() {
+        val state = RichTextState(
+            initialDocument = RichTextDocument(
+                text = "teh world",
+                spans = listOf(SpanRange(SpanType.Bold, 4, 9)) // "world"
+            ),
+            initialSelection = TextRange(3)
+        )
+
+        // Autocorrect "teh" -> "the" (same length, replace in place)
+        state.onTextFieldValueChange(TextFieldValue(text = "the world", selection = TextRange(3)))
+        assertEquals("the world", state.document.text)
+        assertEquals(4, state.document.spans.first().start)
+        assertEquals(9, state.document.spans.first().end)
+
+        // Replace "the" -> "hello" (+2 chars delta before bold span)
+        state.onTextFieldValueChange(TextFieldValue(text = "hello world", selection = TextRange(5)))
+        assertEquals(6, state.document.spans.first().start)
+        assertEquals(11, state.document.spans.first().end)
+    }
+
+    @Test
+    fun `mid-text newline creates a separate undo boundary`() {
+        val state = RichTextState(
+            initialDocument = RichTextDocument(text = "HelloWorld"),
+            initialSelection = TextRange(5)
+        )
+
+        state.onTextFieldValueChange(TextFieldValue(text = "Hello\nWorld", selection = TextRange(6)))
+        state.onTextFieldValueChange(TextFieldValue(text = "Hello\n!World", selection = TextRange(7)))
+
+        assertEquals("Hello\n!World", state.document.text)
+        state.undo()
+        assertEquals("Hello\nWorld", state.document.text)
+        state.undo()
+        assertEquals("HelloWorld", state.document.text)
+    }
+
+    @Test
+    fun `title changes participate in unified undo and redo`() {
+        val state = RichTextState()
+        state.setTitleInternal("Initial")
+        state.onTitleChange("Updated Title")
+        assertTrue(state.canUndo)
+        assertEquals("Updated Title", state.titleText)
+
+        val undone = state.undo()
+        org.junit.Assert.assertNotNull(undone)
+        assertEquals("Initial", state.titleText)
+        assertTrue(state.canRedo)
+
+        state.redo()
+        assertEquals("Updated Title", state.titleText)
+    }
 }

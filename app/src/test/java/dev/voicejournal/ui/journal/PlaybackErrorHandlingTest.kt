@@ -56,6 +56,7 @@ class PlaybackErrorHandlingTest {
             every { timeFormat } returns flowOf(TimeFormat.SYSTEM_DEFAULT)
             every { isMarkdownEnabled } returns flowOf(false)
             every { isSpeechToTextEnabled } returns flowOf(true)
+            every { isInternetAccessEnabled } returns flowOf(true)
             every { journalFeedStyle } returns flowOf(JournalFeedStyle.EDITORIAL)
             every { isFolderEnabledState } returns MutableStateFlow(true)
             every { isTopicsEnabledState } returns MutableStateFlow(true)
@@ -80,6 +81,7 @@ class PlaybackErrorHandlingTest {
     ): NoteDetailViewModel {
         val recorderManager = mockk<AudioRecorderManager>(relaxed = true) {
             every { state } returns MutableStateFlow(RecordingState.Idle)
+            every { externalStopRequests } returns kotlinx.coroutines.flow.MutableSharedFlow()
         }
         val sttEngine = mockk<SpeechToTextEngine>(relaxed = true) {
             every { selectedModel } returns MutableStateFlow(SttModelSpec.PARAKEET_ULTRA)

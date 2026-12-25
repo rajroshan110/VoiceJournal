@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -153,6 +154,13 @@ class HybridSpeechToTextEngine private constructor(
 
     init {
         engineScope.launch {
+            userPreferencesManager.isInternetAccessEnabled.collect { allowed ->
+                if (!allowed) {
+                    cancelDownload()
+                }
+            }
+        }
+        engineScope.launch {
             userPreferencesManager.sttModel.collect { prefId ->
                 val resolved = SttModelSpec.fromId(prefId) ?: computeDefaultModel()
                 _selectedModel.value = resolved
@@ -194,12 +202,15 @@ class HybridSpeechToTextEngine private constructor(
         indicConformerEngine.isIndicVariantDownloadedSync(variant)
 
     override suspend fun ensureModelDownloaded(spec: SttModelSpec?): Boolean {
+        if (!userPreferencesManager.isInternetAccessEnabled.first()) return false
         val targetSpec = spec ?: _selectedModel.value
         return engineFor(targetSpec).ensureModelDownloaded(targetSpec)
     }
 
-    override suspend fun ensureIndicVariantDownloaded(variant: IndicConformerVariant): Boolean =
-        indicConformerEngine.ensureIndicVariantDownloaded(variant)
+    override suspend fun ensureIndicVariantDownloaded(variant: IndicConformerVariant): Boolean {
+        if (!userPreferencesManager.isInternetAccessEnabled.first()) return false
+        return indicConformerEngine.ensureIndicVariantDownloaded(variant)
+    }
 
     override fun cancelDownload() {
         parakeetEngine.cancelDownload()

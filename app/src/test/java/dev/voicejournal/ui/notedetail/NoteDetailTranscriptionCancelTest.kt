@@ -92,6 +92,7 @@ class NoteDetailTranscriptionCancelTest {
         every { prefs.isMoodEnabledState } returns MutableStateFlow(true)
         every { prefs.isMarkdownEnabled } returns flowOf(false)
         every { prefs.isSpeechToTextEnabled } returns flowOf(true)
+        every { prefs.isInternetAccessEnabled } returns flowOf(true)
         every { prefs.isFolderEnabled } returns flowOf(true)
         every { prefs.isTopicsEnabled } returns flowOf(true)
         every { prefs.isPeopleEnabled } returns flowOf(true)
@@ -99,6 +100,7 @@ class NoteDetailTranscriptionCancelTest {
 
         val audioRecorderManager = mockk<AudioRecorderManager>(relaxed = true)
         every { audioRecorderManager.state } returns MutableStateFlow(RecordingState.Idle)
+        every { audioRecorderManager.externalStopRequests } returns kotlinx.coroutines.flow.MutableSharedFlow()
 
         val audioPlayerManager = mockk<AudioPlayerManager>(relaxed = true)
         every { audioPlayerManager.playbackState } returns MutableStateFlow(PlayerState.Idle)

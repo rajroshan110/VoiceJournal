@@ -24,9 +24,12 @@ import kotlinx.coroutines.withContext
 import androidx.room.withTransaction
 import dev.voicejournal.data.local.db.AppDatabase
 import dev.voicejournal.data.storage.MediaStorageManager
+import dev.voicejournal.audio.ActiveRecordingTracker
 import dev.voicejournal.audio.AudioFileRepair
+import dev.voicejournal.audio.AudioWaveformExtractor
 import dev.voicejournal.data.mapper.toAudioTracks
 import dev.voicejournal.data.mapper.toTracksJson
+import dev.voicejournal.domain.model.AudioTrack
 import java.io.File
 import javax.inject.Inject
 
@@ -413,6 +416,9 @@ class JournalRepositoryImpl @Inject constructor(
         // 1. Repair WAV file headers with corrupt/zero sizes
         AudioFileRepair.forceRepair(context)
 
+        // 1b. Recover any voice recording interrupted by a crash, RAM kill, or power-off
+        recoverInterruptedRecording()
+
         val oneHourAgo = System.currentTimeMillis() - 3600_000L
 
         // 2. Clean up stale transcribe cache files (> 1 hour old)
@@ -583,6 +589,105 @@ class JournalRepositoryImpl @Inject constructor(
 
         if (changed) {
             journalEntryDao.updateEntry(entity.copy(audioTracksJson = updatedTracks.toTracksJson()))
+        }
+    }
+
+    private suspend fun recoverInterruptedRecording() {
+        val marker = ActiveRecordingTracker.read(context) ?: return
+        if (ActiveRecordingTracker.isCurrentlyRecordingInProcess(marker.wavFilePath)) {
+            return
+        }
+        try {
+            val wavFile = File(marker.wavFilePath)
+            if (!wavFile.exists() || wavFile.length() <= 44L) {
+                return
+            }
+
+            if (wavFile.extension.equals("wav", ignoreCase = true)) {
+                AudioFileRepair.repairWavFile(wavFile)
+            }
+
+            val existingRow = (if (marker.entryId > 0L) journalEntryDao.getEntryByIdSync(marker.entryId) else null)
+                ?: marker.entryUuid.takeIf { it.isNotBlank() }?.let { journalEntryDao.getEntryByUuidSync(it) }
+
+            val alreadyAttached = existingRow?.let { row ->
+                val tracks = row.entry.audioTracksJson.toAudioTracks()
+                row.entry.audioPath == wavFile.absolutePath ||
+                    tracks.any { it.path == wavFile.absolutePath || (it.path.isNotBlank() && File(it.path).name == wavFile.name) }
+            } ?: false
+
+            if (alreadyAttached) {
+                return
+            }
+
+            val durationMs = extractAudioDuration(wavFile).coerceAtLeast(1000L)
+            val amps = try {
+                AudioWaveformExtractor.extract(wavFile.absolutePath)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val recoveredTrack = AudioTrack(
+                path = wavFile.absolutePath,
+                durationMs = durationMs,
+                rawWaveformAmplitudes = amps
+            )
+
+            val recoveredFormat = if (wavFile.extension.equals("m4a", ignoreCase = true)) {
+                AudioFormat.M4A_AAC_128KBPS
+            } else {
+                AudioFormat.WAV_16KHZ
+            }
+
+            if (existingRow != null) {
+                val entry = existingRow.entry
+                val currentTracks = entry.audioTracksJson.toAudioTracks().ifEmpty {
+                    if (entry.audioPath.isNotBlank()) {
+                        listOf(
+                            AudioTrack(
+                                id = "legacy_${entry.id}",
+                                path = entry.audioPath,
+                                durationMs = entry.duration,
+                                transcript = entry.transcript,
+                                transcriptCreatedAt = entry.transcriptCreatedAt,
+                                transcriptModel = entry.transcriptModel,
+                                transcriptLanguage = entry.transcriptLanguage,
+                                transcriptVersion = entry.transcriptVersion
+                            )
+                        )
+                    } else emptyList()
+                }
+                if (currentTracks.size < 3) {
+                    val updatedTracks = (currentTracks + recoveredTrack).take(3)
+                    val primary = updatedTracks.first()
+                    journalEntryDao.updateEntry(
+                        entry.copy(
+                            audioPath = primary.path,
+                            audioFormat = recoveredFormat.name,
+                            duration = primary.durationMs,
+                            audioTracksJson = updatedTracks.toTracksJson(),
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    )
+                }
+            } else {
+                // Parent note vanished or wasn't persisted yet: save recovered audio as a Draft
+                val newEntry = JournalEntry(
+                    uuid = marker.entryUuid.ifBlank { java.util.UUID.randomUUID().toString() },
+                    createdAt = marker.startedAtMs,
+                    updatedAt = System.currentTimeMillis(),
+                    title = null,
+                    audioPath = recoveredTrack.path,
+                    audioFormat = recoveredFormat,
+                    duration = recoveredTrack.durationMs,
+                    audioTracks = listOf(recoveredTrack),
+                    isDraft = true
+                )
+                saveEntry(newEntry)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to recover interrupted recording: ${e.javaClass.simpleName}")
+        } finally {
+            ActiveRecordingTracker.clear(context)
         }
     }
 

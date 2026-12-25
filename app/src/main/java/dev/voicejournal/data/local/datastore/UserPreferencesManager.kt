@@ -90,6 +90,7 @@ class UserPreferencesManager @Inject constructor(
         val APP_LOCK_TIMEOUT = stringPreferencesKey("app_lock_timeout")
         val CUSTOM_PIN_ENCRYPTED = stringPreferencesKey("custom_pin_encrypted")
         val IS_SCREEN_PRIVACY_ENABLED = booleanPreferencesKey("is_screen_privacy_enabled")
+        val IS_INTERNET_ACCESS_ENABLED = booleanPreferencesKey("is_internet_access_enabled")
         val ENCRYPT_BACKUP_ENABLED = booleanPreferencesKey("encrypt_backup_enabled")
         val IS_SPEECH_TO_TEXT_ENABLED = booleanPreferencesKey("is_speech_to_text_enabled")
         val IS_FOLDER_ENABLED = booleanPreferencesKey("is_folder_enabled")
@@ -118,6 +119,13 @@ class UserPreferencesManager @Inject constructor(
         val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
         val AUTO_BACKUP_TREE_URI = stringPreferencesKey("auto_backup_tree_uri")
         val AUTO_BACKUP_FOLDER_LABEL = stringPreferencesKey("auto_backup_folder_label")
+
+        // Daily Journal Reminder (device-local only; off by default)
+        val REMINDER_ENABLED = booleanPreferencesKey("reminder_enabled")
+        val REMINDER_HOUR = intPreferencesKey("reminder_hour")
+        val REMINDER_MINUTE = intPreferencesKey("reminder_minute")
+        val REMINDER_DAYS_CSV = stringPreferencesKey("reminder_days_csv")
+        val REMINDER_SMART_SKIP = booleanPreferencesKey("reminder_smart_skip")
         val AUTO_BACKUP_PASSPHRASE_ENCRYPTED = stringPreferencesKey("auto_backup_passphrase_encrypted")
         val AUTO_BACKUP_LAST_RUN_AT = longPreferencesKey("auto_backup_last_run_at")
         val AUTO_BACKUP_LAST_SUCCESS_AT = longPreferencesKey("auto_backup_last_success_at")
@@ -781,6 +789,51 @@ class UserPreferencesManager @Inject constructor(
             prefs[NAV_BAR_HEIGHT_PERCENT] = NavigationBarConfig.DEFAULT_HEIGHT_PERCENT
             prefs[NAV_BAR_MAX_WIDTH_PERCENT] = NavigationBarConfig.DEFAULT_MAX_WIDTH_PERCENT
             prefs[NAV_BAR_BUTTON_SPACING_DP] = NavigationBarConfig.DEFAULT_BUTTON_SPACING_DP
+        }
+    }
+
+    val isInternetAccessEnabled: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[IS_INTERNET_ACCESS_ENABLED] ?: true
+    }
+
+    suspend fun setInternetAccessEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[IS_INTERNET_ACCESS_ENABLED] = enabled
+        }
+    }
+
+    val reminderConfig: Flow<dev.voicejournal.reminder.ReminderConfig> = dataStore.data.map { prefs ->
+        dev.voicejournal.reminder.ReminderConfig(
+            enabled = prefs[REMINDER_ENABLED] ?: false,
+            hour = (prefs[REMINDER_HOUR] ?: dev.voicejournal.reminder.ReminderConfig.DEFAULT_HOUR).coerceIn(0, 23),
+            minute = (prefs[REMINDER_MINUTE] ?: dev.voicejournal.reminder.ReminderConfig.DEFAULT_MINUTE).coerceIn(0, 59),
+            daysOfWeek = dev.voicejournal.reminder.ReminderConfig.parseDaysCsv(prefs[REMINDER_DAYS_CSV]),
+            smartSkipIfJournaledToday = prefs[REMINDER_SMART_SKIP] ?: true
+        )
+    }
+
+    suspend fun setReminderEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[REMINDER_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setReminderTime(hour: Int, minute: Int) {
+        dataStore.edit { prefs ->
+            prefs[REMINDER_HOUR] = hour.coerceIn(0, 23)
+            prefs[REMINDER_MINUTE] = minute.coerceIn(0, 59)
+        }
+    }
+
+    suspend fun setReminderDays(days: Set<Int>) {
+        dataStore.edit { prefs ->
+            prefs[REMINDER_DAYS_CSV] = dev.voicejournal.reminder.ReminderConfig.formatDaysCsv(days)
+        }
+    }
+
+    suspend fun setReminderSmartSkip(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[REMINDER_SMART_SKIP] = enabled
         }
     }
 

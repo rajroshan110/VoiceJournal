@@ -210,7 +210,7 @@ fun DraftScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Unsaved notes and ongoing drafts will automatically appear here until you save them.",
+                            text = "Notes you move to Drafts appear here and keep auto-saving every edit until you publish them to your Journal.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.textSecondary,
                             textAlign = TextAlign.Center

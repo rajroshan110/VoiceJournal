@@ -66,10 +66,13 @@ class MainActivity : FragmentActivity() {
 
     private var lastStopTimestamp: Long = 0L
     private var openEntryIdState = mutableLongStateOf(-1L)
+    private var openNewNoteState = mutableStateOf(false)
+    private var lastActiveEntryIdBeforeLock: Long = -1L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lastStopTimestamp = savedInstanceState?.getLong("last_stop_timestamp", 0L) ?: 0L
+        lastActiveEntryIdBeforeLock = savedInstanceState?.getLong("last_active_entry_id", -1L) ?: -1L
         handleIntent(intent)
         enableEdgeToEdge()
         setContent {
@@ -123,6 +126,9 @@ class MainActivity : FragmentActivity() {
                         if (currentMode != AppLockMode.NONE && lastStopTimestamp > 0L) {
                             val elapsed = android.os.SystemClock.elapsedRealtime() - lastStopTimestamp
                             if (!wasPicker && elapsed >= timeout.timeoutMillis) {
+                                if (lastActiveEntryIdBeforeLock > 0L && openEntryIdState.longValue == -1L) {
+                                    openEntryIdState.longValue = lastActiveEntryIdBeforeLock
+                                }
                                 isAppUnlocked = false
                                 biometricErrorMessage = null
                             }
@@ -236,11 +242,26 @@ class MainActivity : FragmentActivity() {
                     }
                 } else {
                     val navController = rememberNavController()
+                    LaunchedEffect(navController) {
+                        navController.currentBackStackEntryFlow.collect { backStackEntry ->
+                            val route = backStackEntry.destination.route
+                            lastActiveEntryIdBeforeLock = if (route?.startsWith("NoteDetail") == true) {
+                                backStackEntry.arguments?.getLong("entryId") ?: -1L
+                            } else {
+                                -1L
+                            }
+                        }
+                    }
                     val targetEntryId = openEntryIdState.longValue
+                    val shouldOpenNewNote = openNewNoteState.value
                     AppNavHost(
                         navController = navController,
                         openEntryId = targetEntryId,
-                        onEntryNavigated = { openEntryIdState.longValue = -1L },
+                        openNewNote = shouldOpenNewNote,
+                        onEntryNavigated = {
+                            openEntryIdState.longValue = -1L
+                            openNewNoteState.value = false
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -258,10 +279,15 @@ class MainActivity : FragmentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putLong("last_stop_timestamp", lastStopTimestamp)
+        outState.putLong("last_active_entry_id", lastActiveEntryIdBeforeLock)
     }
 
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
+        if (intent.getBooleanExtra("open_new_note", false)) {
+            openNewNoteState.value = true
+            return
+        }
         val isFromNotification = intent.getBooleanExtra("from_notification", false) ||
                 intent.action == "dev.voicejournal.action.NOTIFICATION_CLICK" ||
                 intent.action?.startsWith("dev.voicejournal.action.OPEN_NOTE_") == true

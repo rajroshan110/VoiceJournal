@@ -67,6 +67,7 @@ class NoteDetailPlaybackIsolationTest {
         every { prefs.isMarkdownEnabled } returns flowOf(false)
         every { prefs.audioFormat } returns flowOf(AudioFormat.M4A_AAC_128KBPS)
         every { prefs.isSpeechToTextEnabled } returns flowOf(true)
+        every { prefs.isInternetAccessEnabled } returns flowOf(true)
         every { prefs.isFolderEnabled } returns flowOf(true)
         every { prefs.isTopicsEnabled } returns flowOf(true)
         every { prefs.isPeopleEnabled } returns flowOf(true)
@@ -78,6 +79,7 @@ class NoteDetailPlaybackIsolationTest {
 
         val audioRecorderManager = mockk<AudioRecorderManager>(relaxed = true)
         every { audioRecorderManager.state } returns MutableStateFlow(RecordingState.Idle)
+        every { audioRecorderManager.externalStopRequests } returns kotlinx.coroutines.flow.MutableSharedFlow()
 
         val sttEngine = mockk<SpeechToTextEngine>(relaxed = true)
         every { sttEngine.selectedModel } returns MutableStateFlow(SttModelSpec.PARAKEET_ULTRA)
