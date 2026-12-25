@@ -13,6 +13,7 @@ import dagger.hilt.android.HiltAndroidApp
 import dev.voicejournal.data.backup.auto.AutoBackupScheduler
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
 import dev.voicejournal.domain.repository.JournalRepository
+import dev.voicejournal.reminder.ReminderScheduler
 import dev.voicejournal.transcription.engine.SpeechToTextEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +40,9 @@ class VoiceApp : Application(), SingletonImageLoader.Factory, Configuration.Prov
     @Inject
     lateinit var autoBackupScheduler: AutoBackupScheduler
 
+    @Inject
+    lateinit var reminderScheduler: ReminderScheduler
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override val workManagerConfiguration: Configuration
@@ -58,6 +62,14 @@ class VoiceApp : Application(), SingletonImageLoader.Factory, Configuration.Prov
                 val config = userPreferencesManager.autoBackupConfig.first()
                 if (config.enabled && !config.folderUriString.isNullOrBlank()) {
                     autoBackupScheduler.scheduleDaily(replaceExisting = false)
+                }
+            } catch (_: Exception) {}
+        }
+        applicationScope.launch {
+            try {
+                val reminderConfig = userPreferencesManager.reminderConfig.first()
+                if (reminderConfig.enabled) {
+                    reminderScheduler.scheduleNext(reminderConfig)
                 }
             } catch (_: Exception) {}
         }

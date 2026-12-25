@@ -80,6 +80,7 @@ class PlaybackErrorHandlingTest {
     ): NoteDetailViewModel {
         val recorderManager = mockk<AudioRecorderManager>(relaxed = true) {
             every { state } returns MutableStateFlow(RecordingState.Idle)
+            every { externalStopRequests } returns kotlinx.coroutines.flow.MutableSharedFlow()
         }
         val sttEngine = mockk<SpeechToTextEngine>(relaxed = true) {
             every { selectedModel } returns MutableStateFlow(SttModelSpec.PARAKEET_ULTRA)

@@ -78,6 +78,7 @@ class NoteDetailPlaybackIsolationTest {
 
         val audioRecorderManager = mockk<AudioRecorderManager>(relaxed = true)
         every { audioRecorderManager.state } returns MutableStateFlow(RecordingState.Idle)
+        every { audioRecorderManager.externalStopRequests } returns kotlinx.coroutines.flow.MutableSharedFlow()
 
         val sttEngine = mockk<SpeechToTextEngine>(relaxed = true)
         every { sttEngine.selectedModel } returns MutableStateFlow(SttModelSpec.PARAKEET_ULTRA)

@@ -96,6 +96,15 @@ object SettingRegistry {
             keywords = listOf("markdown", "rich", "text", "editor", "formatting", "toolbar")
         ),
         SearchResultItem(
+            id = "daily_reminder",
+            title = "Daily Reminder",
+            subtitle = "Optional gentle notification at your chosen time and days to record a note",
+            parentCategory = "General Settings > Journaling & Editor",
+            targetPreferenceKey = "daily_reminder",
+            targetSubScreen = SettingsSubScreen.GENERAL,
+            keywords = listOf("reminder", "notification", "daily", "alarm", "schedule", "10am", "prompt", "nudge", "habit")
+        ),
+        SearchResultItem(
             id = "insight_date_range",
             title = "Insight Date Range Mode",
             subtitle = "Calculate dashboard metrics by Last 7/30 days or Current Calendar Month",

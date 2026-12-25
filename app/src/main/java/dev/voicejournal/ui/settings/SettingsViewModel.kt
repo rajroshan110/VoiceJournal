@@ -15,6 +15,8 @@ import dev.voicejournal.data.backup.auto.AutoBackupNotifier
 import dev.voicejournal.data.backup.auto.AutoBackupScheduler
 import dev.voicejournal.data.backup.auto.AutoBackupSecretStore
 import dev.voicejournal.data.backup.auto.AutoBackupStatus
+import dev.voicejournal.reminder.ReminderConfig
+import dev.voicejournal.reminder.ReminderScheduler
 import dev.voicejournal.data.backup.crypto.BackupCrypto
 import dev.voicejournal.data.backup.v1.dto.BackupErrorType
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
@@ -81,6 +83,7 @@ data class SettingsUiState(
     val isScreenPrivacyEnabled: Boolean = false,
     val isEncryptBackupEnabled: Boolean = false,
     val autoBackupConfig: AutoBackupConfig = AutoBackupConfig(),
+    val reminderConfig: ReminderConfig = ReminderConfig(),
     val isAutoBackupRunning: Boolean = false,
     val isAutoBackupFolderAccessible: Boolean = false,
     val showAutoBackupPasswordDialog: Boolean = false,
@@ -121,7 +124,8 @@ class SettingsViewModel @Inject constructor(
     private val autoBackupSecretStore: AutoBackupSecretStore,
     private val autoBackupFolderStorage: AutoBackupFolderStorage,
     private val autoBackupScheduler: AutoBackupScheduler,
-    private val autoBackupNotifier: AutoBackupNotifier
+    private val autoBackupNotifier: AutoBackupNotifier,
+    private val reminderScheduler: ReminderScheduler
 ) : ViewModel() {
 
     @Volatile
@@ -219,6 +223,11 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             autoBackupScheduler.observeIsRunning().collect { running ->
                 _uiState.update { it.copy(isAutoBackupRunning = running) }
+            }
+        }
+        viewModelScope.launch {
+            userPreferencesManager.reminderConfig.collect { config ->
+                _uiState.update { it.copy(reminderConfig = config) }
             }
         }
         viewModelScope.launch {
@@ -1283,6 +1292,51 @@ class SettingsViewModel @Inject constructor(
                     }
                 }
             }
+        }
+    }
+
+    fun setReminderEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesManager.setReminderEnabled(enabled)
+            val updated = _uiState.value.reminderConfig.copy(enabled = enabled)
+            if (enabled) {
+                reminderScheduler.scheduleNext(updated)
+            } else {
+                reminderScheduler.cancel()
+            }
+        }
+    }
+
+    fun setReminderTime(hour: Int, minute: Int) {
+        viewModelScope.launch {
+            userPreferencesManager.setReminderTime(hour, minute)
+            val updated = _uiState.value.reminderConfig.copy(hour = hour, minute = minute)
+            if (updated.enabled) {
+                reminderScheduler.scheduleNext(updated)
+            }
+        }
+    }
+
+    fun toggleReminderDay(dayOfWeek: Int) {
+        val current = _uiState.value.reminderConfig.activeDays
+        val next = if (dayOfWeek in current) {
+            if (current.size <= 1) return // Keep at least one day active
+            current - dayOfWeek
+        } else {
+            current + dayOfWeek
+        }
+        viewModelScope.launch {
+            userPreferencesManager.setReminderDays(next)
+            val updated = _uiState.value.reminderConfig.copy(daysOfWeek = next)
+            if (updated.enabled) {
+                reminderScheduler.scheduleNext(updated)
+            }
+        }
+    }
+
+    fun setReminderSmartSkip(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesManager.setReminderSmartSkip(enabled)
         }
     }
 
