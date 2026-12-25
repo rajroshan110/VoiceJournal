@@ -57,9 +57,9 @@ Pushing the tag starts `.github/workflows/release.yml`. It checks out the tagged
 
 If a tag already exists but its workflow failed, open the GitHub Actions page,
 select **Build and publish release**, choose **Run workflow**, enter the
-existing tag, and run it again. Note that manual `workflow_dispatch` currently
-checks out `main`, so for `-dev` tags on `Refinement`, recreate/push the tag
-from `Refinement` if a retry is needed.
+existing tag, and run it again. Manual `workflow_dispatch` checks out the
+requested tag directly, so it works for both stable tags and `-dev` tags on
+`Refinement`.
 
 GitHub generates notes from commits since the previous comparable tag. Prefer
 clear titles such as `feat: add rich-text alignment`, `fix: repair audio playback

@@ -23,7 +23,7 @@ jobs:
       - name: Check out tagged source
         uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.tag && 'main' || github.ref }}
+          ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
 
       - name: Set up Java 17
@@ -63,7 +63,7 @@ jobs:
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Generate release notes from every comparable commit
+      - name: Generate structured release notes
         id: notes
         uses: actions/github-script@v7
         env:
@@ -71,6 +71,7 @@ jobs:
         with:
           script: |
             const fs = require('fs');
+            const { execFileSync } = require('child_process');
             const owner = context.repo.owner;
             const repo = context.repo.repo;
             const currentTag = process.env.RELEASE_TAG;
@@ -91,84 +92,217 @@ jobs:
               return (a.major - b.major) || (a.minor - b.minor) || (a.patch - b.patch);
             }
 
-            const current = parseTag(currentTag);
-            if (!current) core.setFailed(`Unsupported release tag: ${currentTag}`);
-            else {
-              const tags = await github.paginate(github.rest.repos.listTags, {
-                owner, repo, per_page: 100,
-              });
-              const parsed = tags.map(item => parseTag(item.name)).filter(Boolean);
+            function readAnnotatedTagHighlights(tag) {
+              try {
+                const raw = execFileSync('git', ['tag', '-l', '--format=%(contents)', tag], {
+                  encoding: 'utf8',
+                }).trim();
+                if (!raw) return '';
+                const lines = raw.split('\n');
+                // Strip boilerplate title line like "VoiceJournal v1.0.7-dev2"
+                const cleaned = lines
+                  .filter((line, idx) => !(idx === 0 && /^VoiceJournal\s+v?\d/i.test(line.trim())))
+                  .join('\n')
+                  .trim();
+                return cleaned;
+              } catch {
+                return '';
+              }
+            }
 
-              let candidates;
-              if (current.dev !== null) {
-                candidates = parsed.filter(item =>
-                  item.tag !== currentTag &&
-                  item.dev !== null &&
-                  compareBase(item, current) === 0 &&
-                  item.dev < current.dev
-                );
-                if (candidates.length === 0) {
-                  candidates = parsed.filter(item =>
-                    item.tag !== currentTag &&
-                    item.dev === null &&
-                    compareBase(item, current) <= 0
-                  );
-                }
-              } else {
+            function categorize(subject) {
+              const lower = subject.toLowerCase();
+              if (/^merge (pull request|branch)\b/.test(lower)) return 'merge';
+              const match = subject.match(/^([a-zA-Z]+)(?:\(([^)]+)\))?(!)?:\s*(.+)$/);
+              if (!match) return 'other';
+              const type = match[1].toLowerCase();
+              const scope = (match[2] || '').toLowerCase();
+              if (scope === 'release' && type === 'chore') return 'merge';
+              if (type === 'feat' && (scope === 'security' || scope === 'privacy')) return 'security';
+              if (type === 'feat' && (scope === 'ui' || scope === 'theme' || scope === 'design')) return 'ui';
+              if (type === 'feat') return 'feat';
+              if (type === 'fix' && (scope === 'security' || scope === 'privacy')) return 'security';
+              if (type === 'fix') return 'fix';
+              if (type === 'ui' || type === 'style' || type === 'design' || type === 'perf') return 'ui';
+              if (type === 'sec' || type === 'security') return 'security';
+              if (type === 'refactor' || type === 'build' || type === 'ci') return 'improve';
+              if (type === 'docs') return 'docs';
+              if (type === 'test' || type === 'chore') return 'maint';
+              return 'other';
+            }
+
+            function formatCommitLine(commit) {
+              const rawSubject = (commit.commit?.message || '').split('\n')[0].trim();
+              if (!rawSubject) return null;
+              const match = rawSubject.match(/^([a-zA-Z]+)(?:\(([^)]+)\))?(!)?:\s*(.+)$/);
+              let text = rawSubject;
+              if (match) {
+                const scope = match[2];
+                const breaking = match[3] ? '**[BREAKING]** ' : '';
+                const desc = match[4].charAt(0).toUpperCase() + match[4].slice(1);
+                text = scope ? `${breaking}**${scope}:** ${desc}` : `${breaking}${desc}`;
+              }
+              const author = commit.author?.login || commit.commit?.author?.name || 'unknown';
+              const authorText = author.startsWith('@') ? author : `@${author}`;
+              const sha = commit.sha.slice(0, 7);
+              return `- ${text} — ${authorText} ([${sha}](${commit.html_url}))`;
+            }
+
+            const current = parseTag(currentTag);
+            if (!current) {
+              core.setFailed(`Unsupported release tag: ${currentTag}`);
+              return;
+            }
+
+            const tags = await github.paginate(github.rest.repos.listTags, {
+              owner, repo, per_page: 100,
+            });
+            const parsed = tags.map(item => parseTag(item.name)).filter(Boolean);
+
+            let candidates;
+            if (current.dev !== null) {
+              candidates = parsed.filter(item =>
+                item.tag !== currentTag &&
+                item.dev !== null &&
+                compareBase(item, current) === 0 &&
+                item.dev < current.dev
+              );
+              if (candidates.length === 0) {
                 candidates = parsed.filter(item =>
                   item.tag !== currentTag &&
                   item.dev === null &&
-                  compareBase(item, current) < 0
+                  compareBase(item, current) <= 0
                 );
               }
-
-              candidates.sort((a, b) => {
-                const baseOrder = compareBase(b, a);
-                if (baseOrder !== 0) return baseOrder;
-                return (b.dev ?? -1) - (a.dev ?? -1);
-              });
-              const previousTag = candidates[0]?.tag || null;
-
-              let commits;
-              if (previousTag) {
-                const comparison = await github.rest.repos.compareCommitsWithBasehead({
-                  owner, repo, basehead: `${previousTag}...${currentTag}`,
-                });
-                commits = comparison.data.commits;
-              } else {
-                commits = await github.paginate(github.rest.repos.listCommits, {
-                  owner, repo, sha: currentTag, per_page: 100,
-                });
-                commits = commits.reverse();
-              }
-
-              const lines = [];
-              for (const commit of commits) {
-                const message = (commit.commit?.message || '').split('\n')[0].trim();
-                if (!message) continue;
-                const author = commit.author?.login || commit.commit?.author?.name || 'unknown';
-                const authorText = author.startsWith('@') ? author : `@${author}`;
-                lines.push(`- ${message} by ${authorText} ([${commit.sha.slice(0, 7)}](${commit.html_url}))`);
-              }
-
-              const compareUrl = previousTag
-                ? `https://github.com/${owner}/${repo}/compare/${previousTag}...${currentTag}`
-                : `https://github.com/${owner}/${repo}/commits/${currentTag}`;
-              const heading = current.dev !== null ? '## Development improvements' : '## Improvements';
-              const previousText = previousTag ? ` since ${previousTag}` : '';
-              const body = [
-                heading,
-                `Improvements in this release${previousText}:`,
-                '',
-                ...(lines.length ? lines : ['- No commits found in this comparison.']),
-                '',
-                `**[Full Changelog](${compareUrl})**`,
-                '',
-              ].join('\n');
-
-              fs.writeFileSync('release-notes.md', body);
-              core.info(`Generated ${lines.length} commit entries${previousTag ? ` from ${previousTag}` : ''}.`);
+            } else {
+              candidates = parsed.filter(item =>
+                item.tag !== currentTag &&
+                item.dev === null &&
+                compareBase(item, current) < 0
+              );
             }
+
+            candidates.sort((a, b) => {
+              const baseOrder = compareBase(b, a);
+              if (baseOrder !== 0) return baseOrder;
+              return (b.dev ?? -1) - (a.dev ?? -1);
+            });
+            const previousTag = candidates[0]?.tag || null;
+
+            let commits;
+            if (previousTag) {
+              const comparison = await github.rest.repos.compareCommitsWithBasehead({
+                owner, repo, basehead: `${previousTag}...${currentTag}`,
+              });
+              commits = comparison.data.commits;
+            } else {
+              commits = await github.paginate(github.rest.repos.listCommits, {
+                owner, repo, sha: currentTag, per_page: 100,
+              });
+              commits = commits.reverse();
+            }
+
+            const buckets = {
+              feat: [],
+              fix: [],
+              ui: [],
+              security: [],
+              improve: [],
+              docs: [],
+              maint: [],
+              other: [],
+              merge: [],
+            };
+
+            const contributors = new Set();
+            for (const commit of commits) {
+              const rawSubject = (commit.commit?.message || '').split('\n')[0].trim();
+              if (!rawSubject) continue;
+              const formatted = formatCommitLine(commit);
+              if (!formatted) continue;
+              const cat = categorize(rawSubject);
+              buckets[cat].push(formatted);
+              if (cat !== 'merge') {
+                const author = commit.author?.login || commit.commit?.author?.name;
+                if (author) contributors.add(author.startsWith('@') ? author : `@${author}`);
+              }
+            }
+
+            const compareUrl = previousTag
+              ? `https://github.com/${owner}/${repo}/compare/${previousTag}...${currentTag}`
+              : `https://github.com/${owner}/${repo}/commits/${currentTag}`;
+
+            const channelLabel = current.dev !== null ? 'Pre-release (Development)' : 'Stable Release';
+            const versionDisplay = currentTag.replace(/^v/, '');
+            const totalChanges = Object.entries(buckets)
+              .filter(([k]) => k !== 'merge')
+              .reduce((sum, [, arr]) => sum + arr.length, 0);
+
+            const body = [];
+            body.push(`# VoiceJournal ${versionDisplay}`);
+            body.push('');
+            body.push(
+              `> **Channel:** ${channelLabel}` +
+              (previousTag ? ` · **Since:** \`${previousTag}\`` : '') +
+              ` · **Changes:** ${totalChanges}` +
+              (contributors.size ? ` · **Contributors:** ${Array.from(contributors).join(', ')}` : '')
+            );
+            body.push('');
+
+            const highlights = readAnnotatedTagHighlights(currentTag);
+            if (highlights) {
+              body.push('## Highlights');
+              body.push('');
+              body.push(highlights);
+              body.push('');
+            }
+
+            const sections = [
+              ['feat', '### ✨ New Features'],
+              ['fix', '### 🐛 Bug Fixes'],
+              ['security', '### 🔒 Security & Privacy'],
+              ['ui', '### 🎨 UI & Experience'],
+              ['improve', '### ♻️ Improvements & Refactoring'],
+              ['docs', '### 📚 Documentation'],
+              ['maint', '### 🧪 Tests & Maintenance'],
+              ['other', '### 📦 Other Changes'],
+            ];
+
+            let hasSection = false;
+            for (const [key, title] of sections) {
+              if (buckets[key].length === 0) continue;
+              if (!hasSection) {
+                body.push("## What's Changed");
+                body.push('');
+                hasSection = true;
+              }
+              body.push(title);
+              body.push(...buckets[key]);
+              body.push('');
+            }
+
+            if (!hasSection) {
+              body.push("## What's Changed");
+              body.push('');
+              body.push('- No feature or fix commits found in this comparison.');
+              body.push('');
+            }
+
+            if (buckets.merge.length > 0) {
+              body.push('<details>');
+              body.push(`<summary>Merge & release commits (${buckets.merge.length})</summary>`);
+              body.push('');
+              body.push(...buckets.merge);
+              body.push('');
+              body.push('</details>');
+              body.push('');
+            }
+
+            body.push(`**[Compare Full Changelog (${previousTag ? `${previousTag}…${currentTag}` : currentTag})](${compareUrl})**`);
+            body.push('');
+
+            fs.writeFileSync('release-notes.md', body.join('\n'));
+            core.info(`Generated structured release notes: ${totalChanges} changes, ${buckets.merge.length} merges${previousTag ? ` since ${previousTag}` : ''}.`);
 
       - name: Make Gradle executable
         run: chmod +x ./gradlew
@@ -261,17 +395,21 @@ jobs:
             "$apksigner" verify --verbose "$apk"
           done
 
-      - name: Rename APKs with release version and append checksums to release notes
+      - name: Rename APKs with release version and append download table
         shell: bash
         run: |
           set -euo pipefail
           version="${{ steps.version.outputs.name }}"
           {
             echo ""
-            echo "## APK Checksums (SHA-256)"
+            echo "## Downloads & Checksums"
             echo ""
+            echo "Most modern Android phones use **\`arm64-v8a\`**. Use **\`universal\`** if unsure."
+            echo ""
+            echo "| ABI | File | Size | SHA-256 |"
+            echo "|---|---|---|---|"
           } >> release-notes.md
-          for abi in universal arm64-v8a armeabi-v7a; do
+          for abi in arm64-v8a armeabi-v7a universal; do
             apk="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name "*-${abi}-release.apk" | head -n 1)"
             if [[ -z "$apk" ]]; then
               echo "Missing ${abi} release APK" >&2
@@ -279,8 +417,11 @@ jobs:
             fi
             target="VoiceJournal-${version}-${abi}.apk"
             cp "$apk" "$target"
+            size_mb="$(awk "BEGIN { printf \"%.1f MB\", $(stat -c%s "$target") / 1048576 }")"
             hash="$(sha256sum "$target" | awk '{print $1}')"
-            echo "- \`${target}\`: \`${hash}\`" >> release-notes.md
+            label="$abi"
+            if [[ "$abi" == "arm64-v8a" ]]; then label="**arm64-v8a** (Recommended)"; fi
+            echo "| ${label} | \`${target}\` | ${size_mb} | \`${hash}\` |" >> release-notes.md
           done
 
       - name: Create private GitHub Release

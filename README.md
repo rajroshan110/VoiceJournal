@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/rajroshan110/VoiceJournal/releases"><img src="https://img.shields.io/github/v/release/rajroshan110/VoiceJournal?include_prereleases&style=flat-square&color=blue" alt="Latest Release"/></a>
   <a href="https://developer.android.com/about/versions/10"><img src="https://img.shields.io/badge/Android-10%2B%20(API%2029%2B)-3DDC84.svg?style=flat-square&logo=android&logoColor=white" alt="Android 10+"/></a>
-  <img src="https://img.shields.io/badge/Offline-100%25%20Air--Gapped-success.svg?style=flat-square" alt="100% Offline"/>
+  <img src="https://img.shields.io/badge/Offline--First-Internet%20Kill%20Switch-success.svg?style=flat-square" alt="Offline-First with Internet Kill Switch"/>
   <img src="https://img.shields.io/badge/Trackers-0-success.svg?style=flat-square" alt="Zero Trackers"/>
   <a href="https://github.com/k2-fsa/sherpa-onnx"><img src="https://img.shields.io/badge/STT-sherpa--onnx-orange.svg?style=flat-square" alt="sherpa-onnx"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3%20%2B%20Commons%20Clause-red.svg?style=flat-square" alt="GPLv3 + Commons Clause"/></a>
@@ -21,12 +21,16 @@
 
 ## Why VoiceJournal Stands Out
 
+- **Instant Autosave & Crash-Proof Recording** — No Save button required: every text, title, formatting, mood, tag, date, photo, voice note, and transcript edit persists automatically via a serialized single-flight queue. Active recording runs inside a `microphone` foreground service with synced notification Pause/Resume/Stop controls and always captures repairable 16-bit PCM WAV underneath (atomically converted to M4A on stop when selected), paired with an atomic recovery marker for crash/power-off protection.
+- **Unified Undo/Redo & Safe Media Editing** — Chronological Title + Body Undo/Redo stays permanently accessible in the note header (even when the rich-text toolbar is turned off), with deferred media deletion and a 5-second Undo Snackbar. Draft and Archive lifecycle actions live in the `⋮` menu with confirmation prompts.
 - **100% On-Device AI Transcription** — Powered by `sherpa-onnx` with selectable models (**Parakeet Ultra**, **IndicConformer** for 22 Indian languages with neural punctuation, **Hinglish Swift**, and **SenseVoice**). Supports English, 24 European languages, 22 Indian languages, Hinglish, and East Asian languages with zero cloud calls.
+- **App-Level Internet Kill Switch** — Toggle **Internet Access** under **Privacy & Security** to block all outbound network connections in the app (only the 4 optional STT model downloaders ever use the network; turning it off cancels active downloads and prompts **Enable & Download** before future downloads).
 - **Encrypted & Automatic Backups (`.vjbackup.enc`)** — Optional passphrase-encrypted exports using streaming **PBKDF2-HMAC-SHA256** (210k iterations) + chunked **AES-256-GCM** (`VJBKENC1`, header/chunk-index AAD), paired with two-stage atomic restore protected against Zip-Slip and Zip-Bomb exploits. Supports optional **daily automatic backups** to a chosen device folder via SAF with 3-day rolling cleanup (always preserving the newest valid archive).
 - **Defense-in-Depth App Lock** — Hardware-backed Keystore **6-digit PIN** (existing 4-digit PINs stay unlockable on upgrade), progressive **+15s lockout escalation** (up to 1h), constant-time verification, and biometric unlock.
-- **Zero-Permission Privacy** — No accounts, no telemetry, no ads, and no storage permissions (uses Android Photo Picker and app-private sandbox storage).
+- **Zero-Tracking Privacy** — No accounts, no telemetry, no ads, and no storage permissions (uses Android Photo Picker and app-private sandbox storage).
+- **Optional Daily Reminders** — Off by default under **General Settings**. Includes a themed time picker, flexible weekday selection, smart skip when you've already journaled today, and time-aware rotating prompts.
 - **Audio & Playback Engine** — M4A (AAC-LC) and 16-bit PCM WAV recording, multi-track entries, cached 64-bar waveforms, 5s skip, per-track playback speed (1x–2x in 5 steps), and lock-screen background controls.
-- **Editorial UI & Local Insights** — Material 3 Light/Dark themes, editorial timeline and compact feed layouts, folders/tags/drafts/archive/trash, sub-second full-text search, selective note sharing (text, `.txt`, photos, audio), and interactive mood/activity insights.
+- **Editorial UI & Local Insights** — 12 Material 3 Light/Dark themes with System Day/Night pairing, customizable glass navigation bar, editorial timeline and compact feed layouts, folders/tags/drafts/archive/trash, sub-second full-text search, selective note sharing (text, `.txt`, photos, audio), and interactive mood/activity insights.
 
 ---
 
