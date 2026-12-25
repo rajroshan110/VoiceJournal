@@ -204,6 +204,6 @@ fun JournalEntry.toEntity(): JournalEntryEntity {
 fun EntryWithTagsAndImages.toDomain(): JournalEntry {
     return entry.toDomain(
         tags = tags.map { it.toDomain() },
-        images = images.map { it.toDomain() }
+        images = images.sortedBy { it.displayOrder }.map { it.toDomain() }
     )
 }

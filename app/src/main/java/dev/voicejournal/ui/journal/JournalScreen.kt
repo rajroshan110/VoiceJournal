@@ -59,6 +59,9 @@ import dev.voicejournal.domain.model.JournalFeedStyle
 import dev.voicejournal.domain.model.TagType
 import dev.voicejournal.ui.designsystem.motion.NavigationMotion
 import dev.voicejournal.ui.journal.components.*
+import dev.voicejournal.ui.media.MediaViewerDialog
+import dev.voicejournal.ui.media.MediaViewerState
+import dev.voicejournal.ui.media.toMediaAttachments
 import dev.voicejournal.ui.navigation.BottomNavScrollState
 import dev.voicejournal.ui.navigation.Screen
 import dev.voicejournal.ui.designsystem.components.buttons.AppCompactPillButton
@@ -130,7 +133,8 @@ fun JournalScreen(
 
     var activeSheet by rememberSaveable { mutableStateOf(ActiveSheet.NONE) }
     var isFilterBarVisible by rememberSaveable { mutableStateOf(false) }
-    var selectedLightboxImage by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedMediaViewerEntryId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var selectedMediaViewerIndex by rememberSaveable { mutableIntStateOf(0) }
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
     var showCategorizeSheet by rememberSaveable { mutableStateOf(false) }
     val importLauncher = rememberLauncherForActivityResult(
@@ -229,7 +233,7 @@ fun JournalScreen(
                 }
                 activeSheet = ActiveSheet.NONE
                 showCategorizeSheet = false
-                selectedLightboxImage = null
+                selectedMediaViewerEntryId = null
             }
         }
     }
@@ -919,11 +923,12 @@ fun JournalScreen(
                                                     navController.navigate(Screen.NoteDetail.createRoute(entry.id))
                                                 }
                                             },
-                                            onImageClick = { imgUri ->
+                                            onImageClick = { imgIdx ->
                                                 if (selectionState.isSelectionMode) {
                                                     viewModel.toggleEntrySelection(entry.id)
                                                 } else {
-                                                    selectedLightboxImage = imgUri
+                                                    selectedMediaViewerEntryId = entry.id
+                                                    selectedMediaViewerIndex = imgIdx
                                                 }
                                             },
                                             isSelected = isSelected,
@@ -960,11 +965,12 @@ fun JournalScreen(
                                                         navController.navigate(Screen.NoteDetail.createRoute(entry.id))
                                                     }
                                                 },
-                                                onImageClick = { imgUri ->
+                                                onImageClick = { imgIdx ->
                                                     if (selectionState.isSelectionMode) {
                                                         viewModel.toggleEntrySelection(entry.id)
                                                     } else {
-                                                        selectedLightboxImage = imgUri
+                                                        selectedMediaViewerEntryId = entry.id
+                                                        selectedMediaViewerIndex = imgIdx
                                                     }
                                                 },
                                                 isSelected = isSelected,
@@ -985,12 +991,28 @@ fun JournalScreen(
                 }
             }
 
-            // Lightbox Modal Image Viewer
-            selectedLightboxImage?.let { imageUri ->
-                LightboxDialog(
-                    imageUri = imageUri,
-                    onDismiss = { selectedLightboxImage = null }
-                )
+            // Full-screen Media Viewer Dialog (read-only from feed, note-scoped paging)
+            selectedMediaViewerEntryId?.let { viewerEntryId ->
+                val viewerEntry = remember(viewerEntryId, uiState.entries) {
+                    uiState.entries.find { it.id == viewerEntryId }
+                }
+                val viewerPaths = viewerEntry?.mediaThumbnails.orEmpty()
+                if (viewerEntry != null && viewerPaths.isNotEmpty()) {
+                    val viewerItems = remember(viewerPaths) { viewerPaths.toMediaAttachments() }
+                    MediaViewerDialog(
+                        state = MediaViewerState(
+                            items = viewerItems,
+                            initialIndex = selectedMediaViewerIndex.coerceIn(0, viewerItems.lastIndex),
+                            noteTitle = viewerEntry.title,
+                            noteTimestampMs = viewerEntry.timestamp,
+                            canEdit = false
+                        ),
+                        timeFormat = uiState.timeFormat,
+                        onDismiss = { selectedMediaViewerEntryId = null }
+                    )
+                } else {
+                    selectedMediaViewerEntryId = null
+                }
             }
 
             // Confirmation Move to Trash Dialog

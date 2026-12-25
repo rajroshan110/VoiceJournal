@@ -75,7 +75,7 @@ fun EntryCard(
     onPlayPauseTrackClick: (AudioTrack) -> Unit = {},
     onSeekTrackFraction: (AudioTrack, Float) -> Unit = { _, _ -> },
     onCardClick: () -> Unit,
-    onImageClick: (String) -> Unit,
+    onImageClick: (Int) -> Unit,
     isSelected: Boolean = false,
     onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -422,40 +422,65 @@ private fun EntryMetadataRow(
 @Composable
 private fun EntryMediaRow(
     thumbnails: List<String>,
-    onImageClick: (String) -> Unit,
+    onImageClick: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (thumbnails.isEmpty()) return
     val context = LocalContext.current
     val colors = AppTheme.colors
+    val overflowCount = (thumbnails.size - 4).coerceAtLeast(0)
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs),
         modifier = modifier.fillMaxWidth()
     ) {
-        thumbnails.take(4).forEach { imagePath ->
-            val imageRequest = remember(imagePath, context) {
+        thumbnails.take(4).forEachIndexed { index, imagePath ->
+            val cacheKey = remember(imagePath) {
+                dev.voicejournal.data.storage.MediaStorageManager.mediaMemoryCacheKey(imagePath)
+            }
+            val imageRequest = remember(imagePath, cacheKey, context) {
                 val modelObj: Any = if (imagePath.startsWith("/")) File(imagePath) else imagePath
                 ImageRequest.Builder(context)
                     .data(modelObj)
+                    .memoryCacheKey(cacheKey)
                     .size(160)
                     .crossfade(true)
                     .build()
             }
+            val isOverflowTile = index == 3 && overflowCount > 0
             Box(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(Radius.RadiusSm))
+                    .clickable { onImageClick(index) }
             ) {
                 AsyncImage(
                     model = imageRequest,
-                    contentDescription = "Media Preview",
+                    contentDescription = if (isOverflowTile) {
+                        "Media preview ${index + 1}, plus $overflowCount more"
+                    } else {
+                        "Media preview ${index + 1}"
+                    },
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
                         .background(colors.surfaceVariant)
-                        .clickable { onImageClick(imagePath) }
                 )
+                if (isOverflowTile) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.52f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "+$overflowCount",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = androidx.compose.ui.graphics.Color.White
+                        )
+                    }
+                }
             }
         }
     }

@@ -37,7 +37,6 @@ import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
 import dev.voicejournal.ui.folders.components.FolderCardGrid
 import dev.voicejournal.ui.folders.components.FolderCardList
 import dev.voicejournal.ui.components.getListViewIcon
-import dev.voicejournal.ui.journal.components.LightboxDialog
 import dev.voicejournal.ui.navigation.Screen
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 
@@ -51,7 +50,6 @@ fun FoldersScreen(
     val colors = AppTheme.colors
     val isWideLayout = AppTheme.windowInfo.isWideLayout
 
-    var selectedLightboxImage by rememberSaveable { mutableStateOf<String?>(null) }
     var isSearchVisible by rememberSaveable { mutableStateOf(false) }
 
     // Handle system back button to exit selected folder first, or navigate back
@@ -424,14 +422,6 @@ fun FoldersScreen(
             onDeleteTagOnly = { viewModel.deleteFolderOnly(folderToDelete.tag) },
             onDeleteTagAndNotes = { viewModel.deleteFolderAndNotes(folderToDelete.tag) },
             onDismiss = { viewModel.setFolderToDelete(null) }
-        )
-    }
-
-    // Lightbox for note images
-    if (selectedLightboxImage != null) {
-        LightboxDialog(
-            imageUri = selectedLightboxImage!!,
-            onDismiss = { selectedLightboxImage = null }
         )
     }
 }

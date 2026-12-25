@@ -86,6 +86,7 @@ enum class AutosaveStatus {
 data class RemovedMediaUndo(
     val tracks: List<AudioTrack> = emptyList(),
     val images: List<String> = emptyList(),
+    val indexedImages: List<Pair<Int, String>> = emptyList(),
     val label: String = ""
 )
 
@@ -272,6 +273,7 @@ class NoteDetailViewModel internal constructor(
     private val pendingFileDeletions = mutableSetOf<String>()
     private val pendingFileAdditions = mutableSetOf<String>()
     private val deferredFileDeletions = mutableSetOf<String>()
+    private val imageUuidsByPath = mutableMapOf<String, String>()
     private var lastRemovedMedia: RemovedMediaUndo? = null
     @Volatile private var isSaving = false
     @Volatile private var isDeletingEntry = false
@@ -620,7 +622,8 @@ class NoteDetailViewModel internal constructor(
                         EntryImage(
                             entryId = if (state.entryId > 0L) state.entryId else 0L,
                             imagePath = path,
-                            displayOrder = index
+                            displayOrder = index,
+                            uuid = imageUuidsByPath.getOrPut(path) { UUID.randomUUID().toString() }
                         )
                     },
                     audioTracks = state.audioTracks,
@@ -701,10 +704,22 @@ class NoteDetailViewModel internal constructor(
             val mergedTracks = (state.audioTracks + undo.tracks.filter { r ->
                 state.audioTracks.none { it.id == r.id || it.path == r.path }
             }).take(3)
-            val mergedImages = (state.attachedImages + undo.images.filter { it !in state.attachedImages }).take(4)
+            val restoredImages = if (undo.indexedImages.isNotEmpty()) {
+                val mutable = state.attachedImages.toMutableList()
+                undo.indexedImages
+                    .sortedBy { it.first }
+                    .forEach { (idx, path) ->
+                        if (path !in mutable && mutable.size < MAX_ATTACHED_IMAGES) {
+                            mutable.add(idx.coerceIn(0, mutable.size), path)
+                        }
+                    }
+                mutable.take(MAX_ATTACHED_IMAGES)
+            } else {
+                (state.attachedImages + undo.images.filter { it !in state.attachedImages }).take(MAX_ATTACHED_IMAGES)
+            }
             state.copy(
                 audioTracks = mergedTracks,
-                attachedImages = mergedImages,
+                attachedImages = restoredImages,
                 lastRemovedMediaUndoLabel = null
             )
         }
@@ -720,6 +735,7 @@ class NoteDetailViewModel internal constructor(
 
     companion object {
         internal const val AUTOSAVE_DEBOUNCE_MS = 500L
+        const val MAX_ATTACHED_IMAGES = 10
     }
 
     // --- Multi-Item (Audio & Images) Selection & Deletion Methods ---
@@ -804,7 +820,11 @@ class NoteDetailViewModel internal constructor(
         }
 
         // Defer physical deletion until screen exit so the user can Undo immediately
-        val remainingImages = _uiState.value.attachedImages.filter { it !in imagesToDelete }
+        val currentImages = _uiState.value.attachedImages
+        val indexedRemovedImages = currentImages.mapIndexedNotNull { idx, path ->
+            if (path in imagesToDelete) idx to path else null
+        }
+        val remainingImages = currentImages.filter { it !in imagesToDelete }
         val removedFiles = tracksToDelete.map { it.path } + imagesToDelete.toList()
         deferredFileDeletions.addAll(removedFiles)
         val undoLabel = when {
@@ -817,6 +837,7 @@ class NoteDetailViewModel internal constructor(
         lastRemovedMedia = RemovedMediaUndo(
             tracks = tracksToDelete,
             images = imagesToDelete.toList(),
+            indexedImages = indexedRemovedImages,
             label = undoLabel
         )
 
@@ -849,6 +870,7 @@ class NoteDetailViewModel internal constructor(
         pendingFileDeletions.clear()
         pendingFileAdditions.clear()
         deferredFileDeletions.clear()
+        imageUuidsByPath.clear()
         lastRemovedMedia = null
         entryUuid = UUID.randomUUID().toString()
         isCreatedInCurrentSession = false
@@ -1783,7 +1805,7 @@ class NoteDetailViewModel internal constructor(
     }
 
     fun addImage(uriString: String) {
-        if (_uiState.value.attachedImages.size >= 4) return
+        if (_uiState.value.attachedImages.size >= MAX_ATTACHED_IMAGES) return
         viewModelScope.launch {
             val permanentPath = withContext(ioDispatcher) {
                 saveImageToInternalStorage(uriString)
@@ -1791,8 +1813,9 @@ class NoteDetailViewModel internal constructor(
             if (permanentPath != null) {
                 var added = false
                 _uiState.update { state ->
-                    if (state.attachedImages.size < 4 && permanentPath !in state.attachedImages) {
+                    if (state.attachedImages.size < MAX_ATTACHED_IMAGES && permanentPath !in state.attachedImages) {
                         added = true
+                        imageUuidsByPath.putIfAbsent(permanentPath, UUID.randomUUID().toString())
                         state.copy(attachedImages = state.attachedImages + permanentPath)
                     } else {
                         state
@@ -1985,9 +2008,13 @@ class NoteDetailViewModel internal constructor(
     }
 
     fun removeImage(uriString: String) {
+        val currentImages = _uiState.value.attachedImages
+        val removedIndex = currentImages.indexOf(uriString)
+        if (removedIndex == -1) return
         deferredFileDeletions.add(uriString)
         lastRemovedMedia = RemovedMediaUndo(
             images = listOf(uriString),
+            indexedImages = listOf(removedIndex to uriString),
             label = "Photo removed"
         )
         _uiState.update { state ->
@@ -2002,6 +2029,21 @@ class NoteDetailViewModel internal constructor(
 
     fun deleteSingleImage(uriString: String) {
         removeImage(uriString)
+    }
+
+    fun setCoverImage(imagePath: String) {
+        val currentImages = _uiState.value.attachedImages
+        val idx = currentImages.indexOf(imagePath)
+        if (idx <= 0) return
+        val reordered = currentImages.toMutableList().apply {
+            removeAt(idx)
+            add(0, imagePath)
+        }
+        _uiState.update { state ->
+            state.copy(attachedImages = reordered)
+        }
+        updateUnsavedChangesState()
+        flushAutosaveNow()
     }
 
     fun addTag(tag: Tag) {
@@ -2086,7 +2128,7 @@ class NoteDetailViewModel internal constructor(
         val hasTextChanged = plainText.trim() != initialText.trim()
         val hasTitleChanged = state.titleText.trim() != (state.entry?.title ?: "").trim()
         val hasAudioChanged = state.audioTracks.size != (state.entry?.audioTracks?.size ?: 0)
-        val hasImagesChanged = state.attachedImages.size != (state.entry?.images?.size ?: 0)
+        val hasImagesChanged = state.attachedImages != (state.entry?.images?.map { it.imagePath } ?: emptyList<String>())
 
         val hasAnyContent = state.titleText.isNotBlank() || plainText.isNotBlank() || state.audioTracks.isNotEmpty() || state.attachedImages.isNotEmpty()
 

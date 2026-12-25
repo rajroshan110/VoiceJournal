@@ -100,6 +100,30 @@ object MediaStorageManager {
         val fileName = if (fileNameOrPath.contains("/")) File(fileNameOrPath).name else fileNameOrPath
         return File(getImagesDir(context), fileName)
     }
+
+    /**
+     * Resolves an image attachment path to an existing, non-empty File if available.
+     * Checks direct path first, then falls back to the centralized images directory.
+     */
+    fun resolveImageFile(context: Context, imagePath: String): File? {
+        if (imagePath.isBlank()) return null
+        val direct = File(imagePath)
+        if (direct.exists() && direct.length() > 0L) return direct
+        val fallback = getImageFile(context, imagePath)
+        return fallback.takeIf { it.exists() && it.length() > 0L }
+    }
+
+    fun resolveImageMimeType(file: File): String {
+        return when (file.extension.lowercase()) {
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "heic", "heif" -> "image/heic"
+            "gif" -> "image/gif"
+            else -> "image/jpeg"
+        }
+    }
+
+    fun mediaMemoryCacheKey(imagePath: String): String = "note_media_$imagePath"
     
     fun getTranscribeCacheDir(context: Context): File {
         return File(context.cacheDir, DIR_TRANSCRIBE_CACHE).apply { if (!exists()) mkdirs() }

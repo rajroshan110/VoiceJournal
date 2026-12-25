@@ -64,6 +64,9 @@ import dev.voicejournal.ui.designsystem.tokens.Spacing
 import dev.voicejournal.ui.notedetail.components.TranscriptionButton
 import dev.voicejournal.ui.notedetail.components.TranscriptSection
 import dev.voicejournal.ui.notedetail.components.EditorToolbar
+import dev.voicejournal.ui.media.MediaViewerDialog
+import dev.voicejournal.ui.media.MediaViewerState
+import dev.voicejournal.ui.media.toMediaAttachments
 import dev.voicejournal.ui.notedetail.components.ImageMosaic
 import dev.voicejournal.ui.notedetail.components.JournalTagsDialog
 import dev.voicejournal.ui.notedetail.components.DateTimePicker
@@ -103,7 +106,7 @@ fun NoteDetailScreen(
     var showArchiveConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showDraftConfirmDialog by rememberSaveable { mutableStateOf(false) }
 
-    var selectedLightboxImage by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedMediaViewerIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     val focusRequester = remember { FocusRequester() }
     var lastBackPressTime by rememberSaveable { mutableLongStateOf(0L) }
     var showDiscardRecordingConfirmDialog by rememberSaveable { mutableStateOf(false) }
@@ -189,10 +192,28 @@ fun NoteDetailScreen(
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 4)
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = NoteDetailViewModel.MAX_ATTACHED_IMAGES)
     ) { uris ->
-        uris.forEach { uri ->
+        val remaining = (NoteDetailViewModel.MAX_ATTACHED_IMAGES - uiState.attachedImages.size).coerceAtLeast(0)
+        uris.take(remaining).forEach { uri ->
             viewModel.addImage(uri.toString())
+        }
+        if (uris.size > remaining) {
+            Toast.makeText(
+                context,
+                "Added $remaining photo(s). Maximum ${NoteDetailViewModel.MAX_ATTACHED_IMAGES} per note.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    val singlePhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        uri?.let {
+            if (uiState.attachedImages.size < NoteDetailViewModel.MAX_ATTACHED_IMAGES) {
+                viewModel.addImage(it.toString())
+            }
         }
     }
 
@@ -420,7 +441,7 @@ fun NoteDetailScreen(
                     selectedImages = trackSelectionState.selectedImagePaths,
                     onImageClick = { idx ->
                         if (idx in uiState.attachedImages.indices) {
-                            selectedLightboxImage = uiState.attachedImages[idx]
+                            selectedMediaViewerIndex = idx
                         }
                     },
                     onImageLongClick = { idx ->
@@ -856,6 +877,14 @@ fun NoteDetailScreen(
         AddItemSheet(
             onDismiss = { showAddItemSheet = false },
             onTakePhotoClick = {
+                if (uiState.attachedImages.size >= NoteDetailViewModel.MAX_ATTACHED_IMAGES) {
+                    Toast.makeText(
+                        context,
+                        "Maximum ${NoteDetailViewModel.MAX_ATTACHED_IMAGES} photos per note",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@AddItemSheet
+                }
                 var createdFile: File? = null
                 try {
                     val photoFile = MediaStorageManager.generateImageFile(context)
@@ -875,10 +904,22 @@ fun NoteDetailScreen(
                 }
             },
             onAddPhotoClick = {
+                val remaining = NoteDetailViewModel.MAX_ATTACHED_IMAGES - uiState.attachedImages.size
+                if (remaining <= 0) {
+                    Toast.makeText(
+                        context,
+                        "Maximum ${NoteDetailViewModel.MAX_ATTACHED_IMAGES} photos per note",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@AddItemSheet
+                }
                 dev.voicejournal.ui.util.AppLockStateManager.notifySystemPickerLaunched()
-                photoPickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
+                val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                if (remaining == 1) {
+                    singlePhotoPickerLauncher.launch(request)
+                } else {
+                    photoPickerLauncher.launch(request)
+                }
             },
             onAddVoiceRecordingClick = {
                 if (uiState.audioTracks.size < 3) {
@@ -1074,16 +1115,33 @@ fun NoteDetailScreen(
         )
     }
 
-    // Lightbox Dialog
-    selectedLightboxImage?.let { imageUri ->
-        dev.voicejournal.ui.journal.components.LightboxDialog(
-            imageUri = imageUri,
-            onDismiss = { selectedLightboxImage = null },
-            onDelete = {
-                viewModel.deleteSingleImage(imageUri)
-                selectedLightboxImage = null
+    // Full-screen Media Viewer Dialog
+    selectedMediaViewerIndex?.let { initialIdx ->
+        if (uiState.attachedImages.isNotEmpty()) {
+            val viewerItems = remember(uiState.attachedImages) {
+                uiState.attachedImages.toMediaAttachments()
             }
-        )
+            MediaViewerDialog(
+                state = MediaViewerState(
+                    items = viewerItems,
+                    initialIndex = initialIdx.coerceIn(0, viewerItems.lastIndex),
+                    noteTitle = uiState.titleText,
+                    noteTimestampMs = uiState.createdAt,
+                    canEdit = true
+                ),
+                timeFormat = uiState.timeFormat,
+                supportsUndo = true,
+                onDismiss = { selectedMediaViewerIndex = null },
+                onDelete = { attachment ->
+                    viewModel.deleteSingleImage(attachment.uri)
+                },
+                onSetAsCover = { attachment ->
+                    viewModel.setCoverImage(attachment.uri)
+                }
+            )
+        } else {
+            selectedMediaViewerIndex = null
+        }
     }
 
     // Error Message Dialog

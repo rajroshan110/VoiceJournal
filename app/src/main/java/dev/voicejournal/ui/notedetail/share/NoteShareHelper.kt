@@ -85,10 +85,10 @@ object NoteShareHelper {
 
         if (options.includeImages) {
             state.attachedImages.forEach { imagePath ->
-                val file = resolveImageFile(context, imagePath)
+                val file = MediaStorageManager.resolveImageFile(context, imagePath)
                 if (file != null) {
                     getUriForFileOrNull(context, authority, file)?.let { uri ->
-                        attachments += uri to resolveImageMimeType(file)
+                        attachments += uri to MediaStorageManager.resolveImageMimeType(file)
                     }
                 }
             }
@@ -180,21 +180,6 @@ object NoteShareHelper {
             file
         } catch (_: Exception) {
             null
-        }
-    }
-
-    private fun resolveImageFile(context: Context, imagePath: String): File? {
-        val direct = File(imagePath)
-        if (direct.exists() && direct.length() > 0L) return direct
-        val fallback = MediaStorageManager.getImageFile(context, imagePath)
-        return fallback.takeIf { it.exists() && it.length() > 0L }
-    }
-
-    private fun resolveImageMimeType(file: File): String {
-        return when (file.extension.lowercase()) {
-            "png" -> "image/png"
-            "webp" -> "image/webp"
-            else -> "image/jpeg"
         }
     }
 

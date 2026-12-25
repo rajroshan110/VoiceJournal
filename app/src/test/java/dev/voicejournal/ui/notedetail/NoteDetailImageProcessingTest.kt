@@ -185,4 +185,75 @@ class NoteDetailImageProcessingTest {
             viewModel.uiState.value.errorMessage
         )
     }
+
+    @Test
+    fun `MAX_ATTACHED_IMAGES is 10 and enforced on addImage`() {
+        val imagesDir = File(filesDir, "images").apply { mkdirs() }
+        val files = (1..12).map { idx ->
+            File(imagesDir, "img_$idx.jpg").apply {
+                writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), idx.toByte()))
+            }
+        }
+        val fakeDecoder = object : ImageDecoder {
+            override fun openStream(context: Context, uriString: String): InputStream? =
+                File(uriString).takeIf { it.exists() }?.inputStream()
+
+            override fun decodeBounds(stream: InputStream): Pair<Int, Int> = 800 to 600
+            override fun decodeSampled(stream: InputStream, inSampleSize: Int): Bitmap? = null
+        }
+
+        val viewModel = createViewModel(fakeDecoder)
+        files.forEach { file ->
+            viewModel.addImage(file.absolutePath)
+            testDispatcher.scheduler.advanceUntilIdle()
+        }
+
+        assertEquals(10, NoteDetailViewModel.MAX_ATTACHED_IMAGES)
+        assertEquals(10, viewModel.uiState.value.attachedImages.size)
+        assertEquals(files.take(10).map { it.absolutePath }, viewModel.uiState.value.attachedImages)
+    }
+
+    @Test
+    fun `setCoverImage moves image to front and undo restores removed photo to original index`() {
+        val imagesDir = File(filesDir, "images").apply { mkdirs() }
+        val imgA = File(imagesDir, "a.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val imgB = File(imagesDir, "b.jpg").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+        val imgC = File(imagesDir, "c.jpg").apply { writeBytes(byteArrayOf(7, 8, 9)) }
+
+        val fakeDecoder = object : ImageDecoder {
+            override fun openStream(context: Context, uriString: String): InputStream? =
+                File(uriString).takeIf { it.exists() }?.inputStream()
+
+            override fun decodeBounds(stream: InputStream): Pair<Int, Int> = 800 to 600
+            override fun decodeSampled(stream: InputStream, inSampleSize: Int): Bitmap? = null
+        }
+
+        val viewModel = createViewModel(fakeDecoder)
+        listOf(imgA, imgB, imgC).forEach { file ->
+            viewModel.addImage(file.absolutePath)
+            testDispatcher.scheduler.advanceUntilIdle()
+        }
+
+        viewModel.setCoverImage(imgC.absolutePath)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(
+            listOf(imgC.absolutePath, imgA.absolutePath, imgB.absolutePath),
+            viewModel.uiState.value.attachedImages
+        )
+
+        // Delete middle item and undo -> must return to index 1, not appended to end
+        viewModel.deleteSingleImage(imgA.absolutePath)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(
+            listOf(imgC.absolutePath, imgB.absolutePath),
+            viewModel.uiState.value.attachedImages
+        )
+
+        viewModel.undoLastMediaRemoval()
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(
+            listOf(imgC.absolutePath, imgA.absolutePath, imgB.absolutePath),
+            viewModel.uiState.value.attachedImages
+        )
+    }
 }

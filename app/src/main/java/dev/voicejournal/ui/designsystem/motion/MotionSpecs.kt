@@ -16,6 +16,7 @@ object MotionSpecs {
     // Duration Tiers (ms)
     const val DurationInstant: Int = 100
     const val DurationFast: Int = 200
+    const val DurationViewerExit: Int = 180
     const val DurationStandard: Int = 300
     const val DurationExpressive: Int = 375
     const val DurationShimmer: Int = 1200
@@ -37,8 +38,17 @@ object MotionSpecs {
         stiffness = Spring.StiffnessMedium
     )
 
+    val ViewerZoomSpring = SpringSmooth
+    fun <T> viewerZoomSpring() = spring<T>(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMedium
+    )
+
     // Standard Tween Specs
     fun <T> tweenFast() = tween<T>(durationMillis = DurationFast, easing = EasingStandard)
     fun <T> tweenStandard() = tween<T>(durationMillis = DurationStandard, easing = EasingStandard)
     fun <T> tweenExit() = tween<T>(durationMillis = DurationFast, easing = EasingExit)
+    fun <T> viewerEnter() = tween<T>(durationMillis = DurationFast, easing = EasingEnter)
+    fun <T> viewerExit() = tween<T>(durationMillis = DurationViewerExit, easing = EasingExit)
+    fun <T> viewerChromeToggle() = tween<T>(durationMillis = DurationFast, easing = EasingStandard)
 }
