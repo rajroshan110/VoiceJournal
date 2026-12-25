@@ -352,40 +352,6 @@ fun EditorToolbar(
                         )
                     }
                 }
-
-                VerticalDivider(
-                    modifier = Modifier
-                        .height(24.dp)
-                        .padding(horizontal = Spacing.SpaceX2s),
-                    color = colors.textSecondary.copy(alpha = 0.3f)
-                )
-
-                // GROUP 4: History (Fixed right-aligned Undo/Redo)
-                IconButton(
-                    onClick = { richTextState.undo() },
-                    enabled = richTextState.canUndo,
-                    modifier = Modifier.defaultMinSize(minWidth = 40.dp, minHeight = 40.dp)
-                ) {
-                    Text(
-                        "↶",
-                        color = if (richTextState.canUndo) colors.textPrimary else colors.textSecondary.copy(alpha = 0.35f),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                IconButton(
-                    onClick = { richTextState.redo() },
-                    enabled = richTextState.canRedo,
-                    modifier = Modifier.defaultMinSize(minWidth = 40.dp, minHeight = 40.dp)
-                ) {
-                    Text(
-                        "↷",
-                        color = if (richTextState.canRedo) colors.textPrimary else colors.textSecondary.copy(alpha = 0.35f),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
             }
         }
     }

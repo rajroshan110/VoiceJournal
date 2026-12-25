@@ -322,30 +322,40 @@ fun NoteDetailScreen(
                 onClose = { handleExit() },
                 onMoodSelect = { viewModel.setMood(it) },
                 currentMood = uiState.selectedMood,
-                onSave = {
-                    viewModel.saveEntryWithFeedback { msg ->
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    }
-                },
                 onAddPhoto = { showAddItemSheet = true },
                 createdAt = uiState.createdAt,
                 updatedAt = uiState.updatedAt,
+                canUndo = viewModel.richTextState.canUndo,
+                canRedo = viewModel.richTextState.canRedo,
+                onUndo = { viewModel.undo() },
+                onRedo = { viewModel.redo() },
+                isDraft = uiState.isDraft,
+                isArchived = uiState.isArchived,
+                autosaveStatus = uiState.autosaveStatus,
+                onToggleDraft = if (!viewModel.isEntryEmpty()) {
+                    {
+                        viewModel.toggleDraftStatus { msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                } else null,
+                onArchiveClick = if (!viewModel.isEntryEmpty() && !uiState.isDraft) {
+                    {
+                        if (uiState.isArchived) {
+                            viewModel.toggleArchiveStatus { msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            showArchiveConfirmDialog = true
+                        }
+                    }
+                } else null,
                 onShareNote = if (!viewModel.isEntryEmpty()) { { showShareSheet = true } } else null,
                 onDeleteNote = if (uiState.entryId > 0 && !viewModel.isEntryEmpty()) { { showDeleteConfirmDialog = true } } else null,
                 isSelectionMode = trackSelectionState.isSelectionMode,
                 selectedCount = trackSelectionState.totalSelectedCount,
-                showSaveButton = !viewModel.isEntryEmpty() && uiState.hasUnsavedChanges,
                 onClearSelection = { viewModel.clearTrackSelection() },
                 onDeleteSelectedTracks = { showDeleteSelectedTracksDialog = true },
-                onArchiveClick = {
-                    if (viewModel.isEntryEmpty()) {
-                        Toast.makeText(context, "Cannot archive an empty note!", Toast.LENGTH_SHORT).show()
-                    } else if (uiState.isDraft || uiState.entryId <= 0) {
-                        Toast.makeText(context, "Please save the draft before archiving!", Toast.LENGTH_SHORT).show()
-                    } else {
-                        showArchiveConfirmDialog = true
-                    }
-                },
                 timeFormat = uiState.timeFormat,
                 isMoodEnabled = uiState.isMoodEnabled
             )
