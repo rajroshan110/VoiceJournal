@@ -31,10 +31,33 @@ class RichTextVisualTransformation(
     override fun filter(text: AnnotatedString): TransformedText {
         val document = getDocument()
         val raw = text.text
-        if (raw.isEmpty()) return TransformedText(text, OffsetMapping.Identity)
+        if (raw.isEmpty()) {
+            val emptyPara = document.paragraphs.firstOrNull { it.start == 0 }
+            val emptyPrefix = when (emptyPara?.type) {
+                is ParagraphType.BulletList -> "• "
+                is ParagraphType.NumberedList -> "1. "
+                is ParagraphType.Quote -> "▎ "
+                else -> null
+            } ?: return TransformedText(text, OffsetMapping.Identity)
+
+            val emptyBuilder = AnnotatedString.Builder()
+            emptyBuilder.append(emptyPrefix)
+            if (emptyPara?.type is ParagraphType.Quote) {
+                emptyBuilder.addStyle(
+                    SpanStyle(color = quoteColor, fontWeight = FontWeight.Black),
+                    0,
+                    emptyPrefix.length
+                )
+            }
+            val emptyOffsetMapping = object : OffsetMapping {
+                override fun originalToTransformed(offset: Int): Int = emptyPrefix.length
+                override fun transformedToOriginal(offset: Int): Int = 0
+            }
+            return TransformedText(emptyBuilder.toAnnotatedString(), emptyOffsetMapping)
+        }
 
         // Determine line prefixes for ParagraphTypes
-        val prefixesByStart = mutableMapOf<Int, String>()
+        val prefixesByStart = mutableMapOf<Int, Pair<String, ParagraphType>>()
         var currentNumber = 0
         val sortedParas = document.paragraphs.sortedBy { it.start }
 
@@ -43,16 +66,16 @@ class RichTextVisualTransformation(
             val prev = if (i > 0) sortedParas[i - 1] else null
             when (para.type) {
                 is ParagraphType.BulletList -> {
-                    prefixesByStart[para.start] = "• "
+                    prefixesByStart[para.start] = "• " to para.type
                 }
                 is ParagraphType.NumberedList -> {
                     val isAdjacent = prev != null && prev.type is ParagraphType.NumberedList &&
                             (prev.end == para.start || prev.end + 1 >= para.start)
                     currentNumber = if (isAdjacent) currentNumber + 1 else 1
-                    prefixesByStart[para.start] = "$currentNumber. "
+                    prefixesByStart[para.start] = "$currentNumber. " to para.type
                 }
                 is ParagraphType.Quote -> {
-                    prefixesByStart[para.start] = "▎ "
+                    prefixesByStart[para.start] = "▎ " to para.type
                 }
                 is ParagraphType.Heading -> { /* No prefix */ }
             }
@@ -62,19 +85,21 @@ class RichTextVisualTransformation(
         val originalToTransformed = IntArray(raw.length + 1)
         val transformedToOriginal = ArrayList<Int>(raw.length + 64)
         val builder = AnnotatedString.Builder()
+        val transformedText = StringBuilder(raw.length + 32)
         val prefixRanges = mutableListOf<Triple<Int, Int, ParagraphType>>()
 
         var rawIdx = 0
         while (rawIdx <= raw.length) {
-            val prefix = prefixesByStart[rawIdx]
-            if (prefix != null) {
+            val prefixEntry = prefixesByStart[rawIdx]
+            if (prefixEntry != null) {
+                val (prefix, pType) = prefixEntry
                 val pStart = builder.length
                 for (char in prefix) {
                     transformedToOriginal.add(rawIdx)
                     builder.append(char)
+                    transformedText.append(char)
                 }
                 val pEnd = builder.length
-                val pType = sortedParas.first { it.start == rawIdx }.type
                 prefixRanges.add(Triple(pStart, pEnd, pType))
             }
 
@@ -83,6 +108,7 @@ class RichTextVisualTransformation(
             if (rawIdx < raw.length) {
                 transformedToOriginal.add(rawIdx)
                 builder.append(raw[rawIdx])
+                transformedText.append(raw[rawIdx])
             }
             rawIdx++
         }
@@ -158,8 +184,6 @@ class RichTextVisualTransformation(
         val activeAlignments = document.alignments
 
         if (activeAlignments.isNotEmpty()) {
-            val builderText = builder.toAnnotatedString().text
-
             data class LineInfo(
                 val start: Int,
                 val endWithNl: Int,
@@ -168,9 +192,9 @@ class RichTextVisualTransformation(
 
             val lines = mutableListOf<LineInfo>()
             var lineStart = 0
-            while (lineStart <= builderText.length) {
-                val nextNl = builderText.indexOf('\n', lineStart)
-                val lineEndWithNl = if (nextNl == -1) builderText.length else nextNl + 1
+            while (lineStart <= transformedText.length) {
+                val nextNl = transformedText.indexOf('\n', lineStart)
+                val lineEndWithNl = if (nextNl == -1) transformedText.length else nextNl + 1
 
                 val rawPos = if (lineStart < transformedToOriginal.size) transformedToOriginal[lineStart] else raw.length
                 val align = activeAlignments.firstOrNull { it.start <= rawPos && rawPos <= it.end }?.alignment
@@ -203,7 +227,7 @@ class RichTextVisualTransformation(
                         builder.addStyle(
                             ParagraphStyle(
                                 textAlign = composeAlign,
-                                lineBreak = LineBreak.Heading,
+                                lineBreak = LineBreak.Paragraph,
                                 hyphens = Hyphens.Auto
                             ),
                             groupStart,
@@ -217,8 +241,8 @@ class RichTextVisualTransformation(
             }
         }
 
-        // 3. Pre-process TextDecorations to combine overlapping Underline and Strikethrough
-        val underlineSpans = document.spans.filter { it.type is SpanType.Underline }
+        // 3. Pre-process TextDecorations to combine overlapping Underline, Link, and Strikethrough
+        val underlineSpans = document.spans.filter { it.type is SpanType.Underline || it.type is SpanType.Link }
         val strikeSpans = document.spans.filter { it.type is SpanType.Strikethrough }
 
         val decorationPoints = (underlineSpans.flatMap { listOf(it.start.coerceIn(0, raw.length), it.end.coerceIn(0, raw.length)) } +
@@ -281,8 +305,7 @@ class RichTextVisualTransformation(
                 )
                 is SpanType.Link -> builder.addStyle(
                     SpanStyle(
-                        color = linkColor,
-                        textDecoration = TextDecoration.Underline
+                        color = linkColor
                     ),
                     tStart,
                     tEnd

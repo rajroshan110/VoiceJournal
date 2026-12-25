@@ -43,7 +43,8 @@ import dev.voicejournal.ui.designsystem.theme.tabularNumbers
 enum class SortGroup(val label: String) {
     DATE("Date"),
     RECORDING("Recording"),
-    TITLE("Title")
+    TITLE("Title"),
+    CUSTOM("Custom")
 }
 
 enum class SortOption(
@@ -58,7 +59,8 @@ enum class SortOption(
     DURATION_DESC("Duration (Longest First)", "Longest", SortGroup.RECORDING),
     DURATION_ASC("Duration (Shortest First)", "Shortest", SortGroup.RECORDING),
     TITLE_ASC("Title (A → Z)", "A–Z", SortGroup.TITLE),
-    TITLE_DESC("Title (Z → A)", "Z–A", SortGroup.TITLE)
+    TITLE_DESC("Title (Z → A)", "Z–A", SortGroup.TITLE),
+    MANUAL("Manual Order", "Manual", SortGroup.CUSTOM)
 }
 
 internal fun getPinIcon(tintColor: Color, filled: Boolean = true): ImageVector {

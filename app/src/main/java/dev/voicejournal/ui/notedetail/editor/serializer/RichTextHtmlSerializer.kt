@@ -56,24 +56,39 @@ object RichTextHtmlSerializer {
                 is SpanType.Underline -> "u"
                 is SpanType.Strikethrough -> "s"
                 is SpanType.Code -> "code"
-                is SpanType.Highlight -> "mark"
+                is SpanType.Highlight -> if (t.colorArgb != 0xFFFFEB3BL) {
+                    "mark data-color=\"#${t.colorArgb.toString(16).padStart(8, '0').uppercase()}\""
+                } else {
+                    "mark"
+                }
                 is SpanType.Link -> "a href=\"${escapeHtml(t.url)}\""
             }
-            val closeTag = if (span.type is SpanType.Link) "a" else tag
+            val closeTag = when (span.type) {
+                is SpanType.Link -> "a"
+                is SpanType.Highlight -> "mark"
+                else -> tag
+            }
             events.add(TagEvent(start, false, "<$tag>", 1))
             events.add(TagEvent(end, true, "</$closeTag>", 0))
         }
 
-        // Group consecutive list items into proper <ul>/<ol> wrappers (checking type and text adjacency)
-        val sortedParas = document.paragraphs.sortedBy { it.start }
-        for (i in sortedParas.indices) {
-            val para = sortedParas[i]
+        // Group consecutive list items into proper <ul>/<ol> wrappers (checking type and text adjacency).
+        // Preserve empty BulletList, NumberedList, and Quote items so blank bullets/items survive save & reload.
+        val serializableParas = document.paragraphs
+            .filter { para ->
+                val s = para.start.coerceIn(0, len)
+                val e = para.end.coerceIn(0, len)
+                s < e || para.type is ParagraphType.BulletList || para.type is ParagraphType.NumberedList || para.type is ParagraphType.Quote
+            }
+            .sortedBy { it.start }
+
+        for (i in serializableParas.indices) {
+            val para = serializableParas[i]
             val start = para.start.coerceIn(0, len)
             val end = para.end.coerceIn(0, len)
-            if (start >= end) continue
 
-            val prev = if (i > 0) sortedParas[i - 1] else null
-            val next = if (i + 1 < sortedParas.size) sortedParas[i + 1] else null
+            val prev = if (i > 0) serializableParas[i - 1] else null
+            val next = if (i + 1 < serializableParas.size) serializableParas[i + 1] else null
 
             when (val t = para.type) {
                 is ParagraphType.Heading -> {
@@ -81,28 +96,44 @@ object RichTextHtmlSerializer {
                     events.add(TagEvent(end, true, "</h${t.level}>", -1))
                 }
                 is ParagraphType.Quote -> {
-                    events.add(TagEvent(start, false, "<blockquote>", 2))
-                    events.add(TagEvent(end, true, "</blockquote>", -1))
+                    if (start == end) {
+                        events.add(TagEvent(start, false, "<blockquote></blockquote>", 2))
+                    } else {
+                        events.add(TagEvent(start, false, "<blockquote>", 2))
+                        events.add(TagEvent(end, true, "</blockquote>", -1))
+                    }
                 }
                 is ParagraphType.BulletList -> {
-                    val isAdjacentToPrev = prev != null && prev.type is ParagraphType.BulletList && (prev.end == start || prev.end + 1 >= start)
-                    val isAdjacentToNext = next != null && next.type is ParagraphType.BulletList && (end == next.start || end + 1 >= next.start)
+                    val prevEnd = prev?.end?.coerceIn(0, len)
+                    val nextStart = next?.start?.coerceIn(0, len)
+                    val isAdjacentToPrev = prev != null && prev.type is ParagraphType.BulletList && prevEnd != null && (prevEnd + 1 >= start)
+                    val isAdjacentToNext = next != null && next.type is ParagraphType.BulletList && nextStart != null && (end + 1 >= nextStart)
                     val isFirstInGroup = !isAdjacentToPrev
                     val isLastInGroup = !isAdjacentToNext
                     val openTag = if (isFirstInGroup) "<ul><li>" else "<li>"
                     val closeTag = if (isLastInGroup) "</li></ul>" else "</li>"
-                    events.add(TagEvent(start, false, openTag, 2))
-                    events.add(TagEvent(end, true, closeTag, -1))
+                    if (start == end) {
+                        events.add(TagEvent(start, false, openTag + closeTag, 2))
+                    } else {
+                        events.add(TagEvent(start, false, openTag, 2))
+                        events.add(TagEvent(end, true, closeTag, -1))
+                    }
                 }
                 is ParagraphType.NumberedList -> {
-                    val isAdjacentToPrev = prev != null && prev.type is ParagraphType.NumberedList && (prev.end == start || prev.end + 1 >= start)
-                    val isAdjacentToNext = next != null && next.type is ParagraphType.NumberedList && (end == next.start || end + 1 >= next.start)
+                    val prevEnd = prev?.end?.coerceIn(0, len)
+                    val nextStart = next?.start?.coerceIn(0, len)
+                    val isAdjacentToPrev = prev != null && prev.type is ParagraphType.NumberedList && prevEnd != null && (prevEnd + 1 >= start)
+                    val isAdjacentToNext = next != null && next.type is ParagraphType.NumberedList && nextStart != null && (end + 1 >= nextStart)
                     val isFirstInGroup = !isAdjacentToPrev
                     val isLastInGroup = !isAdjacentToNext
                     val openTag = if (isFirstInGroup) "<ol><li>" else "<li>"
                     val closeTag = if (isLastInGroup) "</li></ol>" else "</li>"
-                    events.add(TagEvent(start, false, openTag, 2))
-                    events.add(TagEvent(end, true, closeTag, -1))
+                    if (start == end) {
+                        events.add(TagEvent(start, false, openTag + closeTag, 2))
+                    } else {
+                        events.add(TagEvent(start, false, openTag, 2))
+                        events.add(TagEvent(end, true, closeTag, -1))
+                    }
                 }
             }
         }
@@ -156,7 +187,14 @@ object RichTextHtmlSerializer {
         return sb.toString()
     }
 
-    private val HTML_TAG_REGEX = Regex("""<(?:b|strong|i|em|u|s|strike|del|code|pre|mark|a|h[1-6]|blockquote|ul|ol|li|p|div|center)\b""", RegexOption.IGNORE_CASE)
+    private val HTML_TAG_REGEX = Regex("""<(?:b|strong|i|em|u|s|strike|del|code|pre|mark|a|h[1-6]|blockquote|ul|ol|li|p|div|center|br|span|font)\b""", RegexOption.IGNORE_CASE)
+    private val KNOWN_HTML_TAGS = setOf(
+        "b", "strong", "i", "em", "u", "s", "strike", "del",
+        "code", "pre", "mark", "a",
+        "h1", "h2", "h3", "h4", "h5", "h6",
+        "blockquote", "ul", "ol", "li", "p", "div", "center", "br", "span", "font"
+    )
+    private val TEXT_ALIGN_CSS_REGEX = Regex("""text-align\s*:\s*(left|center|right|start|end)\b""", RegexOption.IGNORE_CASE)
 
     fun fromHtml(html: String?): RichTextDocument {
         if (html.isNullOrEmpty()) return RichTextDocument.EMPTY
@@ -183,8 +221,8 @@ object RichTextHtmlSerializer {
         val attrRegex = Regex("""([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
         for (m in attrRegex.findAll(tagContent)) {
             val name = m.groupValues[1].lowercase()
-            val value = m.groupValues[2].ifEmpty { m.groupValues[3].ifEmpty { m.groupValues[4] } }
-            attrs[name] = value
+            val rawValue = m.groupValues[2].ifEmpty { m.groupValues[3].ifEmpty { m.groupValues[4] } }
+            attrs[name] = decodeHtmlEntities(rawValue)
         }
         return attrs
     }
@@ -236,73 +274,99 @@ object RichTextHtmlSerializer {
                     val fullTag = html.substring(i, closeIdx + 1)
                     val isClosing = fullTag.startsWith("</")
                     val tagBody = fullTag.trim('<', '>', '/').trim()
-                    val tagName = tagBody.split(Regex("\\s+"))[0].lowercase()
+                    val firstCharValid = tagBody.isNotEmpty() && tagBody[0].isLetter()
+                    val tagName = if (firstCharValid) tagBody.split(Regex("\\s+"))[0].lowercase() else ""
 
-                    if (!isClosing) {
-                        val attributes = parseAttributes(tagBody)
-                        tagStack.add(OpenTagInfo(tagName, cleanText.length, attributes))
-                    } else {
-                        val stackIdx = tagStack.indexOfLast { it.name == tagName }
-                        if (stackIdx != -1) {
-                            val openTag = tagStack.removeAt(stackIdx)
-                            val startPos = openTag.startPos
-                            val endPos = cleanText.length
-                            if (endPos > startPos) {
-                                when (openTag.name) {
-                                    "b", "strong" -> spans.add(SpanRange(SpanType.Bold, startPos, endPos))
-                                    "i", "em" -> spans.add(SpanRange(SpanType.Italic, startPos, endPos))
-                                    "u" -> spans.add(SpanRange(SpanType.Underline, startPos, endPos))
-                                    "s", "strike", "del" -> spans.add(SpanRange(SpanType.Strikethrough, startPos, endPos))
-                                    "code", "pre" -> spans.add(SpanRange(SpanType.Code, startPos, endPos))
-                                    "mark" -> spans.add(SpanRange(SpanType.Highlight(), startPos, endPos))
-                                    "a" -> {
-                                        val url = openTag.attributes["href"] ?: ""
-                                        spans.add(SpanRange(SpanType.Link(url), startPos, endPos))
-                                    }
-                                    "h1" -> paragraphs.add(ParagraphRange(ParagraphType.Heading(1), startPos, endPos))
-                                    "h2" -> paragraphs.add(ParagraphRange(ParagraphType.Heading(2), startPos, endPos))
-                                    "h3" -> paragraphs.add(ParagraphRange(ParagraphType.Heading(3), startPos, endPos))
-                                    "h4" -> paragraphs.add(ParagraphRange(ParagraphType.Heading(4), startPos, endPos))
-                                    "h5" -> paragraphs.add(ParagraphRange(ParagraphType.Heading(5), startPos, endPos))
-                                    "h6" -> paragraphs.add(ParagraphRange(ParagraphType.Heading(6), startPos, endPos))
-                                    "blockquote" -> paragraphs.add(ParagraphRange(ParagraphType.Quote, startPos, endPos))
-                                    "li" -> {
-                                        val isOrdered = tagStack.any { it.name == "ol" }
-                                        val pType = if (isOrdered) ParagraphType.NumberedList() else ParagraphType.BulletList
-                                        paragraphs.add(ParagraphRange(pType, startPos, endPos))
-                                    }
-                                    "ul" -> {
-                                        // If ul contained text without <li>, add paragraph for it
-                                        val hasChildLi = paragraphs.any { it.type is ParagraphType.BulletList && it.start >= startPos && it.end <= endPos }
-                                        if (!hasChildLi) {
-                                            paragraphs.add(ParagraphRange(ParagraphType.BulletList, startPos, endPos))
+                    if (tagName in KNOWN_HTML_TAGS) {
+                        if (tagName == "br") {
+                            cleanText.append('\n')
+                            i = closeIdx + 1
+                            continue
+                        }
+
+                        if (!isClosing) {
+                            val attributes = parseAttributes(tagBody)
+                            tagStack.add(OpenTagInfo(tagName, cleanText.length, attributes))
+                        } else {
+                            val stackIdx = tagStack.indexOfLast { it.name == tagName }
+                            if (stackIdx != -1) {
+                                val openTag = tagStack.removeAt(stackIdx)
+                                val startPos = openTag.startPos
+                                val endPos = cleanText.length
+                                if (endPos > startPos) {
+                                    when (openTag.name) {
+                                        "b", "strong" -> spans.add(SpanRange(SpanType.Bold, startPos, endPos))
+                                        "i", "em" -> spans.add(SpanRange(SpanType.Italic, startPos, endPos))
+                                        "u" -> spans.add(SpanRange(SpanType.Underline, startPos, endPos))
+                                        "s", "strike", "del" -> spans.add(SpanRange(SpanType.Strikethrough, startPos, endPos))
+                                        "code", "pre" -> spans.add(SpanRange(SpanType.Code, startPos, endPos))
+                                        "mark" -> {
+                                            val colorHex = openTag.attributes["data-color"]?.removePrefix("#")
+                                            val colorArgb = colorHex?.toLongOrNull(16) ?: 0xFFFFEB3BL
+                                            spans.add(SpanRange(SpanType.Highlight(colorArgb), startPos, endPos))
+                                        }
+                                        "a" -> {
+                                            val url = openTag.attributes["href"] ?: ""
+                                            spans.add(SpanRange(SpanType.Link(url), startPos, endPos))
+                                        }
+                                        "h1" -> paragraphs.add(ParagraphRange(ParagraphType.Heading(1), startPos, endPos))
+                                        "h2" -> paragraphs.add(ParagraphRange(ParagraphType.Heading(2), startPos, endPos))
+                                        "h3" -> paragraphs.add(ParagraphRange(ParagraphType.Heading(3), startPos, endPos))
+                                        "h4" -> paragraphs.add(ParagraphRange(ParagraphType.Heading(4), startPos, endPos))
+                                        "h5" -> paragraphs.add(ParagraphRange(ParagraphType.Heading(5), startPos, endPos))
+                                        "h6" -> paragraphs.add(ParagraphRange(ParagraphType.Heading(6), startPos, endPos))
+                                        "blockquote" -> paragraphs.add(ParagraphRange(ParagraphType.Quote, startPos, endPos))
+                                        "li" -> {
+                                            val isOrdered = tagStack.any { it.name == "ol" }
+                                            val pType = if (isOrdered) ParagraphType.NumberedList() else ParagraphType.BulletList
+                                            paragraphs.add(ParagraphRange(pType, startPos, endPos))
+                                        }
+                                        "ul" -> {
+                                            // If ul contained text without <li>, add paragraph for it
+                                            val hasChildLi = paragraphs.any { it.type is ParagraphType.BulletList && it.start >= startPos && it.end <= endPos }
+                                            if (!hasChildLi) {
+                                                paragraphs.add(ParagraphRange(ParagraphType.BulletList, startPos, endPos))
+                                            }
+                                        }
+                                        "ol" -> {
+                                            val hasChildLi = paragraphs.any { it.type is ParagraphType.NumberedList && it.start >= startPos && it.end <= endPos }
+                                            if (!hasChildLi) {
+                                                paragraphs.add(ParagraphRange(ParagraphType.NumberedList(), startPos, endPos))
+                                            }
                                         }
                                     }
-                                    "ol" -> {
-                                        val hasChildLi = paragraphs.any { it.type is ParagraphType.NumberedList && it.start >= startPos && it.end <= endPos }
-                                        if (!hasChildLi) {
-                                            paragraphs.add(ParagraphRange(ParagraphType.NumberedList(), startPos, endPos))
+
+                                    val style = openTag.attributes["style"] ?: ""
+                                    val alignAttr = openTag.attributes["align"] ?: ""
+                                    val cssAlign = TEXT_ALIGN_CSS_REGEX.find(style)?.groupValues?.get(1)?.lowercase()
+                                    val effectiveAlign = cssAlign ?: alignAttr.lowercase()
+                                    val alignment = when {
+                                        openTag.name == "center" -> TextAlignment.Center
+                                        effectiveAlign == "center" -> TextAlignment.Center
+                                        effectiveAlign == "right" || effectiveAlign == "end" -> TextAlignment.End
+                                        effectiveAlign == "left" || effectiveAlign == "start" -> TextAlignment.Start
+                                        else -> null
+                                    }
+                                    if (alignment != null) {
+                                        alignments.add(AlignmentRange(alignment, startPos, endPos))
+                                    }
+                                } else if (endPos == startPos) {
+                                    when (openTag.name) {
+                                        "li" -> {
+                                            val isOrdered = tagStack.any { it.name == "ol" }
+                                            val pType = if (isOrdered) ParagraphType.NumberedList() else ParagraphType.BulletList
+                                            paragraphs.add(ParagraphRange(pType, startPos, endPos))
+                                        }
+                                        "blockquote" -> {
+                                            paragraphs.add(ParagraphRange(ParagraphType.Quote, startPos, endPos))
                                         }
                                     }
-                                }
-
-                                val style = openTag.attributes["style"] ?: ""
-                                val alignAttr = openTag.attributes["align"] ?: ""
-                                val alignment = when {
-                                    openTag.name == "center" -> TextAlignment.Center
-                                    style.contains("text-align:center", ignoreCase = true) || style.contains("text-align: center", ignoreCase = true) || alignAttr.equals("center", ignoreCase = true) -> TextAlignment.Center
-                                    style.contains("text-align:right", ignoreCase = true) || style.contains("text-align: right", ignoreCase = true) || alignAttr.equals("right", ignoreCase = true) -> TextAlignment.End
-                                    style.contains("text-align:left", ignoreCase = true) || style.contains("text-align: left", ignoreCase = true) || alignAttr.equals("left", ignoreCase = true) -> TextAlignment.Start
-                                    else -> null
-                                }
-                                if (alignment != null) {
-                                    alignments.add(AlignmentRange(alignment, startPos, endPos))
                                 }
                             }
                         }
+                        i = closeIdx + 1
+                        continue
                     }
-                    i = closeIdx + 1
-                    continue
                 }
             }
 
@@ -337,7 +401,13 @@ object RichTextHtmlSerializer {
         for (para in paragraphs) {
             val pStart = para.start.coerceIn(0, textStr.length)
             val pEnd = para.end.coerceIn(0, textStr.length)
-            if (pStart >= pEnd) continue
+            if (pStart == pEnd) {
+                if (para.type is ParagraphType.BulletList || para.type is ParagraphType.NumberedList || para.type is ParagraphType.Quote) {
+                    normalizedParagraphs.add(para.copy(start = pStart, end = pEnd))
+                }
+                continue
+            }
+            if (pStart > pEnd) continue
             val paraSubstring = textStr.substring(pStart, pEnd)
             if (paraSubstring.contains('\n')) {
                 var lineStart = pStart

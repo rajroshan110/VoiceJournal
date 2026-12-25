@@ -23,14 +23,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,9 +79,12 @@ fun EntryCard(
     onPlayPauseTrackClick: (AudioTrack) -> Unit = {},
     onSeekTrackFraction: (AudioTrack, Float) -> Unit = { _, _ -> },
     onCardClick: () -> Unit,
-    onImageClick: (String) -> Unit,
+    onImageClick: (Int) -> Unit,
     isSelected: Boolean = false,
     onLongClick: () -> Unit = {},
+    showDragHandle: Boolean = false,
+    isDragging: Boolean = false,
+    dragHandle: (@Composable (Modifier) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -100,8 +107,12 @@ fun EntryCard(
             hasAudio = entry.allAudioTracks.isNotEmpty(),
             updatedAt = entry.updatedAt,
             isSelected = isSelected,
+            isActiveEntry = isActiveEntry,
             onClick = onCardClick,
             onLongClick = onLongClick,
+            showDragHandle = showDragHandle,
+            isDragging = isDragging,
+            dragHandle = dragHandle,
             modifier = modifier
         )
         return
@@ -115,7 +126,12 @@ fun EntryCard(
                 .padding(horizontal = Spacing.SpaceLg, vertical = Spacing.SpaceX2s)
                 .clip(RoundedCornerShape(Radius.RadiusLg))
                 .border(
-                    Border.getSelectionBorder(isSelected, colors.primary, colors.border),
+                    width = if (isDragging) 1.dp else if (isSelected) Border.getSelectionBorder(true, colors.primary, colors.border).width else Border.WidthThin,
+                    color = when {
+                        isDragging -> colors.primary.copy(alpha = 0.65f)
+                        isSelected -> colors.primary
+                        else -> colors.border
+                    },
                     shape = RoundedCornerShape(Radius.RadiusLg)
                 )
                 .combinedClickable(
@@ -123,7 +139,10 @@ fun EntryCard(
                     onLongClick = onLongClick
                 ),
             shape = RoundedCornerShape(Radius.RadiusLg),
-            colors = CardDefaults.cardColors(containerColor = colors.surface)
+            colors = CardDefaults.cardColors(
+                containerColor = if (isDragging) colors.surfaceVariant else colors.surface
+            ),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -137,13 +156,15 @@ fun EntryCard(
                     isMoodEnabled = isMoodEnabled,
                     isSelected = isSelected,
                     isActiveEntry = false,
-                    isClassic = true
+                    isClassic = true,
+                    dragHandle = if (showDragHandle) dragHandle else null
                 )
 
                 Spacer(modifier = Modifier.height(Spacing.SpaceXs))
 
                 EntryMediaRow(
                     thumbnails = entry.mediaThumbnails,
+                    mediaItems = entry.images,
                     onImageClick = onImageClick,
                     modifier = Modifier.padding(bottom = Spacing.SpaceXs)
                 )
@@ -179,16 +200,18 @@ fun EntryCard(
     }
 
     val targetContainerColor = when {
+        isDragging -> colors.surfaceVariant
         isSelected -> colors.primaryContainer.copy(alpha = 0.24f)
         isActiveEntry -> colors.primaryContainer.copy(alpha = 0.12f)
         else -> Color.Transparent
     }
 
-    val rowBgColor by animateColorAsState(
+    val animatedBgColor by animateColorAsState(
         targetValue = targetContainerColor,
         animationSpec = tween(durationMillis = MotionSpecs.DurationFast),
         label = "EntryRowColor"
     )
+    val rowBgColor = if (isDragging) colors.surfaceVariant else animatedBgColor
 
     Row(
         modifier = modifier
@@ -221,13 +244,15 @@ fun EntryCard(
                 isMoodEnabled = isMoodEnabled,
                 isSelected = isSelected,
                 isActiveEntry = isActiveEntry,
-                isClassic = false
+                isClassic = false,
+                dragHandle = if (showDragHandle) dragHandle else null
             )
 
             if (entry.mediaThumbnails.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(Spacing.SpaceXs))
                 EntryMediaRow(
                     thumbnails = entry.mediaThumbnails,
+                    mediaItems = entry.images,
                     onImageClick = onImageClick
                 )
             }
@@ -293,16 +318,26 @@ private fun CompactEntryRow(
     hasAudio: Boolean,
     updatedAt: Long,
     isSelected: Boolean,
+    isActiveEntry: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    showDragHandle: Boolean = false,
+    isDragging: Boolean = false,
+    dragHandle: (@Composable (Modifier) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = AppTheme.colors
-    val rowBgColor by animateColorAsState(
-        targetValue = if (isSelected) colors.primaryContainer.copy(alpha = 0.24f) else Color.Transparent,
+    val animatedBgColor by animateColorAsState(
+        targetValue = when {
+            isDragging -> colors.surfaceVariant
+            isSelected -> colors.primaryContainer.copy(alpha = 0.24f)
+            isActiveEntry -> colors.primaryContainer.copy(alpha = 0.12f)
+            else -> Color.Transparent
+        },
         animationSpec = tween(durationMillis = MotionSpecs.DurationFast),
         label = "CompactEntryRowColor"
     )
+    val rowBgColor = if (isDragging) colors.surfaceVariant else animatedBgColor
     val modifiedAgeText = remember(updatedAt) {
         TimeFormatter.formatCompactRelativeAge(updatedAt)
     }
@@ -329,7 +364,12 @@ private fun CompactEntryRow(
         Row(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = Spacing.SpaceLg, vertical = 10.dp),
+                .padding(
+                    start = Spacing.SpaceLg,
+                    end = if (showDragHandle && dragHandle != null) Spacing.SpaceMd else Spacing.SpaceLg,
+                    top = 10.dp,
+                    bottom = 10.dp
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val displayLine = cleanTitle ?: noteContent ?: if (hasAudio) "Voice note" else "Untitled note"
@@ -350,10 +390,15 @@ private fun CompactEntryRow(
             Text(
                 text = modifiedAgeText,
                 style = MaterialTheme.typography.labelSmall.tabularNumbers(),
-                color = colors.textSecondary,
+                color = if (isActiveEntry) colors.primary else colors.textSecondary,
+                fontWeight = if (isActiveEntry) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1,
                 softWrap = false
             )
+            if (showDragHandle && dragHandle != null) {
+                Spacer(modifier = Modifier.width(Spacing.SpaceX2s))
+                dragHandle(Modifier)
+            }
         }
     }
 }
@@ -366,7 +411,8 @@ private fun EntryMetadataRow(
     isMoodEnabled: Boolean,
     isSelected: Boolean,
     isActiveEntry: Boolean,
-    isClassic: Boolean
+    isClassic: Boolean,
+    dragHandle: (@Composable (Modifier) -> Unit)? = null
 ) {
     val colors = AppTheme.colors
     Row(
@@ -404,8 +450,14 @@ private fun EntryMetadataRow(
                     style = if (isClassic) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium
                 )
             }
-            if (isSelected) {
+            if (dragHandle != null) {
                 if (isMoodEnabled) {
+                    Spacer(modifier = Modifier.width(Spacing.SpaceX2s))
+                }
+                dragHandle(Modifier)
+            }
+            if (isSelected) {
+                if (isMoodEnabled || dragHandle != null) {
                     Spacer(modifier = Modifier.width(Spacing.SpaceXs))
                 }
                 Icon(
@@ -422,40 +474,106 @@ private fun EntryMetadataRow(
 @Composable
 private fun EntryMediaRow(
     thumbnails: List<String>,
-    onImageClick: (String) -> Unit,
+    mediaItems: List<dev.voicejournal.domain.model.EntryImage> = emptyList(),
+    onImageClick: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (thumbnails.isEmpty()) return
     val context = LocalContext.current
     val colors = AppTheme.colors
+    val overflowCount = (thumbnails.size - 4).coerceAtLeast(0)
+    val itemsByPath = remember(mediaItems) { mediaItems.associateBy { it.imagePath } }
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs),
         modifier = modifier.fillMaxWidth()
     ) {
-        thumbnails.take(4).forEach { imagePath ->
-            val imageRequest = remember(imagePath, context) {
-                val modelObj: Any = if (imagePath.startsWith("/")) File(imagePath) else imagePath
-                ImageRequest.Builder(context)
-                    .data(modelObj)
-                    .size(160)
-                    .crossfade(true)
-                    .build()
+        thumbnails.take(4).forEachIndexed { index, imagePath ->
+            androidx.compose.runtime.key(imagePath) {
+            val meta = itemsByPath[imagePath]
+            val isVideo = meta?.isVideo == true || dev.voicejournal.data.storage.MediaStorageManager.isVideoPath(imagePath)
+            var resolvedThumb by remember(imagePath, meta?.thumbnailPath) {
+                mutableStateOf(
+                    if (isVideo) meta?.thumbnailPath?.takeIf { it.isNotBlank() && File(it).exists() } else imagePath
+                )
             }
+            LaunchedEffect(imagePath, isVideo) {
+                if (isVideo && resolvedThumb == null) {
+                    resolvedThumb = dev.voicejournal.data.media.VideoProcessor.ensureThumbnail(context, imagePath)
+                }
+            }
+            val displayPath = resolvedThumb
+            val cacheKey = remember(displayPath) {
+                displayPath?.let { dev.voicejournal.data.storage.MediaStorageManager.mediaMemoryCacheKey(it) }
+            }
+            val imageRequest = remember(displayPath, cacheKey, context) {
+                displayPath?.let { path ->
+                    val modelObj: Any = if (path.startsWith("/")) File(path) else path
+                    ImageRequest.Builder(context)
+                        .data(modelObj)
+                        .apply {
+                            if (cacheKey != null) memoryCacheKey(cacheKey)
+                        }
+                        .size(160)
+                        .crossfade(false)
+                        .build()
+                }
+            }
+            val isOverflowTile = index == 3 && overflowCount > 0
             Box(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(Radius.RadiusSm))
+                    .background(if (isVideo) androidx.compose.ui.graphics.Color(0xFF141416) else colors.surfaceVariant)
+                    .clickable { onImageClick(index) }
             ) {
-                AsyncImage(
-                    model = imageRequest,
-                    contentDescription = "Media Preview",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(colors.surfaceVariant)
-                        .clickable { onImageClick(imagePath) }
-                )
+                if (imageRequest != null) {
+                    AsyncImage(
+                        model = imageRequest,
+                        contentDescription = when {
+                            isOverflowTile -> "Media preview ${index + 1}, plus $overflowCount more"
+                            isVideo -> "Video preview ${index + 1}"
+                            else -> "Media preview ${index + 1}"
+                        },
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                if (isVideo && !isOverflowTile) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(20.dp)
+                            .background(
+                                androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.65f),
+                                androidx.compose.foundation.shape.CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "Video",
+                            tint = androidx.compose.ui.graphics.Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+                if (isOverflowTile) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.52f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "+$overflowCount",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = androidx.compose.ui.graphics.Color.White
+                        )
+                    }
+                }
+            }
             }
         }
     }

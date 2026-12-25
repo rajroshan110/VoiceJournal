@@ -535,4 +535,207 @@ class FormattingEngineTest {
         assertEquals(0, withInactive.spans[0].start)
         assertEquals(5, withInactive.spans[0].end)
     }
+
+    @Test
+    fun `replacement inside styled span preserves inserted length instead of shrinking`() {
+        val doc = RichTextDocument(
+            text = "this is teh test",
+            spans = listOf(SpanRange(SpanType.Bold, 0, 16))
+        )
+        val adjusted = FormattingEngine.adjustSpansOnTextChange(
+            oldDocument = doc,
+            newText = "this is the test",
+            changePos = 8,
+            charsDeleted = 3,
+            charsInserted = 3,
+            activeStyles = emptySet()
+        )
+        assertEquals(1, adjusted.spans.size)
+        assertEquals(0, adjusted.spans[0].start)
+        assertEquals(16, adjusted.spans[0].end)
+
+        // Shorter replacement inside span shrinks only by delta
+        val shorter = FormattingEngine.adjustSpansOnTextChange(
+            oldDocument = doc,
+            newText = "this is a test",
+            changePos = 8,
+            charsDeleted = 3,
+            charsInserted = 1,
+            activeStyles = emptySet()
+        )
+        assertEquals(1, shorter.spans.size)
+        assertEquals(0, shorter.spans[0].start)
+        assertEquals(14, shorter.spans[0].end)
+
+        // Partial overlap replacement before a span preserves trailing bold characters accurately
+        val partialDoc = RichTextDocument(
+            text = "abcdefghij",
+            spans = listOf(SpanRange(SpanType.Bold, 5, 10)) // "fghij"
+        )
+        val partial = FormattingEngine.adjustSpansOnTextChange(
+            oldDocument = partialDoc,
+            newText = "abc12hij",
+            changePos = 3,
+            charsDeleted = 4,
+            charsInserted = 2,
+            activeStyles = emptySet()
+        )
+        assertEquals(1, partial.spans.size)
+        assertEquals(5, partial.spans[0].start) // "hij"
+        assertEquals(8, partial.spans[0].end)
+    }
+
+    @Test
+    fun `adjacent links with different URLs and highlights with different colors do not merge`() {
+        val doc = RichTextDocument(
+            text = "AlphaBeta",
+            spans = listOf(
+                SpanRange(SpanType.Link("https://a.com"), 0, 5),
+                SpanRange(SpanType.Highlight(0xFFFFEB3BL), 0, 5)
+            )
+        )
+        val withSecondLink = FormattingEngine.applySpan(doc, SpanType.Link("https://b.com"), 5, 9)
+        val links = withSecondLink.spans.filter { it.type is SpanType.Link }
+        assertEquals(2, links.size)
+        assertEquals(SpanType.Link("https://a.com"), links[0].type)
+        assertEquals(SpanType.Link("https://b.com"), links[1].type)
+
+        val withSecondHighlight = FormattingEngine.applySpan(withSecondLink, SpanType.Highlight(0xFF81D4FAL), 5, 9)
+        val highlights = withSecondHighlight.spans.filter { it.type is SpanType.Highlight }
+        assertEquals(2, highlights.size)
+        assertEquals(0xFFFFEB3BL, (highlights[0].type as SpanType.Highlight).colorArgb)
+        assertEquals(0xFF81D4FAL, (highlights[1].type as SpanType.Highlight).colorArgb)
+    }
+
+    @Test
+    fun `composing commit with newline and Enter replacing selection trigger smart list handling`() {
+        val doc = RichTextDocument(
+            text = "Ite",
+            paragraphs = listOf(ParagraphRange(ParagraphType.BulletList, 0, 3))
+        )
+        // IME commits "m\n" in one step
+        val afterComposingEnter = FormattingEngine.adjustSpansOnTextChange(
+            oldDocument = doc,
+            newText = "Item\n",
+            changePos = 3,
+            charsDeleted = 0,
+            charsInserted = 2,
+            activeStyles = emptySet()
+        )
+        assertEquals(2, afterComposingEnter.paragraphs.size)
+        assertEquals(ParagraphRange(ParagraphType.BulletList, 0, 4), afterComposingEnter.paragraphs[0])
+        assertEquals(ParagraphRange(ParagraphType.BulletList, 5, 5), afterComposingEnter.paragraphs[1])
+
+        // Select "em" in "Item" and press Enter
+        val fullDoc = RichTextDocument(
+            text = "Item",
+            paragraphs = listOf(ParagraphRange(ParagraphType.Heading(1), 0, 4))
+        )
+        val afterSelectionEnter = FormattingEngine.adjustSpansOnTextChange(
+            oldDocument = fullDoc,
+            newText = "It\n",
+            changePos = 2,
+            charsDeleted = 2,
+            charsInserted = 1,
+            activeStyles = emptySet()
+        )
+        assertEquals(1, afterSelectionEnter.paragraphs.size)
+        assertEquals(ParagraphRange(ParagraphType.Heading(1), 0, 2), afterSelectionEnter.paragraphs[0])
+    }
+
+    @Test
+    fun `Enter at start index 0 of formatted span does not pull newline into span`() {
+        val doc = RichTextDocument(
+            text = "Hello",
+            spans = listOf(SpanRange(SpanType.Bold, 0, 5))
+        )
+        val adjusted = FormattingEngine.adjustSpansOnTextChange(
+            oldDocument = doc,
+            newText = "\nHello",
+            changePos = 0,
+            charsDeleted = 0,
+            charsInserted = 1,
+            activeStyles = setOf(SpanType.Bold)
+        )
+        assertEquals(1, adjusted.spans.size)
+        assertEquals(1, adjusted.spans[0].start)
+        assertEquals(6, adjusted.spans[0].end)
+    }
+
+    @Test
+    fun `deleting full bullet line, empty bullet below plain line, or select-all leaves no ghost formatting`() {
+        // 1. Delete "Item 1\n" between normal lines
+        val doc1 = RichTextDocument(
+            text = "Normal\nItem 1\nAfter",
+            paragraphs = listOf(ParagraphRange(ParagraphType.BulletList, 7, 13))
+        ).normalize()
+        val afterDelLine = FormattingEngine.adjustSpansOnTextChange(
+            oldDocument = doc1,
+            newText = "Normal\nAfter",
+            changePos = 7,
+            charsDeleted = 7,
+            charsInserted = 0,
+            activeStyles = emptySet()
+        ).normalize()
+        assertTrue(afterDelLine.paragraphs.isEmpty())
+
+        // 2. Backspace empty bullet on line 2 below plain line 1
+        val doc2 = RichTextDocument(
+            text = "Intro\n",
+            paragraphs = listOf(ParagraphRange(ParagraphType.BulletList, 6, 6))
+        ).normalize()
+        val afterBackspaceEmpty = FormattingEngine.adjustSpansOnTextChange(
+            oldDocument = doc2,
+            newText = "Intro",
+            changePos = 5,
+            charsDeleted = 1,
+            charsInserted = 0,
+            activeStyles = emptySet()
+        ).normalize()
+        assertTrue(afterBackspaceEmpty.paragraphs.isEmpty())
+
+        // 3. Select-All + Delete clears heading, bullet, and alignment
+        val doc3 = RichTextDocument(
+            text = "Title\nBullet",
+            paragraphs = listOf(
+                ParagraphRange(ParagraphType.Heading(1), 0, 5),
+                ParagraphRange(ParagraphType.BulletList, 6, 12)
+            ),
+            alignments = listOf(AlignmentRange(TextAlignment.Center, 0, 5))
+        ).normalize()
+        val afterClearAll = FormattingEngine.adjustSpansOnTextChange(
+            oldDocument = doc3,
+            newText = "",
+            changePos = 0,
+            charsDeleted = 12,
+            charsInserted = 0,
+            activeStyles = emptySet()
+        ).normalize()
+        assertTrue(afterClearAll.paragraphs.isEmpty())
+        assertTrue(afterClearAll.alignments.isEmpty())
+    }
+
+    @Test
+    fun `getParagraphBounds excludes next line when selection ends right after newline`() {
+        val text = "Line 1\nLine 2"
+        val bounds = FormattingEngine.getParagraphBounds(text, TextRange(0, 7))
+        assertEquals(Pair(0, 6), bounds)
+
+        val doc = RichTextDocument(text = text)
+        val toggled = FormattingEngine.toggleParagraph(doc, ParagraphType.BulletList, TextRange(0, 7))
+        assertEquals(1, toggled.paragraphs.size)
+        assertEquals(0, toggled.paragraphs[0].start)
+        assertEquals(6, toggled.paragraphs[0].end)
+    }
+
+    @Test
+    fun `isSpanActive point check at start of later span matches RichTextState cursor semantics`() {
+        val doc = RichTextDocument(
+            text = "Hello Bold",
+            spans = listOf(SpanRange(SpanType.Bold, 6, 10))
+        )
+        assertFalse(FormattingEngine.isSpanActive(doc, SpanType.Bold, 6, 6))
+        assertTrue(FormattingEngine.isSpanActive(doc, SpanType.Bold, 7, 7))
+        assertTrue(FormattingEngine.isSpanActive(doc, SpanType.Bold, 10, 10))
+    }
 }

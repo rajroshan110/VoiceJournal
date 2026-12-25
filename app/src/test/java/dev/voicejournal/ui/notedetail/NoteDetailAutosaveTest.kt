@@ -305,4 +305,26 @@ class NoteDetailAutosaveTest {
         assertEquals("Saved on AppLock stop", savedSlot.captured.title)
         assertTrue(audioFile.exists())
     }
+
+    @Test
+    fun `editing rich text updates uiState userText so Share reflects latest content`() = runTest(testDispatcher) {
+        val saveUseCase = mockk<SaveEntryUseCase>()
+        coEvery { saveUseCase.invoke(any()) } returns 44L
+
+        val vm = createViewModel(saveEntryUseCase = saveUseCase)
+        vm.resetNewEntryState()
+        advanceUntilIdle()
+
+        vm.richTextState.onTextFieldValueChange(
+            androidx.compose.ui.text.input.TextFieldValue(
+                text = "Fresh note body",
+                selection = androidx.compose.ui.text.TextRange(15)
+            )
+        )
+        advanceUntilIdle()
+        vm.flushAutosaveNow()
+        advanceUntilIdle()
+
+        assertEquals("Fresh note body", vm.uiState.value.userText)
+    }
 }

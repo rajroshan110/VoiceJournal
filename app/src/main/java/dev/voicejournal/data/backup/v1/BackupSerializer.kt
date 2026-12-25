@@ -64,7 +64,10 @@ class BackupSerializer {
                 deletedAt = e.deletedAt,
                 tagUuids = tagUuids,
                 attachmentUuids = attachmentUuids,
-                extensions = if (e.isPinned) mapOf("is_pinned" to true) else emptyMap()
+                extensions = buildMap {
+                    if (e.isPinned) put("is_pinned", true)
+                    e.manualOrder?.let { put("manual_order", it) }
+                }
             )
 
             jsonArray.put(backupEntry.toJson())

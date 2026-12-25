@@ -9,6 +9,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -29,6 +30,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -38,8 +40,20 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.hypot
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalContext
@@ -59,6 +73,9 @@ import dev.voicejournal.domain.model.JournalFeedStyle
 import dev.voicejournal.domain.model.TagType
 import dev.voicejournal.ui.designsystem.motion.NavigationMotion
 import dev.voicejournal.ui.journal.components.*
+import dev.voicejournal.ui.media.MediaViewerDialog
+import dev.voicejournal.ui.media.MediaViewerState
+import dev.voicejournal.ui.media.toMediaAttachments
 import dev.voicejournal.ui.navigation.BottomNavScrollState
 import dev.voicejournal.ui.navigation.Screen
 import dev.voicejournal.ui.designsystem.components.buttons.AppCompactPillButton
@@ -130,7 +147,8 @@ fun JournalScreen(
 
     var activeSheet by rememberSaveable { mutableStateOf(ActiveSheet.NONE) }
     var isFilterBarVisible by rememberSaveable { mutableStateOf(false) }
-    var selectedLightboxImage by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedMediaViewerEntryId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var selectedMediaViewerIndex by rememberSaveable { mutableIntStateOf(0) }
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
     var showCategorizeSheet by rememberSaveable { mutableStateOf(false) }
     val importLauncher = rememberLauncherForActivityResult(
@@ -229,7 +247,7 @@ fun JournalScreen(
                 }
                 activeSheet = ActiveSheet.NONE
                 showCategorizeSheet = false
-                selectedLightboxImage = null
+                selectedMediaViewerEntryId = null
             }
         }
     }
@@ -333,7 +351,115 @@ fun JournalScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    val hasActiveFiltersOrSearch =
+        uiState.searchQuery.isNotBlank() ||
+            (uiState.isTopicsEnabled && uiState.filterState.selectedTags.isNotEmpty()) ||
+            (uiState.isPeopleEnabled && uiState.filterState.selectedPeople.isNotEmpty()) ||
+            (uiState.isMoodEnabled && uiState.filterState.selectedMoods.isNotEmpty())
+    val canManualReorder = uiState.sortOption == SortOption.MANUAL &&
+        !hasActiveFiltersOrSearch &&
+        !selectionState.isSelectionMode &&
+        uiState.feedState is FeedState.Success
+    val reorderState = rememberJournalReorderState(
+        listState = listState,
+        onCommitOrder = { isPinnedSection, orderedIds ->
+            viewModel.reorderEntriesInSection(isPinnedSection, orderedIds)
+        }
+    )
+    LaunchedEffect(canManualReorder) {
+        if (!canManualReorder) {
+            reorderState.cancelDrag()
+        }
+    }
+    val currentSourceEntries = (uiState.feedState as? FeedState.Success)?.entries ?: emptyList()
+    val displayedEntries = reorderState.displayEntries(currentSourceEntries)
+    val latestDisplayedEntries by rememberUpdatedState(displayedEntries)
+    var containerRootTop by remember { mutableFloatStateOf(0f) }
+    var containerRootLeft by remember { mutableFloatStateOf(0f) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coordinates ->
+                if (coordinates.isAttached) {
+                    val pos = coordinates.positionInRoot()
+                    containerRootLeft = pos.x
+                    containerRootTop = pos.y
+                }
+            }
+            .pointerInput(canManualReorder, reorderState) {
+                if (!canManualReorder) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val downRootX = containerRootLeft + down.position.x
+                    val downRootY = containerRootTop + down.position.y
+                    val hitTarget = reorderState.findHitHandle(downRootX, downRootY) ?: return@awaitEachGesture
+
+                    // Require a deliberate hold (~550 ms) without scrolling before activating drag
+                    val holdTimeoutMs = 550L
+                    val touchSlop = viewConfiguration.touchSlop
+                    reorderState.isPendingHandleHold = true
+                    var holdActivated = false
+                    var holdRootY = downRootY
+                    try {
+                        val releasedOrMoved = withTimeoutOrNull(holdTimeoutMs) {
+                            while (true) {
+                                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull true
+                                if (!change.pressed) return@withTimeoutOrNull true
+                                val dist = hypot(
+                                    (change.position.x - down.position.x).toDouble(),
+                                    (change.position.y - down.position.y).toDouble()
+                                ).toFloat()
+                                if (dist > touchSlop) return@withTimeoutOrNull true
+                                holdRootY = containerRootTop + change.position.y
+                            }
+                            @Suppress("UNREACHABLE_CODE")
+                            true
+                        }
+                        holdActivated = releasedOrMoved == null
+                    } finally {
+                        if (!holdActivated) {
+                            reorderState.isPendingHandleHold = false
+                        }
+                    }
+
+                    if (!holdActivated) return@awaitEachGesture
+
+                    down.consume()
+                    reorderState.startDrag(
+                        entryId = hitTarget.entryId,
+                        isPinned = hitTarget.isPinned,
+                        currentEntries = latestDisplayedEntries,
+                        pointerRootY = holdRootY
+                    )
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null) {
+                                reorderState.endDrag()
+                                break
+                            }
+                            if (!change.pressed) {
+                                change.consume()
+                                reorderState.endDrag()
+                                break
+                            }
+                            val currentRootY = containerRootTop + change.position.y
+                            change.consume()
+                            reorderState.updatePointerPosition(currentRootY)
+                        }
+                    } finally {
+                        reorderState.isPendingHandleHold = false
+                        if (reorderState.isDragging) {
+                            reorderState.endDrag()
+                        }
+                    }
+                }
+            }
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -706,14 +832,22 @@ fun JournalScreen(
                 is FeedState.Success -> {
                     val colors = AppTheme.colors
                     val isClassicStyle = uiState.journalFeedStyle == JournalFeedStyle.CLASSIC
-                    val feedItems = remember(state.entries) {
-                        JournalTimelineGrouper.groupEntries(state.entries)
+                    val feedItems = remember(displayedEntries) {
+                        JournalTimelineGrouper.groupEntries(displayedEntries)
                     }
                     LazyColumn(
                         state = listState,
+                        userScrollEnabled = !reorderState.isDragging,
                         overscrollEffect = null,
                         contentPadding = PaddingValues(top = 0.dp, bottom = bottomContentClearance),
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onGloballyPositioned { coordinates ->
+                                if (coordinates.isAttached) {
+                                    val bounds = coordinates.boundsInRoot()
+                                    reorderState.updateListViewportBounds(bounds.top, bounds.bottom)
+                                }
+                            }
                     ) {
                         if (!uiState.permissionGranted) {
                             item(key = "permission_banner") {
@@ -890,6 +1024,88 @@ fun JournalScreen(
                                         null
                                     }
 
+                                    val isDraggingThis = canManualReorder && reorderState.draggedEntryId == entry.id
+                                    val zOrderModifier = Modifier.zIndex(if (isDraggingThis) 10f else 0f)
+                                    val dragTransformModifier = Modifier.graphicsLayer {
+                                        if (isDraggingThis) {
+                                            translationY = reorderState.translationYFor(entry.id)
+                                            scaleX = 1.01f
+                                            scaleY = 1.01f
+                                        }
+                                    }
+                                    val dragSurfaceModifier = if (isDraggingThis && !isClassicStyle) {
+                                        Modifier
+                                            .padding(horizontal = Spacing.SpaceXs)
+                                            .clip(RoundedCornerShape(Radius.RadiusLg))
+                                            .background(
+                                                color = colors.surfaceVariant,
+                                                shape = RoundedCornerShape(Radius.RadiusLg)
+                                            )
+                                            .border(
+                                                width = 1.dp,
+                                                color = colors.primary.copy(alpha = 0.65f),
+                                                shape = RoundedCornerShape(Radius.RadiusLg)
+                                            )
+                                    } else {
+                                        Modifier
+                                    }
+                                    val placementModifier = if (isDraggingThis) {
+                                        Modifier
+                                    } else {
+                                        Modifier.animateItem(
+                                            placementSpec = if (canManualReorder) {
+                                                androidx.compose.animation.core.tween(
+                                                    durationMillis = 150,
+                                                    easing = androidx.compose.animation.core.FastOutSlowInEasing
+                                                )
+                                            } else {
+                                                null
+                                            }
+                                        )
+                                    }
+                                    val reorderAccessibilityModifier = if (canManualReorder) {
+                                        val sectionEntries = displayedEntries.filter { it.isPinned == entry.isPinned }
+                                        val idxInSection = sectionEntries.indexOfFirst { it.id == entry.id }
+                                        val actions = buildList {
+                                            if (idxInSection > 0) {
+                                                add(
+                                                    CustomAccessibilityAction("Move up") {
+                                                        viewModel.moveEntryByStep(entry.id, entry.isPinned, -1)
+                                                        true
+                                                    }
+                                                )
+                                            }
+                                            if (idxInSection in 0 until sectionEntries.lastIndex) {
+                                                add(
+                                                    CustomAccessibilityAction("Move down") {
+                                                        viewModel.moveEntryByStep(entry.id, entry.isPinned, 1)
+                                                        true
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        if (actions.isNotEmpty()) {
+                                            Modifier.semantics { customActions = actions }
+                                        } else {
+                                            Modifier
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                    val dragHandleSlot: (@Composable (Modifier) -> Unit)? = if (canManualReorder) {
+                                        { handleModifier ->
+                                            NoteDragHandle(
+                                                entryId = entry.id,
+                                                isPinned = entry.isPinned,
+                                                isDragging = isDraggingThis,
+                                                reorderState = reorderState,
+                                                modifier = handleModifier
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    }
+
                                     if (isClassicStyle) {
                                         EntryCard(
                                             entry = entry,
@@ -919,19 +1135,38 @@ fun JournalScreen(
                                                     navController.navigate(Screen.NoteDetail.createRoute(entry.id))
                                                 }
                                             },
-                                            onImageClick = { imgUri ->
+                                            onImageClick = { imgIdx ->
                                                 if (selectionState.isSelectionMode) {
                                                     viewModel.toggleEntrySelection(entry.id)
                                                 } else {
-                                                    selectedLightboxImage = imgUri
+                                                    selectedMediaViewerEntryId = entry.id
+                                                    selectedMediaViewerIndex = imgIdx
                                                 }
                                             },
                                             isSelected = isSelected,
-                                            onLongClick = { viewModel.toggleEntrySelection(entry.id) },
-                                            modifier = Modifier.animateItem(placementSpec = null)
+                                            onLongClick = {
+                                                if (!reorderState.isPendingHandleHold && !reorderState.isDragging) {
+                                                    viewModel.toggleEntrySelection(entry.id)
+                                                }
+                                            },
+                                            showDragHandle = canManualReorder,
+                                            isDragging = isDraggingThis,
+                                            dragHandle = dragHandleSlot,
+                                            modifier = zOrderModifier
+                                                .then(placementModifier)
+                                                .then(dragTransformModifier)
+                                                .then(reorderAccessibilityModifier)
                                         )
                                     } else {
-                                        Column(modifier = Modifier.fillMaxWidth().animateItem(placementSpec = null)) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .then(zOrderModifier)
+                                                .then(placementModifier)
+                                                .then(dragTransformModifier)
+                                                .then(dragSurfaceModifier)
+                                                .then(reorderAccessibilityModifier)
+                                        ) {
                                             EntryCard(
                                                 entry = entry,
                                                 activeTrackId = activeTrackIdForEntry,
@@ -960,17 +1195,25 @@ fun JournalScreen(
                                                         navController.navigate(Screen.NoteDetail.createRoute(entry.id))
                                                     }
                                                 },
-                                                onImageClick = { imgUri ->
+                                                onImageClick = { imgIdx ->
                                                     if (selectionState.isSelectionMode) {
                                                         viewModel.toggleEntrySelection(entry.id)
                                                     } else {
-                                                        selectedLightboxImage = imgUri
+                                                        selectedMediaViewerEntryId = entry.id
+                                                        selectedMediaViewerIndex = imgIdx
                                                     }
                                                 },
                                                 isSelected = isSelected,
-                                                onLongClick = { viewModel.toggleEntrySelection(entry.id) }
+                                                onLongClick = {
+                                                if (!reorderState.isPendingHandleHold && !reorderState.isDragging) {
+                                                    viewModel.toggleEntrySelection(entry.id)
+                                                }
+                                            },
+                                                showDragHandle = canManualReorder,
+                                                isDragging = isDraggingThis,
+                                                dragHandle = dragHandleSlot
                                             )
-                                            if (showBottomDivider) {
+                                            if (showBottomDivider && !isDraggingThis) {
                                                 HorizontalDivider(
                                                     color = colors.divider,
                                                     modifier = Modifier.padding(horizontal = Spacing.SpaceLg)
@@ -985,12 +1228,28 @@ fun JournalScreen(
                 }
             }
 
-            // Lightbox Modal Image Viewer
-            selectedLightboxImage?.let { imageUri ->
-                LightboxDialog(
-                    imageUri = imageUri,
-                    onDismiss = { selectedLightboxImage = null }
-                )
+            // Full-screen Media Viewer Dialog (read-only from feed, note-scoped paging)
+            selectedMediaViewerEntryId?.let { viewerEntryId ->
+                val viewerEntry = remember(viewerEntryId, uiState.entries) {
+                    uiState.entries.find { it.id == viewerEntryId }
+                }
+                val viewerMedia = viewerEntry?.images.orEmpty()
+                if (viewerEntry != null && viewerMedia.isNotEmpty()) {
+                    val viewerItems = remember(viewerMedia) { viewerMedia.toMediaAttachments() }
+                    MediaViewerDialog(
+                        state = MediaViewerState(
+                            items = viewerItems,
+                            initialIndex = selectedMediaViewerIndex.coerceIn(0, viewerItems.lastIndex),
+                            noteTitle = viewerEntry.title,
+                            noteTimestampMs = viewerEntry.timestamp,
+                            canEdit = false
+                        ),
+                        timeFormat = uiState.timeFormat,
+                        onDismiss = { selectedMediaViewerEntryId = null }
+                    )
+                } else {
+                    selectedMediaViewerEntryId = null
+                }
             }
 
             // Confirmation Move to Trash Dialog

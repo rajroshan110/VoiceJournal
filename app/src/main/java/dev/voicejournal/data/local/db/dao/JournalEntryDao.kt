@@ -65,14 +65,32 @@ interface JournalEntryDao {
     @Update
     suspend fun updateEntry(entry: JournalEntryEntity)
 
-    @Query("UPDATE journal_entries SET isArchived = :isArchived, isPinned = CASE WHEN :isArchived = 1 THEN 0 ELSE isPinned END WHERE id = :id")
+    @Query("UPDATE journal_entries SET isArchived = :isArchived, isPinned = CASE WHEN :isArchived = 1 THEN 0 ELSE isPinned END, manualOrder = CASE WHEN :isArchived = 0 THEN NULL ELSE manualOrder END WHERE id = :id")
     suspend fun setArchived(id: Long, isArchived: Boolean)
 
-    @Query("UPDATE journal_entries SET isArchived = :isArchived, isPinned = CASE WHEN :isArchived = 1 THEN 0 ELSE isPinned END WHERE id IN (:ids)")
+    @Query("UPDATE journal_entries SET isArchived = :isArchived, isPinned = CASE WHEN :isArchived = 1 THEN 0 ELSE isPinned END, manualOrder = CASE WHEN :isArchived = 0 THEN NULL ELSE manualOrder END WHERE id IN (:ids)")
     suspend fun setArchivedEntries(ids: List<Long>, isArchived: Boolean)
 
     @Query("UPDATE journal_entries SET isPinned = :isPinned WHERE id IN (:ids)")
     suspend fun setPinnedEntries(ids: List<Long>, isPinned: Boolean)
+
+    @Query("UPDATE journal_entries SET isPinned = :isPinned, manualOrder = :manualOrder WHERE id = :id")
+    suspend fun setPinnedWithOrder(id: Long, isPinned: Boolean, manualOrder: Long?)
+
+    @Query("SELECT isPinned FROM journal_entries WHERE id = :id")
+    suspend fun isEntryPinned(id: Long): Boolean?
+
+    @Query("SELECT isDraft FROM journal_entries WHERE id = :id")
+    suspend fun isEntryDraft(id: Long): Boolean?
+
+    @Query("SELECT MIN(manualOrder) FROM journal_entries WHERE deletedAt IS NULL AND isArchived = 0 AND isDraft = 0 AND isPinned = :isPinned AND manualOrder IS NOT NULL")
+    suspend fun getMinManualOrder(isPinned: Boolean): Long?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM journal_entries WHERE deletedAt IS NULL AND isArchived = 0 AND isDraft = 0 AND manualOrder IS NOT NULL)")
+    suspend fun hasAnyManualOrder(): Boolean
+
+    @Query("UPDATE journal_entries SET manualOrder = :manualOrder WHERE id = :id")
+    suspend fun updateManualOrder(id: Long, manualOrder: Long)
 
     @Query("UPDATE journal_entries SET deletedAt = :deletedAt, isPinned = 0 WHERE id = :id")
     suspend fun softDeleteEntry(id: Long, deletedAt: Long = System.currentTimeMillis())
@@ -80,10 +98,10 @@ interface JournalEntryDao {
     @Query("UPDATE journal_entries SET deletedAt = :deletedAt, isPinned = 0 WHERE id IN (:ids)")
     suspend fun softDeleteEntries(ids: List<Long>, deletedAt: Long = System.currentTimeMillis())
 
-    @Query("UPDATE journal_entries SET deletedAt = NULL WHERE id = :id")
+    @Query("UPDATE journal_entries SET deletedAt = NULL, manualOrder = NULL WHERE id = :id")
     suspend fun restoreEntry(id: Long)
 
-    @Query("UPDATE journal_entries SET deletedAt = NULL WHERE id IN (:ids)")
+    @Query("UPDATE journal_entries SET deletedAt = NULL, manualOrder = NULL WHERE id IN (:ids)")
     suspend fun restoreEntries(ids: List<Long>)
 
     @Query("DELETE FROM journal_entries WHERE id = :id")

@@ -111,6 +111,12 @@ class BackupDeserializer {
                 if (extObj != null && extObj.has("is_pinned") && !extObj.isNull("is_pinned")) {
                     put("is_pinned", extObj.optBoolean("is_pinned", false))
                 }
+                if (extObj != null && extObj.has("manual_order") && !extObj.isNull("manual_order")) {
+                    val rawOrder = extObj.opt("manual_order")
+                    if (rawOrder is Number) {
+                        put("manual_order", rawOrder.toLong())
+                    }
+                }
             }
 
             val entry = BackupEntry(

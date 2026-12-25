@@ -64,6 +64,9 @@ import dev.voicejournal.ui.designsystem.tokens.Spacing
 import dev.voicejournal.ui.notedetail.components.TranscriptionButton
 import dev.voicejournal.ui.notedetail.components.TranscriptSection
 import dev.voicejournal.ui.notedetail.components.EditorToolbar
+import dev.voicejournal.ui.media.MediaViewerDialog
+import dev.voicejournal.ui.media.MediaViewerState
+import dev.voicejournal.ui.media.toMediaAttachments
 import dev.voicejournal.ui.notedetail.components.ImageMosaic
 import dev.voicejournal.ui.notedetail.components.JournalTagsDialog
 import dev.voicejournal.ui.notedetail.components.DateTimePicker
@@ -103,7 +106,7 @@ fun NoteDetailScreen(
     var showArchiveConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showDraftConfirmDialog by rememberSaveable { mutableStateOf(false) }
 
-    var selectedLightboxImage by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedMediaViewerIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     val focusRequester = remember { FocusRequester() }
     var lastBackPressTime by rememberSaveable { mutableLongStateOf(0L) }
     var showDiscardRecordingConfirmDialog by rememberSaveable { mutableStateOf(false) }
@@ -151,9 +154,12 @@ fun NoteDetailScreen(
     }
 
     // Show 5-second Undo Snackbar when removing an image or audio track under instant autosave
+    // Suppress while MediaViewerDialog is open so it renders inside the viewer instead of behind the Dialog window.
     val mediaUndoLabel = uiState.lastRemovedMediaUndoLabel
-    LaunchedEffect(mediaUndoLabel) {
-        if (!mediaUndoLabel.isNullOrBlank()) {
+    val mediaUndoId = uiState.lastRemovedMediaUndoId
+    val isMediaViewerOpen = selectedMediaViewerIndex != null
+    LaunchedEffect(mediaUndoLabel, mediaUndoId, isMediaViewerOpen) {
+        if (!isMediaViewerOpen && !mediaUndoLabel.isNullOrBlank()) {
             val result = snackbarHostState.showSnackbar(
                 message = mediaUndoLabel,
                 actionLabel = "Undo",
@@ -189,14 +195,58 @@ fun NoteDetailScreen(
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 4)
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = NoteDetailViewModel.MAX_ATTACHED_IMAGES)
     ) { uris ->
-        uris.forEach { uri ->
-            viewModel.addImage(uri.toString())
+        val remaining = (NoteDetailViewModel.MAX_ATTACHED_IMAGES - uiState.attachedImages.size).coerceAtLeast(0)
+        uris.take(remaining).forEach { uri ->
+            viewModel.addMediaUri(uri.toString())
+        }
+        if (uris.size > remaining) {
+            Toast.makeText(
+                context,
+                "Added $remaining item(s). Maximum ${NoteDetailViewModel.MAX_ATTACHED_IMAGES} per note.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    val singlePhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        uri?.let {
+            if (uiState.attachedImages.size < NoteDetailViewModel.MAX_ATTACHED_IMAGES) {
+                viewModel.addMediaUri(it.toString())
+            }
         }
     }
 
     var currentPhotoFile by rememberSaveable { mutableStateOf<File?>(null) }
+    var currentVideoFile by rememberSaveable { mutableStateOf<File?>(null) }
+
+    val videoCaptureContract = remember {
+        object : ActivityResultContracts.CaptureVideo() {
+            override fun createIntent(context: android.content.Context, input: android.net.Uri): android.content.Intent {
+                return super.createIntent(context, input).apply {
+                    putExtra(android.provider.MediaStore.EXTRA_DURATION_LIMIT, 60)
+                    putExtra(android.provider.MediaStore.EXTRA_VIDEO_QUALITY, 1)
+                }
+            }
+        }
+    }
+
+    val videoCaptureLauncher = rememberLauncherForActivityResult(
+        contract = videoCaptureContract
+    ) { success ->
+        val file = currentVideoFile
+        currentVideoFile = null
+        if (file != null) {
+            if (success) {
+                viewModel.addVideo(file.absolutePath)
+            } else {
+                viewModel.discardTempImageFile(file.absolutePath)
+            }
+        }
+    }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -412,20 +462,63 @@ fun NoteDetailScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                // Photo Mosaic Section
+                // Video Processing / Optimization Banner
+            if (uiState.isProcessingVideo) {
+                Surface(
+                    color = colors.surfaceVariant,
+                    shape = RoundedCornerShape(Radius.RadiusMd),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = Spacing.SpaceLg, vertical = Spacing.SpaceMd),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            val pctText = uiState.videoProcessProgress?.let { " ${(it * 100).toInt()}%" } ?: ""
+                            Text(
+                                text = (uiState.videoProcessLabel ?: "Optimizing video…") + pctText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.textPrimary
+                            )
+                            TextButton(onClick = { viewModel.cancelVideoProcessing() }) {
+                                Text(
+                                    text = "Cancel",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = colors.primary
+                                )
+                            }
+                        }
+                        val progress = uiState.videoProcessProgress
+                        if (progress != null) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = colors.primary
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = colors.primary
+                            )
+                        }
+                    }
+                }
+            }
+
+                // Photo & Video Mosaic Section
             if (uiState.attachedImages.isNotEmpty()) {
                 ImageMosaic(
                     images = uiState.attachedImages,
-                    isSelectionMode = trackSelectionState.isSelectionMode,
-                    selectedImages = trackSelectionState.selectedImagePaths,
+                    mediaItems = uiState.attachedMediaItems,
+                    enabled = !trackSelectionState.isSelectionMode,
                     onImageClick = { idx ->
-                        if (idx in uiState.attachedImages.indices) {
-                            selectedLightboxImage = uiState.attachedImages[idx]
-                        }
-                    },
-                    onImageLongClick = { idx ->
-                        if (idx in uiState.attachedImages.indices) {
-                            viewModel.toggleImageSelectionMode(uiState.attachedImages[idx])
+                        if (!trackSelectionState.isSelectionMode && idx in uiState.attachedImages.indices) {
+                            selectedMediaViewerIndex = idx
                         }
                     }
                 )
@@ -812,6 +905,8 @@ fun NoteDetailScreen(
             UserTextInput(
                 richTextState = viewModel.richTextState,
                 focusRequester = focusRequester,
+                onUndo = { viewModel.undo() },
+                onRedo = { viewModel.redo() },
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -851,11 +946,21 @@ fun NoteDetailScreen(
         )
     }
 
-    // June Add Attachment Bottom Sheet
+    // Add Attachment Bottom Sheet
     if (showAddItemSheet) {
+        val remainingMedia = (NoteDetailViewModel.MAX_ATTACHED_IMAGES - uiState.attachedImages.size).coerceAtLeast(0)
         AddItemSheet(
+            remainingMediaSlots = remainingMedia,
             onDismiss = { showAddItemSheet = false },
             onTakePhotoClick = {
+                if (remainingMedia <= 0) {
+                    Toast.makeText(
+                        context,
+                        "Maximum ${NoteDetailViewModel.MAX_ATTACHED_IMAGES} media items per note",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@AddItemSheet
+                }
                 var createdFile: File? = null
                 try {
                     val photoFile = MediaStorageManager.generateImageFile(context)
@@ -874,11 +979,49 @@ fun NoteDetailScreen(
                     Toast.makeText(context, "Failed to launch camera: ${e.message}", Toast.LENGTH_SHORT).show()
                 }
             },
-            onAddPhotoClick = {
+            onRecordVideoClick = {
+                if (remainingMedia <= 0) {
+                    Toast.makeText(
+                        context,
+                        "Maximum ${NoteDetailViewModel.MAX_ATTACHED_IMAGES} media items per note",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@AddItemSheet
+                }
+                var createdFile: File? = null
+                try {
+                    val videoFile = MediaStorageManager.generateVideoFile(context, "mp4")
+                    createdFile = videoFile
+                    currentVideoFile = videoFile
+                    val videoUri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        videoFile
+                    )
+                    dev.voicejournal.ui.util.AppLockStateManager.notifySystemPickerLaunched()
+                    videoCaptureLauncher.launch(videoUri)
+                } catch (e: Exception) {
+                    currentVideoFile = null
+                    createdFile?.let { viewModel.discardTempImageFile(it.absolutePath) }
+                    Toast.makeText(context, "Failed to launch video camera: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onAddMediaClick = {
+                if (remainingMedia <= 0) {
+                    Toast.makeText(
+                        context,
+                        "Maximum ${NoteDetailViewModel.MAX_ATTACHED_IMAGES} media items per note",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@AddItemSheet
+                }
                 dev.voicejournal.ui.util.AppLockStateManager.notifySystemPickerLaunched()
-                photoPickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
+                val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                if (remainingMedia == 1) {
+                    singlePhotoPickerLauncher.launch(request)
+                } else {
+                    photoPickerLauncher.launch(request)
+                }
             },
             onAddVoiceRecordingClick = {
                 if (uiState.audioTracks.size < 3) {
@@ -930,14 +1073,14 @@ fun NoteDetailScreen(
         )
     }
 
-    // Delete Selected Items (Voice Tracks & Images) Confirmation Dialog
+    // Delete Selected Voice Tracks Confirmation Dialog
     if (showDeleteSelectedTracksDialog) {
         val count = trackSelectionState.totalSelectedCount
         AppAlertDialog(
             onDismissRequest = { showDeleteSelectedTracksDialog = false },
             title = {
                 Text(
-                    text = "Delete selected items?",
+                    text = if (count == 1) "Delete selected voice note?" else "Delete selected voice notes?",
                     color = colors.textPrimary,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
@@ -945,7 +1088,11 @@ fun NoteDetailScreen(
             },
             text = {
                 Text(
-                    text = "Are you sure you want to delete the selected $count item(s)?",
+                    text = if (count == 1) {
+                        "Are you sure you want to delete the selected voice note?"
+                    } else {
+                        "Are you sure you want to delete the selected $count voice notes?"
+                    },
                     color = colors.textSecondary,
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -1074,16 +1221,42 @@ fun NoteDetailScreen(
         )
     }
 
-    // Lightbox Dialog
-    selectedLightboxImage?.let { imageUri ->
-        dev.voicejournal.ui.journal.components.LightboxDialog(
-            imageUri = imageUri,
-            onDismiss = { selectedLightboxImage = null },
-            onDelete = {
-                viewModel.deleteSingleImage(imageUri)
-                selectedLightboxImage = null
+    // Full-screen Media Viewer Dialog (Photos & Videos)
+    selectedMediaViewerIndex?.let { initialIdx ->
+        if (uiState.attachedImages.isNotEmpty()) {
+            val viewerItems = remember(uiState.attachedMediaItems, uiState.attachedImages) {
+                if (uiState.attachedMediaItems.size == uiState.attachedImages.size) {
+                    uiState.attachedMediaItems.toMediaAttachments()
+                } else {
+                    uiState.attachedImages.toMediaAttachments()
+                }
             }
-        )
+            MediaViewerDialog(
+                state = MediaViewerState(
+                    items = viewerItems,
+                    initialIndex = initialIdx.coerceIn(0, viewerItems.lastIndex),
+                    noteTitle = uiState.titleText,
+                    noteTimestampMs = uiState.createdAt,
+                    canEdit = true
+                ),
+                timeFormat = uiState.timeFormat,
+                supportsUndo = true,
+                undoLabel = uiState.lastRemovedMediaUndoLabel,
+                undoId = uiState.lastRemovedMediaUndoId,
+                onUndoDelete = { viewModel.undoLastMediaRemoval() },
+                onDismissUndo = { viewModel.clearMediaUndoBanner() },
+                onPauseActiveAudio = { viewModel.pauseAudioForVideo() },
+                onDismiss = { selectedMediaViewerIndex = null },
+                onDelete = { attachment ->
+                    viewModel.deleteSingleImage(attachment.uri)
+                },
+                onSetAsCover = { attachment ->
+                    viewModel.setCoverImage(attachment.uri)
+                }
+            )
+        } else {
+            selectedMediaViewerIndex = null
+        }
     }
 
     // Error Message Dialog

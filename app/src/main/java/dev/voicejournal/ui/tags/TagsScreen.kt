@@ -36,7 +36,6 @@ import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
 import dev.voicejournal.ui.designsystem.tokens.ComponentDimens
 import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
 import dev.voicejournal.ui.folders.components.FolderNoteCard
-import dev.voicejournal.ui.journal.components.LightboxDialog
 import dev.voicejournal.ui.navigation.Screen
 import dev.voicejournal.ui.tags.components.CategoryFolderCard
 import dev.voicejournal.ui.tags.components.TagCardGrid
@@ -53,7 +52,6 @@ fun TagsScreen(
     val colors = AppTheme.colors
     val isWideLayout = AppTheme.windowInfo.isWideLayout
 
-    var selectedLightboxImage by rememberSaveable { mutableStateOf<String?>(null) }
     var isSearchVisible by rememberSaveable { mutableStateOf(false) }
 
     // System Back Press handling across 3 hierarchy levels
@@ -511,14 +509,6 @@ fun TagsScreen(
             onDeleteTagOnly = { viewModel.deleteTagOnly(tagToDelete.tag) },
             onDeleteTagAndNotes = { viewModel.deleteTagAndNotes(tagToDelete.tag) },
             onDismiss = { viewModel.setTagToDelete(null) }
-        )
-    }
-
-    // Lightbox for note images
-    if (selectedLightboxImage != null) {
-        LightboxDialog(
-            imageUri = selectedLightboxImage!!,
-            onDismiss = { selectedLightboxImage = null }
         )
     }
 }

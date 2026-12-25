@@ -5,12 +5,94 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import dev.voicejournal.ui.notedetail.components.normalizeExternalUrl
 import dev.voicejournal.ui.notedetail.editor.model.ParagraphRange
 import dev.voicejournal.ui.notedetail.editor.model.ParagraphType
 import dev.voicejournal.ui.notedetail.editor.model.RichTextDocument
 import dev.voicejournal.ui.notedetail.editor.model.SpanRange
 import dev.voicejournal.ui.notedetail.editor.model.SpanType
 import dev.voicejournal.ui.notedetail.editor.model.TextAlignment
+
+private data class TextDiff(
+    val changePos: Int,
+    val charsDeleted: Int,
+    val charsInserted: Int
+)
+
+private fun computeTextDiff(
+    oldText: String,
+    newText: String,
+    oldSelection: TextRange,
+    newSelection: TextRange
+): TextDiff {
+    val minLen = minOf(oldText.length, newText.length)
+    var prefixLen = 0
+    while (prefixLen < minLen && oldText[prefixLen] == newText[prefixLen]) {
+        prefixLen++
+    }
+    var suffixLen = 0
+    while (
+        suffixLen < (minLen - prefixLen) &&
+        oldText[oldText.length - 1 - suffixLen] == newText[newText.length - 1 - suffixLen]
+    ) {
+        suffixLen++
+    }
+
+    // Disambiguate repeated-character edits (e.g. pressing Enter at index 6 in "Bullet\n" -> "Bullet\n\n"
+    // or typing 'a' at index 0 in "ab" -> "aab") using the cursor position when unambiguous.
+    if (newSelection.collapsed && oldSelection.collapsed) {
+        val newCursor = newSelection.start.coerceIn(0, newText.length)
+        val charsDeletedRaw = oldText.length - prefixLen - suffixLen
+        val charsInsertedRaw = newText.length - prefixLen - suffixLen
+
+        if (charsDeletedRaw == 0 && charsInsertedRaw > 0) {
+            val candidatePos = newCursor - charsInsertedRaw
+            if (candidatePos != prefixLen &&
+                candidatePos in 0..oldText.length &&
+                candidatePos + charsInsertedRaw <= newText.length &&
+                newText.substring(0, candidatePos) == oldText.substring(0, candidatePos) &&
+                newText.substring(candidatePos + charsInsertedRaw) == oldText.substring(candidatePos)
+            ) {
+                prefixLen = candidatePos
+                suffixLen = oldText.length - candidatePos
+            }
+        } else if (charsInsertedRaw == 0 && charsDeletedRaw > 0) {
+            val candidatePos = newCursor
+            if (candidatePos != prefixLen &&
+                candidatePos in 0..newText.length &&
+                candidatePos + charsDeletedRaw <= oldText.length &&
+                newText.substring(0, candidatePos) == oldText.substring(0, candidatePos) &&
+                newText.substring(candidatePos) == oldText.substring(candidatePos + charsDeletedRaw)
+            ) {
+                prefixLen = candidatePos
+                suffixLen = newText.length - candidatePos
+            }
+        }
+    }
+
+    // Avoid splitting a UTF-16 surrogate pair when an emoji replacement shares a high/low surrogate.
+    if (prefixLen > 0 && prefixLen < oldText.length && prefixLen < newText.length &&
+        Character.isHighSurrogate(oldText[prefixLen - 1]) &&
+        (Character.isLowSurrogate(oldText[prefixLen]) || Character.isLowSurrogate(newText[prefixLen]))
+    ) {
+        prefixLen--
+    }
+    val oldDiffEnd = oldText.length - suffixLen
+    val newDiffEnd = newText.length - suffixLen
+    if (suffixLen > 0 && oldDiffEnd in (prefixLen + 1) until oldText.length &&
+        newDiffEnd in (prefixLen + 1) until newText.length &&
+        (Character.isLowSurrogate(oldText[oldDiffEnd]) || Character.isLowSurrogate(newText[newDiffEnd])) &&
+        (Character.isHighSurrogate(oldText[oldDiffEnd - 1]) || Character.isHighSurrogate(newText[newDiffEnd - 1]))
+    ) {
+        suffixLen--
+    }
+
+    return TextDiff(
+        changePos = prefixLen,
+        charsDeleted = (oldText.length - prefixLen - suffixLen).coerceAtLeast(0),
+        charsInserted = (newText.length - prefixLen - suffixLen).coerceAtLeast(0)
+    )
+}
 
 class RichTextState(
     initialDocument: RichTextDocument = RichTextDocument.EMPTY,
@@ -27,6 +109,8 @@ class RichTextState(
 
     var pendingActiveStyles by mutableStateOf<Set<SpanType>>(emptySet())
         private set
+
+    private var hasManualPendingStyles = false
 
     private val undoRedoManager = UndoRedoManager()
 
@@ -106,6 +190,7 @@ class RichTextState(
             undoRedoManager.clear()
             pendingActiveStyles = emptySet()
         }
+        hasManualPendingStyles = false
         syncHistoryFlags()
         updateActiveStylesForCursor(selection)
     }
@@ -152,6 +237,7 @@ class RichTextState(
         val s = minOf(newSelection.start, newSelection.end).coerceIn(0, maxLen)
         val e = maxOf(newSelection.start, newSelection.end).coerceIn(0, maxLen)
         selection = if (newSelection.reversed) TextRange(e, s) else TextRange(s, e)
+        hasManualPendingStyles = false
         updateActiveStylesForCursor(selection)
     }
 
@@ -165,28 +251,25 @@ class RichTextState(
             val maxLen = document.length
             val s = minOf(newSelection.start, newSelection.end).coerceIn(0, maxLen)
             val e = maxOf(newSelection.start, newSelection.end).coerceIn(0, maxLen)
-            selection = if (newSelection.reversed) TextRange(e, s) else TextRange(s, e)
+            val normalizedNewSelection = if (newSelection.reversed) TextRange(e, s) else TextRange(s, e)
+            val selectionChanged = normalizedNewSelection != selection
+            selection = normalizedNewSelection
             composition = newValue.composition
-            updateActiveStylesForCursor(selection)
+            // Only resync active cursor styles when selection actually changed (or no manual
+            // cursor toggle is active) so IME composition/focus pulses don't revert toolbar toggles.
+            if (selectionChanged || !hasManualPendingStyles) {
+                hasManualPendingStyles = false
+                updateActiveStylesForCursor(selection)
+            }
             return
         }
 
-        // Compute exact common prefix/suffix diff so IME autocorrect, paste-replace,
-        // and spell-check replacements adjust spans accurately instead of drifting.
-        val minLen = minOf(oldText.length, newText.length)
-        var prefixLen = 0
-        while (prefixLen < minLen && oldText[prefixLen] == newText[prefixLen]) {
-            prefixLen++
-        }
-        var suffixLen = 0
-        while (
-            suffixLen < (minLen - prefixLen) &&
-            oldText[oldText.length - 1 - suffixLen] == newText[newText.length - 1 - suffixLen]
-        ) {
-            suffixLen++
-        }
-        val charsDeleted = oldText.length - prefixLen - suffixLen
-        val charsInserted = newText.length - prefixLen - suffixLen
+        // Compute exact cursor-anchored diff so IME autocorrect, repeated-char edits,
+        // paste-replace, and spell-check replacements adjust spans accurately.
+        val diff = computeTextDiff(oldText, newText, selection, newSelection)
+        val prefixLen = diff.changePos
+        val charsDeleted = diff.charsDeleted
+        val charsInserted = diff.charsInserted
         val insertedSlice = if (charsInserted > 0) newText.substring(prefixLen, prefixLen + charsInserted) else ""
 
         // Save current snapshot for Undo before modifying:
@@ -213,60 +296,66 @@ class RichTextState(
         commitMutation(updatedDoc, newSelection)
     }
 
-    fun insertLink(displayText: String, url: String) {
-        val activeLink = getLinkAtCursor()
-        val isEditingExistingLink = activeLink != null && (selection.collapsed || (selection.start >= activeLink.start && selection.end <= activeLink.end))
-        val start = if (isEditingExistingLink) activeLink!!.start else minOf(selection.start, selection.end)
-        val end = if (isEditingExistingLink) activeLink!!.end else maxOf(selection.start, selection.end)
+    fun insertLink(displayText: String, url: String): Boolean {
+        val normalizedUrl = normalizeExternalUrl(url) ?: return false
 
-        val effectiveText = if (displayText.isNotBlank()) displayText else url
-        val normalizedUrl = if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
-            url
-        } else {
-            "https://$url"
-        }
+        val selStart = minOf(selection.start, selection.end).coerceIn(0, document.length)
+        val selEnd = maxOf(selection.start, selection.end).coerceIn(0, document.length)
+        val activeLink = getLinkAtCursor()
+        val isEditingExistingLink = activeLink != null && (selection.collapsed || (selStart >= activeLink.start && selEnd <= activeLink.end))
+        val start = if (isEditingExistingLink) activeLink!!.start else selStart
+        val end = if (isEditingExistingLink) activeLink!!.end else selEnd
+
+        val sanitizedDisplay = displayText.replace("\r", "").replace("\n", " ")
+        val effectiveText = if (sanitizedDisplay.isNotBlank()) sanitizedDisplay else normalizedUrl
 
         undoRedoManager.pushState(document, selection, MutationKind.STRUCTURAL, title = titleText)
 
-        val oldText = document.text
-        val newText = oldText.substring(0, start) + effectiveText + oldText.substring(end)
+        // Remove any existing link span replaced or overlapped by this insertion so links never merge/corrupt.
+        val baseDoc = document.copy(
+            spans = document.spans.filterNot { span ->
+                span == activeLink || (span.type is SpanType.Link && span.intersects(start, end))
+            }
+        )
+
+        val newText = baseDoc.text.substring(0, start) + effectiveText + baseDoc.text.substring(end)
         val linkEnd = start + effectiveText.length
 
-        // Adjust all existing spans around the replacement
-        val delta = effectiveText.length - (end - start)
-        val updatedSpans = mutableListOf<SpanRange>()
-        for (span in document.spans) {
-            if (span == activeLink) {
-                continue // Replaced by new link span below
-            }
-            if (span.end <= start) {
-                updatedSpans.add(span)
-            } else if (span.start >= end) {
-                updatedSpans.add(span.copy(start = span.start + delta, end = span.end + delta))
-            } else {
-                val newS = span.start.coerceAtMost(start)
-                val newE = (span.end + delta).coerceIn(0, newText.length)
-                if (newS < newE) {
-                    updatedSpans.add(span.copy(start = newS, end = newE))
-                }
-            }
-        }
-        updatedSpans.add(SpanRange(SpanType.Link(normalizedUrl), start, linkEnd))
+        val adjustedDoc = FormattingEngine.adjustSpansOnTextChange(
+            oldDocument = baseDoc,
+            newText = newText,
+            changePos = start,
+            charsDeleted = end - start,
+            charsInserted = effectiveText.length,
+            activeStyles = emptySet()
+        )
+        val docWithLink = FormattingEngine.applySpan(adjustedDoc, SpanType.Link(normalizedUrl), start, linkEnd)
+        commitMutation(docWithLink, TextRange(linkEnd))
+        return true
+    }
 
-        // Adjust paragraphs
-        val updatedParagraphs = mutableListOf<ParagraphRange>()
-        for (para in document.paragraphs) {
-            if (para.end <= start) {
-                updatedParagraphs.add(para)
-            } else if (para.start >= end) {
-                updatedParagraphs.add(para.copy(start = para.start + delta, end = para.end + delta))
-            } else {
-                updatedParagraphs.add(para.copy(end = (para.end + delta).coerceIn(0, newText.length)))
-            }
-        }
+    /**
+     * Clears BulletList, NumberedList, or Quote formatting when Backspace is pressed
+     * at the start of an empty list/quote line. Returns true if consumed.
+     */
+    fun clearParagraphAtCursor(): Boolean {
+        if (!selection.collapsed) return false
+        val (pStart, pEnd) = FormattingEngine.getParagraphBounds(document.text, selection)
+        val activePara = document.paragraphs.firstOrNull {
+            it.start <= pStart && it.end >= pEnd &&
+                (it.type is ParagraphType.BulletList ||
+                    it.type is ParagraphType.NumberedList ||
+                    it.type is ParagraphType.Quote)
+        } ?: return false
 
-        val newDoc = RichTextDocument(text = newText, spans = updatedSpans, paragraphs = updatedParagraphs)
-        commitMutation(newDoc, TextRange(linkEnd))
+        val isAtLineStart = selection.start == pStart
+        val isEmptyLine = pStart == pEnd || document.text.substring(pStart, pEnd).isBlank()
+        if (!isAtLineStart || !isEmptyLine) return false
+
+        undoRedoManager.pushState(document, selection, MutationKind.STRUCTURAL, title = titleText)
+        val updated = document.copy(paragraphs = document.paragraphs.filterNot { it == activePara })
+        commitMutation(updated, selection)
+        return true
     }
 
     fun toggleSpan(spanType: SpanType) {
@@ -281,6 +370,7 @@ class RichTextState(
             } else {
                 pendingActiveStyles + spanType
             }
+            hasManualPendingStyles = true
         } else {
             undoRedoManager.pushState(document, selection, MutationKind.STRUCTURAL, title = titleText)
             val updated = FormattingEngine.toggleSpan(document, spanType, selection)
@@ -331,13 +421,14 @@ class RichTextState(
             val activeAtCursor = mutableSetOf<SpanType>()
             if (start > 0) {
                 for (span in document.spans) {
-                    if (span.contains(start - 1)) {
+                    // Links never auto-continue onto newly typed text after the link boundary.
+                    if (span.type !is SpanType.Link && span.contains(start - 1)) {
                         activeAtCursor.add(span.type)
                     }
                 }
             } else if (start == 0 && document.spans.isNotEmpty()) {
                 for (span in document.spans) {
-                    if (span.start == 0 && span.end > 0) {
+                    if (span.type !is SpanType.Link && span.start == 0 && span.end > 0) {
                         activeAtCursor.add(span.type)
                     }
                 }

@@ -71,7 +71,7 @@ Utilizes Material 3 Typography with Google Fonts / Serif accents for dates & tit
 4. `WaveformVisualizer`: Interactive 32-bar amplitude canvas with drag/tap seek gestures and TalkBack accessibility semantics.
 5. `FilterSheets`: Modal bottom sheets for Tags (multi-select `#tags`), People (multi-select `@mentions`), and Mood (5 emotion emojis).
 6. `ShimmerSkeletonCard`: 3× animated loading skeleton cards.
-7. `LightboxDialog`: Full-screen modal media viewer.
+7. `MediaViewerDialog`: Full-screen edge-to-edge modal media gallery viewer with horizontal paging, thumbnail filmstrip, focal zoom, swipe-to-dismiss, and file actions.
 
 ---
 

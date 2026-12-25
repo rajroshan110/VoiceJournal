@@ -127,13 +127,26 @@ class JournalRepositoryImpl @Inject constructor(
 
     override suspend fun saveEntry(entry: JournalEntry): Long {
         return appDatabase.withTransaction {
-            val entryId = if (entry.id == 0L) {
-                journalEntryDao.insertEntry(entry.toEntity())
+            val isNewNonDraft = entry.id == 0L && !entry.isDraft
+            val wasDraft = if (entry.id != 0L && !entry.isDraft) {
+                journalEntryDao.isEntryDraft(entry.id) == true
             } else {
-                journalEntryDao.updateEntry(entry.toEntity())
-                journalEntryDao.deleteEntryTagCrossRefs(entry.id)
-                entryImageDao.deleteEntryImages(entry.id)
-                entry.id
+                false
+            }
+            val effectiveEntry = if (entry.manualOrder == null && (isNewNonDraft || wasDraft) && journalEntryDao.hasAnyManualOrder()) {
+                val minOrder = journalEntryDao.getMinManualOrder(entry.isPinned)
+                entry.copy(manualOrder = (minOrder ?: 0L) - 1L)
+            } else {
+                entry
+            }
+
+            val entryId = if (effectiveEntry.id == 0L) {
+                journalEntryDao.insertEntry(effectiveEntry.toEntity())
+            } else {
+                journalEntryDao.updateEntry(effectiveEntry.toEntity())
+                journalEntryDao.deleteEntryTagCrossRefs(effectiveEntry.id)
+                entryImageDao.deleteEntryImages(effectiveEntry.id)
+                effectiveEntry.id
             }
 
             entry.tags.forEach { tag ->
@@ -171,8 +184,34 @@ class JournalRepositoryImpl @Inject constructor(
     }
 
     override suspend fun setPinnedEntries(ids: List<Long>, isPinned: Boolean) {
-        if (ids.isNotEmpty()) {
-            journalEntryDao.setPinnedEntries(ids, isPinned)
+        if (ids.isEmpty()) return
+        appDatabase.withTransaction {
+            val changedIds = ids.distinct().filter { id ->
+                val currentlyPinned = journalEntryDao.isEntryPinned(id)
+                currentlyPinned != null && currentlyPinned != isPinned
+            }
+            if (changedIds.isEmpty()) return@withTransaction
+
+            val hasManualOrder = journalEntryDao.hasAnyManualOrder()
+            var nextOrder = if (hasManualOrder) {
+                (journalEntryDao.getMinManualOrder(isPinned) ?: 0L) - changedIds.size
+            } else {
+                null
+            }
+            changedIds.forEach { id ->
+                val assignedOrder = nextOrder
+                if (nextOrder != null) nextOrder += 1L
+                journalEntryDao.setPinnedWithOrder(id, isPinned, assignedOrder)
+            }
+        }
+    }
+
+    override suspend fun updateManualOrders(orderByEntryId: Map<Long, Long>) {
+        if (orderByEntryId.isEmpty()) return
+        appDatabase.withTransaction {
+            orderByEntryId.forEach { (id, order) ->
+                journalEntryDao.updateManualOrder(id, order)
+            }
         }
     }
 
@@ -226,6 +265,7 @@ class JournalRepositoryImpl @Inject constructor(
                     
                     entryWithDetails.images.forEach { image ->
                         if (image.imagePath.isNotBlank()) pathsToDelete.add(image.imagePath)
+                        if (!image.thumbnailPath.isNullOrBlank()) pathsToDelete.add(image.thumbnailPath)
                     }
                 }
                 

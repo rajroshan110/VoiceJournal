@@ -87,6 +87,7 @@ class BackupRestorer(
 
         val stagingRecordingsDir = File(context.filesDir, "recordings_staging_${System.currentTimeMillis()}")
         val stagingImagesDir = File(context.filesDir, "images_staging_${System.currentTimeMillis()}")
+        val stagingVideosDir = File(context.filesDir, "videos_staging_${System.currentTimeMillis()}")
         val rollbackManager = RestoreRollbackManager()
 
         try {
@@ -104,12 +105,14 @@ class BackupRestorer(
             onProgress?.invoke("Staging media…")
             stagingRecordingsDir.mkdirs()
             stagingImagesDir.mkdirs()
+            stagingVideosDir.mkdirs()
 
             val attachmentsByEntryUuid = attachments.groupBy { it.entryUuid }
             val mediaPathMap = mutableMapOf<String, String>()
             val canonicalStagingPrefix = canonicalDirPrefix(stagingDir)
             val canonicalRecordingsStagingPrefix = canonicalDirPrefix(stagingRecordingsDir)
             val canonicalImagesStagingPrefix = canonicalDirPrefix(stagingImagesDir)
+            val canonicalVideosStagingPrefix = canonicalDirPrefix(stagingVideosDir)
 
             attachments.forEach { att ->
                 if (!BackupValidator.isValidUuid(att.uuid)) {
@@ -124,18 +127,35 @@ class BackupRestorer(
                 }
                 if (sourceFile.exists()) {
                     val isImage = att.type == "image"
-                    val defaultExt = if (isImage) "jpg" else "wav"
+                    val isVideo = att.type == "video"
+                    val defaultExt = when {
+                        isVideo -> "mp4"
+                        isImage -> "jpg"
+                        else -> "wav"
+                    }
                     val rawExt = sourceFile.extension
                     val ext = if (SAFE_EXT_REGEX.matches(rawExt)) rawExt else defaultExt
-                    val targetStagingDir = if (isImage) stagingImagesDir else stagingRecordingsDir
-                    val canonicalTargetPrefix = if (isImage) canonicalImagesStagingPrefix else canonicalRecordingsStagingPrefix
+                    val targetStagingDir = when {
+                        isVideo -> stagingVideosDir
+                        isImage -> stagingImagesDir
+                        else -> stagingRecordingsDir
+                    }
+                    val canonicalTargetPrefix = when {
+                        isVideo -> canonicalVideosStagingPrefix
+                        isImage -> canonicalImagesStagingPrefix
+                        else -> canonicalRecordingsStagingPrefix
+                    }
                     val stagingFile = File(targetStagingDir, "${att.uuid}.$ext")
                     if (!stagingFile.canonicalPath.startsWith(canonicalTargetPrefix)) {
                         throw SecurityException("Attachment target escapes staging directory")
                     }
                     sourceFile.copyTo(stagingFile, overwrite = true)
 
-                    val finalActiveDir = if (isImage) MediaStorageManager.getImagesDir(context) else MediaStorageManager.getRecordingsDir(context)
+                    val finalActiveDir = when {
+                        isVideo -> MediaStorageManager.getVideosDir(context)
+                        isImage -> MediaStorageManager.getImagesDir(context)
+                        else -> MediaStorageManager.getRecordingsDir(context)
+                    }
                     val finalActiveFile = File(finalActiveDir, "${att.uuid}.$ext")
                     mediaPathMap[att.uuid] = finalActiveFile.absolutePath
                     copiedMediaFiles.add(stagingFile)
@@ -182,7 +202,7 @@ class BackupRestorer(
                 entries.forEach { bEntry ->
                     val entryAtts = attachmentsByEntryUuid[bEntry.uuid] ?: emptyList()
                     val audioAtts = entryAtts.filter { it.type == "audio" }.sortedBy { it.displayOrder }
-                    val imageAtts = entryAtts.filter { it.type == "image" }.sortedBy { it.displayOrder }
+                    val imageAtts = entryAtts.filter { it.type == "image" || it.type == "video" }.sortedBy { it.displayOrder }
 
                     var legacyAudioPath = ""
                     var firstAudioMime: String? = null
@@ -268,6 +288,7 @@ class BackupRestorer(
                         isArchived = isArchived,
                         isDraft = isDraft,
                         isPinned = if (isArchived || deletedAt != null) false else (bEntry.extensions["is_pinned"] as? Boolean) ?: false,
+                        manualOrder = if (isArchived || deletedAt != null) null else (bEntry.extensions["manual_order"] as? Number)?.toLong(),
                         uuid = bEntry.uuid
                     )
 
@@ -277,11 +298,16 @@ class BackupRestorer(
                     database.entryImageDao().deleteEntryImages(entryDbId)
                     val imageEntities = imageAtts.mapIndexed { idx, att ->
                         val relPath = mediaPathMap[att.uuid] ?: ""
+                        val isVideo = att.type == "video"
+                        val durationMs = if (isVideo) att.metadata.optLong("duration_ms", 0L).takeIf { it > 0L } else null
                         EntryImageEntity(
                             entryId = entryDbId,
                             imagePath = relPath,
                             displayOrder = att.displayOrder.takeIf { it >= 0 } ?: idx,
-                            uuid = att.uuid
+                            uuid = att.uuid,
+                            mediaType = if (isVideo) "video" else "image",
+                            durationMs = durationMs,
+                            thumbnailPath = null
                         )
                     }
                     if (imageEntities.isNotEmpty()) {
@@ -320,12 +346,16 @@ class BackupRestorer(
             Log.i("Backup", "Phase 3: Media Swap")
             val finalRecordingsDir = MediaStorageManager.getRecordingsDir(context)
             val finalImagesDir = MediaStorageManager.getImagesDir(context)
+            val finalVideosDir = MediaStorageManager.getVideosDir(context)
+            val finalMediaThumbsDir = MediaStorageManager.getMediaThumbsDir(context)
             val legacyAudioDir = File(context.filesDir, "audio")
             val transcribeCacheDir = MediaStorageManager.getTranscribeCacheDir(context)
 
             val timestamp = System.currentTimeMillis()
             val backupRecordingsDir = File(context.filesDir, "recordings_backup_$timestamp")
             val backupImagesDir = File(context.filesDir, "images_backup_$timestamp")
+            val backupVideosDir = File(context.filesDir, "videos_backup_$timestamp")
+            val backupMediaThumbsDir = File(context.filesDir, "media_thumbs_backup_$timestamp")
             val backupLegacyAudioDir = File(context.filesDir, "audio_backup_$timestamp")
             val backupTranscribeCacheDir = File(context.cacheDir, "audio_transcribe_cache_backup_$timestamp")
 
@@ -336,6 +366,14 @@ class BackupRestorer(
             if (finalImagesDir.exists()) {
                 if (!moveDirSafe(finalImagesDir, backupImagesDir)) throw IOException("Failed to backup images")
                 rollbackManager.register { moveDirSafe(backupImagesDir, finalImagesDir) }
+            }
+            if (finalVideosDir.exists()) {
+                if (!moveDirSafe(finalVideosDir, backupVideosDir)) throw IOException("Failed to backup videos")
+                rollbackManager.register { moveDirSafe(backupVideosDir, finalVideosDir) }
+            }
+            if (finalMediaThumbsDir.exists()) {
+                if (!moveDirSafe(finalMediaThumbsDir, backupMediaThumbsDir)) throw IOException("Failed to backup media thumbnails")
+                rollbackManager.register { moveDirSafe(backupMediaThumbsDir, finalMediaThumbsDir) }
             }
             if (legacyAudioDir.exists()) {
                 if (!moveDirSafe(legacyAudioDir, backupLegacyAudioDir)) throw IOException("Failed to backup legacy audio")
@@ -354,6 +392,10 @@ class BackupRestorer(
                 if (!moveDirSafe(stagingImagesDir, finalImagesDir)) throw IOException("Failed to promote staging images")
                 rollbackManager.register { moveDirSafe(finalImagesDir, stagingImagesDir) }
             }
+            if (stagingVideosDir.exists()) {
+                if (!moveDirSafe(stagingVideosDir, finalVideosDir)) throw IOException("Failed to promote staging videos")
+                rollbackManager.register { moveDirSafe(finalVideosDir, stagingVideosDir) }
+            }
 
             // PHASE 4: Restore DataStore Preferences
             Log.i("Backup", "Phase 4: Preferences Replace")
@@ -368,10 +410,13 @@ class BackupRestorer(
             Log.i("Backup", "Phase 5: Cleanup")
             backupRecordingsDir.deleteRecursively()
             backupImagesDir.deleteRecursively()
+            backupVideosDir.deleteRecursively()
+            backupMediaThumbsDir.deleteRecursively()
             backupLegacyAudioDir.deleteRecursively()
             backupTranscribeCacheDir.deleteRecursively()
             stagingRecordingsDir.deleteRecursively()
             stagingImagesDir.deleteRecursively()
+            stagingVideosDir.deleteRecursively()
 
             return RestoreStats(
                 entriesRestored = entriesCount,
@@ -386,6 +431,7 @@ class BackupRestorer(
             // Cleanup staging directories after successful rollback
             if (stagingRecordingsDir.exists()) stagingRecordingsDir.deleteRecursively()
             if (stagingImagesDir.exists()) stagingImagesDir.deleteRecursively()
+            if (stagingVideosDir.exists()) stagingVideosDir.deleteRecursively()
             
             throw IOException("Restore failed, successfully rolled back to pre-restore state", e)
         }

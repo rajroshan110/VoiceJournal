@@ -100,7 +100,10 @@ fun EntryImageEntity.toDomain(): EntryImage {
         uuid = uuid,
         entryId = entryId,
         imagePath = imagePath,
-        displayOrder = displayOrder
+        displayOrder = displayOrder,
+        mediaType = mediaType,
+        durationMs = durationMs,
+        thumbnailPath = thumbnailPath
     )
 }
 
@@ -110,7 +113,10 @@ fun EntryImage.toEntity(entryId: Long): EntryImageEntity {
         uuid = uuid,
         entryId = entryId,
         imagePath = imagePath,
-        displayOrder = displayOrder
+        displayOrder = displayOrder,
+        mediaType = mediaType,
+        durationMs = durationMs,
+        thumbnailPath = thumbnailPath
     )
 }
 
@@ -161,7 +167,8 @@ fun JournalEntryEntity.toDomain(tags: List<Tag> = emptyList(), images: List<Entr
         deletedAt = deletedAt,
         isArchived = isArchived,
         isDraft = isDraft,
-        isPinned = isPinned
+        isPinned = isPinned,
+        manualOrder = manualOrder
     )
 }
 
@@ -197,13 +204,14 @@ fun JournalEntry.toEntity(): JournalEntryEntity {
         deletedAt = deletedAt,
         isArchived = isArchived,
         isDraft = isDraft,
-        isPinned = isPinned
+        isPinned = isPinned,
+        manualOrder = manualOrder
     )
 }
 
 fun EntryWithTagsAndImages.toDomain(): JournalEntry {
     return entry.toDomain(
         tags = tags.map { it.toDomain() },
-        images = images.map { it.toDomain() }
+        images = images.sortedBy { it.displayOrder }.map { it.toDomain() }
     )
 }

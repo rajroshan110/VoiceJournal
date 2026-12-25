@@ -182,6 +182,20 @@ data class ImageMetadata(
     }
 }
 
+data class VideoMetadata(
+    val durationMs: Long = 0L,
+    val widthPx: Int? = null,
+    val heightPx: Int? = null,
+    val originalFilename: String? = null
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("duration_ms", durationMs)
+        put("width_px", widthPx ?: JSONObject.NULL)
+        put("height_px", heightPx ?: JSONObject.NULL)
+        put("original_filename", originalFilename ?: JSONObject.NULL)
+    }
+}
+
 data class BackupAttachment(
     val uuid: String,
     val entryUuid: String,

@@ -202,6 +202,21 @@ fun ShareNoteSheet(
         state.audioTracks.count { !it.transcript.isNullOrBlank() }
     }
     val imageCount = state.attachedImages.size
+    val videoCount = remember(state.attachedMediaItems, state.attachedImages) {
+        if (state.attachedMediaItems.isNotEmpty()) {
+            state.attachedMediaItems.count { it.isVideo }
+        } else {
+            state.attachedImages.count { dev.voicejournal.data.storage.MediaStorageManager.isVideoPath(it) }
+        }
+    }
+    val photoOnlyCount = (imageCount - videoCount).coerceAtLeast(0)
+    val totalVideoBytes = remember(state.attachedMediaItems, state.attachedImages) {
+        state.attachedImages
+            .filter { dev.voicejournal.data.storage.MediaStorageManager.isVideoPath(it) }
+            .sumOf { path ->
+                runCatching { java.io.File(path).takeIf { it.exists() }?.length() ?: 0L }.getOrDefault(0L)
+            }
+    }
     val audioCount = state.audioTracks.size
     val hasTitleOrTags = state.titleText.isNotBlank() || state.tags.isNotEmpty()
 
@@ -266,15 +281,20 @@ fun ShareNoteSheet(
     val hasTextToShare = previewText.isNotBlank()
     val canShare = hasTextToShare || selectedImageCount > 0 || selectedAudioCount > 0
 
-    val ctaLabel = remember(hasTextToShare, selectedImageCount, selectedAudioCount) {
+    val ctaLabel = remember(hasTextToShare, selectedImageCount, selectedAudioCount, videoCount, photoOnlyCount) {
         when {
             !canShare -> "Select content to share"
             hasTextToShare && (selectedImageCount + selectedAudioCount) > 0 ->
                 "Share .txt & Media"
             hasTextToShare ->
                 "Share as .txt File"
-            selectedImageCount > 0 && selectedAudioCount == 0 ->
-                if (selectedImageCount == 1) "Share Photo" else "Share $selectedImageCount Photos"
+            selectedImageCount > 0 && selectedAudioCount == 0 -> when {
+                videoCount > 0 && photoOnlyCount > 0 -> "Share Media"
+                videoCount == 1 -> "Share Video"
+                videoCount > 1 -> "Share $videoCount Videos"
+                selectedImageCount == 1 -> "Share Photo"
+                else -> "Share $selectedImageCount Photos"
+            }
             selectedAudioCount > 0 && selectedImageCount == 0 ->
                 if (selectedAudioCount == 1) "Share Recording" else "Share $selectedAudioCount Recordings"
             selectedImageCount > 0 && selectedAudioCount > 0 ->
@@ -499,10 +519,30 @@ fun ShareNoteSheet(
                 )
 
                 if (imageCount > 0) {
+                    val mediaTitle = when {
+                        videoCount > 0 && photoOnlyCount > 0 -> "Photos & Videos"
+                        videoCount == 1 -> "Video"
+                        videoCount > 1 -> "Videos"
+                        imageCount == 1 -> "Photo"
+                        else -> "Photos"
+                    }
+                    val mediaSubtitle = buildString {
+                        if (photoOnlyCount > 0) {
+                            append(if (photoOnlyCount == 1) "1 photo" else "$photoOnlyCount photos")
+                        }
+                        if (videoCount > 0) {
+                            if (photoOnlyCount > 0) append(", ")
+                            append(if (videoCount == 1) "1 video" else "$videoCount videos")
+                            if (totalVideoBytes > 0L) {
+                                append(" • ")
+                                append(dev.voicejournal.ui.media.MediaFileActions.formatFileSize(totalVideoBytes))
+                            }
+                        }
+                    }
                     ShareContentOptionRow(
                         icon = getPhotoIcon(if (includeImages) colors.primary else colors.textSecondary),
-                        title = if (imageCount == 1) "Photo" else "Photos",
-                        subtitle = if (imageCount == 1) "1 attached image" else "$imageCount attached images",
+                        title = mediaTitle,
+                        subtitle = mediaSubtitle,
                         checked = includeImages,
                         onToggle = { includeImages = !includeImages }
                     )

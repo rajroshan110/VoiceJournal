@@ -5,6 +5,7 @@ import dev.voicejournal.data.backup.v1.dto.AudioMetadata
 import dev.voicejournal.data.backup.v1.dto.BackupAttachment
 import dev.voicejournal.data.backup.v1.dto.ImageMetadata
 import dev.voicejournal.data.backup.v1.dto.TranscriptDto
+import dev.voicejournal.data.backup.v1.dto.VideoMetadata
 import dev.voicejournal.data.local.db.relation.EntryWithTagsAndImages
 import dev.voicejournal.data.mapper.toAudioTracks
 import dev.voicejournal.data.storage.MediaStorageManager
@@ -121,32 +122,41 @@ class BackupMediaCollector(
                 }
             }
 
-            // 2. Images from entry_images table
+            // 2. Images & Videos from entry_images table (cached thumbnails are intentionally excluded from backups)
             entryRel.images.forEach { imgEntity ->
-                val file = resolveFile(imgEntity.imagePath, isImage = true)
+                val isVideo = imgEntity.mediaType == "video" || MediaStorageManager.isVideoPath(imgEntity.imagePath)
+                val file = resolveFile(imgEntity.imagePath, isImage = !isVideo, isVideo = isVideo)
                 if (file != null && file.exists() && file.isFile) {
-                    val extension = file.extension.lowercase(Locale.ROOT).ifBlank { "jpg" }
+                    val defaultExt = if (isVideo) "mp4" else "jpg"
+                    val extension = file.extension.lowercase(Locale.ROOT).ifBlank { defaultExt }
                     val mimeType = getMimeType(extension)
-                    val imgUuid = if (isValidUuid(imgEntity.uuid)) imgEntity.uuid else UUID.randomUUID().toString()
+                    val attUuid = if (isValidUuid(imgEntity.uuid)) imgEntity.uuid else UUID.randomUUID().toString()
                     val sha256 = file.computeSha256()
 
-                    val imageMetadata = ImageMetadata(
-                        originalFilename = file.name
-                    )
+                    val metadataJson = if (isVideo) {
+                        VideoMetadata(
+                            durationMs = imgEntity.durationMs ?: 0L,
+                            originalFilename = file.name
+                        ).toJson()
+                    } else {
+                        ImageMetadata(
+                            originalFilename = file.name
+                        ).toJson()
+                    }
 
                     val attachment = BackupAttachment(
-                        uuid = imgUuid,
+                        uuid = attUuid,
                         entryUuid = entryUuid,
-                        type = "image",
+                        type = if (isVideo) "video" else "image",
                         mimeType = mimeType,
-                        archivePath = "media/$imgUuid.$extension",
+                        archivePath = "media/$attUuid.$extension",
                         sha256 = sha256,
                         fileSizeBytes = file.length(),
                         displayOrder = displayOrder++,
                         createdAt = entryEntity.createdAt,
                         originalUri = file.name,
                         metadataVersion = 1,
-                        metadata = imageMetadata.toJson()
+                        metadata = metadataJson
                     )
 
                     collected.add(CollectedMedia(attachment, file))
@@ -157,7 +167,7 @@ class BackupMediaCollector(
         return collected
     }
 
-    private fun resolveFile(path: String, isImage: Boolean = false): File? {
+    private fun resolveFile(path: String, isImage: Boolean = false, isVideo: Boolean = false): File? {
         if (path.isBlank()) return null
         val f = File(path)
         if (f.isAbsolute && f.exists() && f.isFile) return f
@@ -165,10 +175,10 @@ class BackupMediaCollector(
         val inFilesDir = File(context.filesDir, path)
         if (inFilesDir.exists() && inFilesDir.isFile) return inFilesDir
         // Fallback to canonical MediaStorageManager directories by filename
-        val resolved = if (isImage) {
-            MediaStorageManager.getImageFile(context, path)
-        } else {
-            MediaStorageManager.getAudioFile(context, path)
+        val resolved = when {
+            isVideo -> MediaStorageManager.getVideoFile(context, path)
+            isImage -> MediaStorageManager.getImageFile(context, path)
+            else -> MediaStorageManager.getAudioFile(context, path)
         }
         if (resolved.exists() && resolved.isFile) return resolved
         return null
@@ -185,6 +195,11 @@ class BackupMediaCollector(
         "heic" -> "image/heic"
         "avif" -> "image/avif"
         "webp" -> "image/webp"
+        "mp4", "m4v" -> "video/mp4"
+        "mov", "qt" -> "video/quicktime"
+        "webm" -> "video/webm"
+        "mkv" -> "video/x-matroska"
+        "3gp" -> "video/3gpp"
         "pdf" -> "application/pdf"
         else -> "application/octet-stream"
     }
