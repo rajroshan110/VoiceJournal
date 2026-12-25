@@ -82,6 +82,9 @@ fun EntryCard(
     onImageClick: (Int) -> Unit,
     isSelected: Boolean = false,
     onLongClick: () -> Unit = {},
+    showDragHandle: Boolean = false,
+    isDragging: Boolean = false,
+    dragHandle: (@Composable (Modifier) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -104,8 +107,12 @@ fun EntryCard(
             hasAudio = entry.allAudioTracks.isNotEmpty(),
             updatedAt = entry.updatedAt,
             isSelected = isSelected,
+            isActiveEntry = isActiveEntry,
             onClick = onCardClick,
             onLongClick = onLongClick,
+            showDragHandle = showDragHandle,
+            isDragging = isDragging,
+            dragHandle = dragHandle,
             modifier = modifier
         )
         return
@@ -119,7 +126,12 @@ fun EntryCard(
                 .padding(horizontal = Spacing.SpaceLg, vertical = Spacing.SpaceX2s)
                 .clip(RoundedCornerShape(Radius.RadiusLg))
                 .border(
-                    Border.getSelectionBorder(isSelected, colors.primary, colors.border),
+                    width = if (isDragging) 1.dp else if (isSelected) Border.getSelectionBorder(true, colors.primary, colors.border).width else Border.WidthThin,
+                    color = when {
+                        isDragging -> colors.primary.copy(alpha = 0.65f)
+                        isSelected -> colors.primary
+                        else -> colors.border
+                    },
                     shape = RoundedCornerShape(Radius.RadiusLg)
                 )
                 .combinedClickable(
@@ -127,7 +139,10 @@ fun EntryCard(
                     onLongClick = onLongClick
                 ),
             shape = RoundedCornerShape(Radius.RadiusLg),
-            colors = CardDefaults.cardColors(containerColor = colors.surface)
+            colors = CardDefaults.cardColors(
+                containerColor = if (isDragging) colors.surfaceVariant else colors.surface
+            ),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -141,7 +156,8 @@ fun EntryCard(
                     isMoodEnabled = isMoodEnabled,
                     isSelected = isSelected,
                     isActiveEntry = false,
-                    isClassic = true
+                    isClassic = true,
+                    dragHandle = if (showDragHandle) dragHandle else null
                 )
 
                 Spacer(modifier = Modifier.height(Spacing.SpaceXs))
@@ -184,16 +200,18 @@ fun EntryCard(
     }
 
     val targetContainerColor = when {
+        isDragging -> colors.surfaceVariant
         isSelected -> colors.primaryContainer.copy(alpha = 0.24f)
         isActiveEntry -> colors.primaryContainer.copy(alpha = 0.12f)
         else -> Color.Transparent
     }
 
-    val rowBgColor by animateColorAsState(
+    val animatedBgColor by animateColorAsState(
         targetValue = targetContainerColor,
         animationSpec = tween(durationMillis = MotionSpecs.DurationFast),
         label = "EntryRowColor"
     )
+    val rowBgColor = if (isDragging) colors.surfaceVariant else animatedBgColor
 
     Row(
         modifier = modifier
@@ -226,7 +244,8 @@ fun EntryCard(
                 isMoodEnabled = isMoodEnabled,
                 isSelected = isSelected,
                 isActiveEntry = isActiveEntry,
-                isClassic = false
+                isClassic = false,
+                dragHandle = if (showDragHandle) dragHandle else null
             )
 
             if (entry.mediaThumbnails.isNotEmpty()) {
@@ -299,16 +318,26 @@ private fun CompactEntryRow(
     hasAudio: Boolean,
     updatedAt: Long,
     isSelected: Boolean,
+    isActiveEntry: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    showDragHandle: Boolean = false,
+    isDragging: Boolean = false,
+    dragHandle: (@Composable (Modifier) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = AppTheme.colors
-    val rowBgColor by animateColorAsState(
-        targetValue = if (isSelected) colors.primaryContainer.copy(alpha = 0.24f) else Color.Transparent,
+    val animatedBgColor by animateColorAsState(
+        targetValue = when {
+            isDragging -> colors.surfaceVariant
+            isSelected -> colors.primaryContainer.copy(alpha = 0.24f)
+            isActiveEntry -> colors.primaryContainer.copy(alpha = 0.12f)
+            else -> Color.Transparent
+        },
         animationSpec = tween(durationMillis = MotionSpecs.DurationFast),
         label = "CompactEntryRowColor"
     )
+    val rowBgColor = if (isDragging) colors.surfaceVariant else animatedBgColor
     val modifiedAgeText = remember(updatedAt) {
         TimeFormatter.formatCompactRelativeAge(updatedAt)
     }
@@ -335,7 +364,12 @@ private fun CompactEntryRow(
         Row(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = Spacing.SpaceLg, vertical = 10.dp),
+                .padding(
+                    start = Spacing.SpaceLg,
+                    end = if (showDragHandle && dragHandle != null) Spacing.SpaceMd else Spacing.SpaceLg,
+                    top = 10.dp,
+                    bottom = 10.dp
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val displayLine = cleanTitle ?: noteContent ?: if (hasAudio) "Voice note" else "Untitled note"
@@ -356,10 +390,15 @@ private fun CompactEntryRow(
             Text(
                 text = modifiedAgeText,
                 style = MaterialTheme.typography.labelSmall.tabularNumbers(),
-                color = colors.textSecondary,
+                color = if (isActiveEntry) colors.primary else colors.textSecondary,
+                fontWeight = if (isActiveEntry) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1,
                 softWrap = false
             )
+            if (showDragHandle && dragHandle != null) {
+                Spacer(modifier = Modifier.width(Spacing.SpaceX2s))
+                dragHandle(Modifier)
+            }
         }
     }
 }
@@ -372,7 +411,8 @@ private fun EntryMetadataRow(
     isMoodEnabled: Boolean,
     isSelected: Boolean,
     isActiveEntry: Boolean,
-    isClassic: Boolean
+    isClassic: Boolean,
+    dragHandle: (@Composable (Modifier) -> Unit)? = null
 ) {
     val colors = AppTheme.colors
     Row(
@@ -410,8 +450,14 @@ private fun EntryMetadataRow(
                     style = if (isClassic) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium
                 )
             }
-            if (isSelected) {
+            if (dragHandle != null) {
                 if (isMoodEnabled) {
+                    Spacer(modifier = Modifier.width(Spacing.SpaceX2s))
+                }
+                dragHandle(Modifier)
+            }
+            if (isSelected) {
+                if (isMoodEnabled || dragHandle != null) {
                     Spacer(modifier = Modifier.width(Spacing.SpaceXs))
                 }
                 Icon(
@@ -443,6 +489,7 @@ private fun EntryMediaRow(
         modifier = modifier.fillMaxWidth()
     ) {
         thumbnails.take(4).forEachIndexed { index, imagePath ->
+            androidx.compose.runtime.key(imagePath) {
             val meta = itemsByPath[imagePath]
             val isVideo = meta?.isVideo == true || dev.voicejournal.data.storage.MediaStorageManager.isVideoPath(imagePath)
             var resolvedThumb by remember(imagePath, meta?.thumbnailPath) {
@@ -468,7 +515,7 @@ private fun EntryMediaRow(
                             if (cacheKey != null) memoryCacheKey(cacheKey)
                         }
                         .size(160)
-                        .crossfade(true)
+                        .crossfade(false)
                         .build()
                 }
             }
@@ -526,6 +573,7 @@ private fun EntryMediaRow(
                         )
                     }
                 }
+            }
             }
         }
     }

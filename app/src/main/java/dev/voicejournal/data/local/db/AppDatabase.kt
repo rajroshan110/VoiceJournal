@@ -21,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         EntryTagCrossRef::class,
         EntryImageEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -88,6 +88,12 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE entry_images ADD COLUMN mediaType TEXT NOT NULL DEFAULT 'image'")
                 db.execSQL("ALTER TABLE entry_images ADD COLUMN durationMs INTEGER DEFAULT NULL")
                 db.execSQL("ALTER TABLE entry_images ADD COLUMN thumbnailPath TEXT DEFAULT NULL")
+            }
+        }
+
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE journal_entries ADD COLUMN manualOrder INTEGER DEFAULT NULL")
             }
         }
     }

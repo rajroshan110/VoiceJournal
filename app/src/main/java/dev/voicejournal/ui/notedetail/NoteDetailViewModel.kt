@@ -652,6 +652,7 @@ class NoteDetailViewModel internal constructor(
                     isArchived = state.isArchived,
                     isDraft = state.isDraft,
                     isPinned = if (state.isArchived || state.isDraft) false else (state.entry?.isPinned ?: false),
+                    manualOrder = if (state.isArchived || state.isDraft) null else state.entry?.manualOrder,
                     deletedAt = state.entry?.deletedAt
                 )
 

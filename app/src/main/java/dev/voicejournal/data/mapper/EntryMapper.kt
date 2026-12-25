@@ -167,7 +167,8 @@ fun JournalEntryEntity.toDomain(tags: List<Tag> = emptyList(), images: List<Entr
         deletedAt = deletedAt,
         isArchived = isArchived,
         isDraft = isDraft,
-        isPinned = isPinned
+        isPinned = isPinned,
+        manualOrder = manualOrder
     )
 }
 
@@ -203,7 +204,8 @@ fun JournalEntry.toEntity(): JournalEntryEntity {
         deletedAt = deletedAt,
         isArchived = isArchived,
         isDraft = isDraft,
-        isPinned = isPinned
+        isPinned = isPinned,
+        manualOrder = manualOrder
     )
 }
 

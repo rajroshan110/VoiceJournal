@@ -198,6 +198,9 @@ class JournalViewModel internal constructor(
     private val _selectionState = MutableStateFlow(SelectionState())
     val selectionState: StateFlow<SelectionState> = _selectionState.asStateFlow()
 
+    @Volatile
+    private var latestUnfilteredEntries: List<JournalEntry> = emptyList()
+
     private val _uiState = MutableStateFlow(JournalUiState())
     val uiState: StateFlow<JournalUiState> = _uiState.asStateFlow()
 
@@ -312,6 +315,7 @@ class JournalViewModel internal constructor(
                 prefConfigFlow
             ) { data, filters, sort, query, prefs ->
                 val rawEntries = data.first
+                latestUnfilteredEntries = rawEntries
                 val allTags = data.second
                 val extractedPeople = data.third
                 scheduleWaveformBackfill(rawEntries)
@@ -341,38 +345,7 @@ class JournalViewModel internal constructor(
                     matchesQuery && matchesTags && matchesPeople && matchesMoods
                 }
 
-                val baseComparator: Comparator<JournalEntry> = when (sort) {
-                    SortOption.CREATED_DESC -> compareByDescending { it.createdAt }
-                    SortOption.CREATED_ASC -> compareBy { it.createdAt }
-                    SortOption.MODIFIED_DESC -> compareByDescending { it.updatedAt }
-                    SortOption.MODIFIED_ASC -> compareBy { it.updatedAt }
-                    SortOption.DURATION_DESC -> compareByDescending<JournalEntry> { it.audioDurationMs }
-                        .thenByDescending { it.updatedAt }
-                    SortOption.DURATION_ASC -> compareBy<JournalEntry> { it.audioDurationMs == 0L }
-                        .thenBy { it.audioDurationMs }
-                        .thenByDescending { it.updatedAt }
-                    SortOption.TITLE_ASC -> compareBy<JournalEntry> {
-                        val key = it.title?.trim()?.takeIf { s -> s.isNotEmpty() }
-                            ?: it.plainUserText?.trim()?.takeIf { s -> s.isNotEmpty() }
-                        key == null
-                    }.thenBy(String.CASE_INSENSITIVE_ORDER) {
-                        it.title?.trim()?.takeIf { s -> s.isNotEmpty() }
-                            ?: it.plainUserText?.trim()?.takeIf { s -> s.isNotEmpty() }
-                            ?: ""
-                    }.thenByDescending { it.createdAt }
-                    SortOption.TITLE_DESC -> compareBy<JournalEntry> {
-                        val key = it.title?.trim()?.takeIf { s -> s.isNotEmpty() }
-                            ?: it.plainUserText?.trim()?.takeIf { s -> s.isNotEmpty() }
-                        key == null
-                    }.thenByDescending(String.CASE_INSENSITIVE_ORDER) {
-                        it.title?.trim()?.takeIf { s -> s.isNotEmpty() }
-                            ?: it.plainUserText?.trim()?.takeIf { s -> s.isNotEmpty() }
-                            ?: ""
-                    }.thenByDescending { it.createdAt }
-                }
-                val sorted = filtered.sortedWith(
-                    compareByDescending<JournalEntry> { it.isPinned }.then(baseComparator)
-                )
+                val sorted = sortEntries(filtered, sort)
 
                 val hasAnyFilters = (prefs.isTopicsEnabled && filters.selectedTags.isNotEmpty()) ||
                         (prefs.isPeopleEnabled && filters.selectedPeople.isNotEmpty()) ||
@@ -647,10 +620,49 @@ class JournalViewModel internal constructor(
     }
 
     fun setSortOption(option: SortOption) {
+        val previousSort = _sortOption.value
+        val entriesSnapshot = latestUnfilteredEntries
+        val shouldSeedManualOrder = option == SortOption.MANUAL &&
+            entriesSnapshot.isNotEmpty() &&
+            entriesSnapshot.none { it.manualOrder != null }
+
+        if (shouldSeedManualOrder) {
+            val ordered = sortEntries(entriesSnapshot, previousSort)
+            val seededOrders = buildSectionOrderMap(ordered)
+            viewModelScope.launch {
+                journalRepository.updateManualOrders(seededOrders)
+                userPreferencesManager.setSortOption(option)
+                _sortOption.value = option
+            }
+            return
+        }
+
         _sortOption.value = option
         viewModelScope.launch {
             userPreferencesManager.setSortOption(option)
         }
+    }
+
+    fun reorderEntriesInSection(isPinnedSection: Boolean, orderedEntryIds: List<Long>) {
+        if (orderedEntryIds.size < 2) return
+        val updates = orderedEntryIds.mapIndexed { index, id -> id to index.toLong() }.toMap()
+        viewModelScope.launch {
+            journalRepository.updateManualOrders(updates)
+        }
+    }
+
+    fun moveEntryByStep(entryId: Long, isPinnedSection: Boolean, delta: Int) {
+        if (delta == 0) return
+        val sectionEntries = _uiState.value.entries.filter { it.isPinned == isPinnedSection }
+        val currentIndex = sectionEntries.indexOfFirst { it.id == entryId }
+        if (currentIndex == -1) return
+        val targetIndex = (currentIndex + delta).coerceIn(0, sectionEntries.lastIndex)
+        if (targetIndex == currentIndex) return
+        val reorderedIds = sectionEntries.map { it.id }.toMutableList().apply {
+            val moved = removeAt(currentIndex)
+            add(targetIndex, moved)
+        }
+        reorderEntriesInSection(isPinnedSection, reorderedIds)
     }
 
     fun refreshFeed() {
@@ -842,4 +854,54 @@ class JournalViewModel internal constructor(
     fun dismissBackupResultDialog() {
         _backupResultDialog.value = null
     }
+}
+
+internal fun sortEntries(entries: List<JournalEntry>, sort: SortOption): List<JournalEntry> {
+    val baseComparator: Comparator<JournalEntry> = when (sort) {
+        SortOption.CREATED_DESC -> compareByDescending { it.createdAt }
+        SortOption.CREATED_ASC -> compareBy { it.createdAt }
+        SortOption.MODIFIED_DESC -> compareByDescending { it.updatedAt }
+        SortOption.MODIFIED_ASC -> compareBy { it.updatedAt }
+        SortOption.DURATION_DESC -> compareByDescending<JournalEntry> { it.audioDurationMs }
+            .thenByDescending { it.updatedAt }
+        SortOption.DURATION_ASC -> compareBy<JournalEntry> { it.audioDurationMs == 0L }
+            .thenBy { it.audioDurationMs }
+            .thenByDescending { it.updatedAt }
+        SortOption.TITLE_ASC -> compareBy<JournalEntry> {
+            val key = it.title?.trim()?.takeIf { s -> s.isNotEmpty() }
+                ?: it.plainUserText?.trim()?.takeIf { s -> s.isNotEmpty() }
+            key == null
+        }.thenBy(String.CASE_INSENSITIVE_ORDER) {
+            it.title?.trim()?.takeIf { s -> s.isNotEmpty() }
+                ?: it.plainUserText?.trim()?.takeIf { s -> s.isNotEmpty() }
+                ?: ""
+        }.thenByDescending { it.createdAt }
+        SortOption.TITLE_DESC -> compareBy<JournalEntry> {
+            val key = it.title?.trim()?.takeIf { s -> s.isNotEmpty() }
+                ?: it.plainUserText?.trim()?.takeIf { s -> s.isNotEmpty() }
+            key == null
+        }.thenByDescending(String.CASE_INSENSITIVE_ORDER) {
+            it.title?.trim()?.takeIf { s -> s.isNotEmpty() }
+                ?: it.plainUserText?.trim()?.takeIf { s -> s.isNotEmpty() }
+                ?: ""
+        }.thenByDescending { it.createdAt }
+        SortOption.MANUAL -> compareBy<JournalEntry> { it.manualOrder != null }
+            .thenBy { it.manualOrder ?: 0L }
+            .thenByDescending { it.createdAt }
+            .thenByDescending { it.id }
+    }
+    return entries.sortedWith(
+        compareByDescending<JournalEntry> { it.isPinned }.then(baseComparator)
+    )
+}
+
+internal fun buildSectionOrderMap(entries: List<JournalEntry>): Map<Long, Long> {
+    val result = LinkedHashMap<Long, Long>(entries.size)
+    entries.filter { it.isPinned }.forEachIndexed { index, entry ->
+        result[entry.id] = index.toLong()
+    }
+    entries.filterNot { it.isPinned }.forEachIndexed { index, entry ->
+        result[entry.id] = index.toLong()
+    }
+    return result
 }

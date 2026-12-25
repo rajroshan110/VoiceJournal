@@ -288,6 +288,7 @@ class BackupRestorer(
                         isArchived = isArchived,
                         isDraft = isDraft,
                         isPinned = if (isArchived || deletedAt != null) false else (bEntry.extensions["is_pinned"] as? Boolean) ?: false,
+                        manualOrder = if (isArchived || deletedAt != null) null else (bEntry.extensions["manual_order"] as? Number)?.toLong(),
                         uuid = bEntry.uuid
                     )
 
