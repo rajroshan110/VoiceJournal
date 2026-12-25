@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.MaterialTheme
@@ -22,15 +23,26 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.tokens.Spacing
 import dev.voicejournal.ui.notedetail.editor.engine.RichTextState
+import dev.voicejournal.ui.notedetail.editor.model.SpanType
 import dev.voicejournal.ui.notedetail.editor.renderer.RichTextVisualTransformation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -41,7 +53,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 fun UserTextInput(
     richTextState: RichTextState,
     focusRequester: FocusRequester,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onUndo: () -> Unit = {},
+    onRedo: () -> Unit = {}
 ) {
     val colors = AppTheme.colors
     val density = LocalDensity.current
@@ -70,6 +84,7 @@ fun UserTextInput(
     val currentTextLayoutResult by rememberUpdatedState(textLayoutResult)
     val currentSelection by rememberUpdatedState(richTextState.textFieldValue.selection)
     val currentText by rememberUpdatedState(richTextState.textFieldValue.text)
+    val currentVisualTransformation by rememberUpdatedState(visualTransformation)
 
     val imeInsets = WindowInsets.ime
     val imeBottom = imeInsets.getBottom(density)
@@ -80,7 +95,7 @@ fun UserTextInput(
         val rawText = currentText
         val selection = currentSelection
         val rawOffset = selection.start.coerceIn(0, rawText.length)
-        val transformed = visualTransformation.filter(AnnotatedString(rawText))
+        val transformed = currentVisualTransformation.filter(AnnotatedString(rawText))
         val transformedOffset = transformed.offsetMapping.originalToTransformed(rawOffset)
             .coerceIn(0, layout.layoutInput.text.length)
         val rawCursorRect = layout.getCursorRect(transformedOffset)
@@ -130,7 +145,7 @@ fun UserTextInput(
             .padding(vertical = Spacing.SpaceX2s)
             .clipToBounds()
     ) {
-        if (richTextState.document.isEmpty) {
+        if (richTextState.document.isEmpty && richTextState.document.paragraphs.isEmpty()) {
             Text(
                 text = "Add your thoughts, questions, or notes...",
                 color = colors.textSecondary,
@@ -152,6 +167,7 @@ fun UserTextInput(
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = colors.textPrimary
                 ),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 visualTransformation = visualTransformation,
                 cursorBrush = SolidColor(colors.primary),
                 modifier = Modifier
@@ -159,6 +175,47 @@ fun UserTextInput(
                     .defaultMinSize(minHeight = responsiveMinHeight)
                     .bringIntoViewRequester(cursorBringIntoViewRequester)
                     .focusRequester(focusRequester)
+                    .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        val isPrimaryShortcut = (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) && !keyEvent.isAltPressed
+                        if (isPrimaryShortcut) {
+                            when (keyEvent.key) {
+                                Key.B -> {
+                                    richTextState.toggleSpan(SpanType.Bold)
+                                    true
+                                }
+                                Key.I -> {
+                                    richTextState.toggleSpan(SpanType.Italic)
+                                    true
+                                }
+                                Key.U -> {
+                                    richTextState.toggleSpan(SpanType.Underline)
+                                    true
+                                }
+                                Key.Z -> {
+                                    if (keyEvent.isShiftPressed) onRedo() else onUndo()
+                                    true
+                                }
+                                Key.Y -> {
+                                    if (!keyEvent.isShiftPressed) {
+                                        onRedo()
+                                        true
+                                    } else false
+                                }
+                                else -> false
+                            }
+                        } else if (
+                            keyEvent.key == Key.Backspace &&
+                            !keyEvent.isCtrlPressed &&
+                            !keyEvent.isMetaPressed &&
+                            !keyEvent.isAltPressed &&
+                            !keyEvent.isShiftPressed
+                        ) {
+                            richTextState.clearParagraphAtCursor()
+                        } else {
+                            false
+                        }
+                    }
                     .onFocusChanged { focusState ->
                         isTextFieldFocused = focusState.isFocused
                     }

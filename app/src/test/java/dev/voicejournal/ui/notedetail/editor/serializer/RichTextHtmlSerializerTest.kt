@@ -263,4 +263,105 @@ class RichTextHtmlSerializerTest {
         assertEquals(SpanType.Code, doc2.spans[0].type)
         assertEquals("fun test() = Unit", doc2.text.substring(doc2.spans[0].start, doc2.spans[0].end))
     }
+
+    @Test
+    fun `link URL with ampersand query params roundtrips across multiple cycles without double-escaping`() {
+        val url = "https://example.com/search?a=1&b=2&c=3"
+        val original = RichTextDocument(
+            text = "Search",
+            spans = listOf(SpanRange(SpanType.Link(url), 0, 6))
+        )
+
+        val html1 = RichTextHtmlSerializer.toHtml(original)
+        val doc1 = RichTextHtmlSerializer.fromHtml(html1)
+        val html2 = RichTextHtmlSerializer.toHtml(doc1)
+        val doc2 = RichTextHtmlSerializer.fromHtml(html2)
+
+        assertEquals(html1, html2)
+        assertEquals(url, (doc1.spans[0].type as SpanType.Link).url)
+        assertEquals(url, (doc2.spans[0].type as SpanType.Link).url)
+    }
+
+    @Test
+    fun `fromHtml preserves literal angle brackets alongside real HTML tags and handles br`() {
+        val html = "<b>Note</b>: if x < 5 and y > 2<br/>Next line List<String>"
+        val doc = RichTextHtmlSerializer.fromHtml(html)
+
+        assertEquals("Note: if x < 5 and y > 2\nNext line List<String>", doc.text)
+        assertEquals(1, doc.spans.size)
+        assertEquals(SpanType.Bold, doc.spans[0].type)
+        assertEquals(0, doc.spans[0].start)
+        assertEquals(4, doc.spans[0].end)
+    }
+
+    @Test
+    fun `custom highlight color and flexible text-align CSS roundtrip cleanly`() {
+        val customColor = 0xFF81D4FAL
+        val original = RichTextDocument(
+            text = "Cyan highlight",
+            spans = listOf(SpanRange(SpanType.Highlight(customColor), 0, 14))
+        )
+        val html = RichTextHtmlSerializer.toHtml(original)
+        val restored = RichTextHtmlSerializer.fromHtml(html)
+        assertEquals(customColor, (restored.spans[0].type as SpanType.Highlight).colorArgb)
+
+        val alignHtml = "<p style=\"text-align:   end\">Right</p>\n<p style=\"text-align:  start\">Left</p>"
+        val alignDoc = RichTextHtmlSerializer.fromHtml(alignHtml)
+        assertEquals(2, alignDoc.alignments.size)
+        assertEquals(dev.voicejournal.ui.notedetail.editor.model.TextAlignment.End, alignDoc.alignments[0].alignment)
+        assertEquals(dev.voicejournal.ui.notedetail.editor.model.TextAlignment.Start, alignDoc.alignments[1].alignment)
+    }
+
+    @Test
+    fun `empty bullet, numbered, and quote items survive html save and reload roundtrip`() {
+        // Middle blank bullet + trailing blank bullet (matches device test case)
+        val doc = RichTextDocument(
+            text = "Hey\nThere\nRaj\n\nRoshan\n",
+            paragraphs = listOf(
+                ParagraphRange(ParagraphType.BulletList, 0, 3),
+                ParagraphRange(ParagraphType.BulletList, 4, 9),
+                ParagraphRange(ParagraphType.BulletList, 10, 13),
+                ParagraphRange(ParagraphType.BulletList, 14, 14),
+                ParagraphRange(ParagraphType.BulletList, 15, 21),
+                ParagraphRange(ParagraphType.BulletList, 22, 22)
+            )
+        ).normalize()
+
+        val html = RichTextHtmlSerializer.toHtml(doc)
+        assertEquals(
+            "<ul><li>Hey</li>\n<li>There</li>\n<li>Raj</li>\n<li></li>\n<li>Roshan</li>\n<li></li></ul>",
+            html
+        )
+
+        val restored = RichTextHtmlSerializer.fromHtml(html)
+        assertEquals(doc.text, restored.text)
+        assertEquals(6, restored.paragraphs.size)
+        assertEquals(ParagraphRange(ParagraphType.BulletList, 14, 14), restored.paragraphs[3])
+        assertEquals(ParagraphRange(ParagraphType.BulletList, 22, 22), restored.paragraphs[5])
+
+        // Empty numbered item and empty quote
+        val mixed = RichTextDocument(
+            text = "One\n\nQuote\n",
+            paragraphs = listOf(
+                ParagraphRange(ParagraphType.NumberedList(), 0, 3),
+                ParagraphRange(ParagraphType.NumberedList(), 4, 4),
+                ParagraphRange(ParagraphType.Quote, 5, 10),
+                ParagraphRange(ParagraphType.Quote, 11, 11)
+            )
+        ).normalize()
+        val mixedRestored = RichTextHtmlSerializer.fromHtml(RichTextHtmlSerializer.toHtml(mixed))
+        assertEquals(mixed.text, mixedRestored.text)
+        assertEquals(4, mixedRestored.paragraphs.size)
+        assertEquals(ParagraphRange(ParagraphType.NumberedList(), 4, 4), mixedRestored.paragraphs[1])
+        assertEquals(ParagraphRange(ParagraphType.Quote, 11, 11), mixedRestored.paragraphs[3])
+
+        // Standalone leading empty bullet before plain text
+        val leadingEmpty = RichTextDocument(
+            text = "\nAfter",
+            paragraphs = listOf(ParagraphRange(ParagraphType.BulletList, 0, 0))
+        ).normalize()
+        val leadingRestored = RichTextHtmlSerializer.fromHtml(RichTextHtmlSerializer.toHtml(leadingEmpty))
+        assertEquals("\nAfter", leadingRestored.text)
+        assertEquals(listOf(ParagraphRange(ParagraphType.BulletList, 0, 0)), leadingRestored.paragraphs)
+    }
 }

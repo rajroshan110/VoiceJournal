@@ -41,6 +41,7 @@ import dev.voicejournal.transcription.model.IndicConformerVariant
 import dev.voicejournal.transcription.model.SttModelSpec
 import kotlinx.coroutines.CancellationException
 import dev.voicejournal.ui.notedetail.components.MicFabState
+import androidx.compose.ui.text.TextRange
 import dev.voicejournal.ui.notedetail.editor.engine.RichTextState
 import dev.voicejournal.ui.notedetail.editor.model.RichTextDocument
 import dev.voicejournal.ui.notedetail.editor.serializer.RichTextHtmlSerializer
@@ -509,11 +510,15 @@ class NoteDetailViewModel internal constructor(
             }
         }
 
-        // Automatically observe rich text document updates to schedule debounced autosave
+        // Automatically observe rich text document updates to sync live UI state (for Share) and schedule autosave
         viewModelScope.launch {
             snapshotFlow { richTextState.document }
-                .collect {
+                .collect { doc ->
                     if (isHydratingFromDb || !isInitialized) return@collect
+                    val html = RichTextHtmlSerializer.toHtml(doc)
+                    _uiState.update { current ->
+                        if (current.userText == html) current else current.copy(userText = html)
+                    }
                     updateUnsavedChangesState()
                     if (createCurrentSnapshot() != lastPersistedSnapshot) {
                         scheduleDebouncedAutosave()
@@ -653,6 +658,7 @@ class NoteDetailViewModel internal constructor(
                         current.copy(
                             entryId = savedId,
                             entry = savedEntry,
+                            userText = snapshot.userHtml,
                             updatedAt = updatedAt,
                             hasUnsavedChanges = createCurrentSnapshot() != snapshot,
                             autosaveStatus = AutosaveStatus.SAVED,
@@ -957,14 +963,20 @@ class NoteDetailViewModel internal constructor(
                 val doc = RichTextHtmlSerializer.fromHtml(e.userText)
                 isHydratingFromDb = true
                 richTextState.setTitleInternal(e.title ?: "")
-                // Keep the current caret at start on first load so BasicTextField does not
-                // jump to the end before the user's first tap.
-                richTextState.setDocument(doc, richTextState.selection)
+                // Keep the caret at start on first load so BasicTextField does not
+                // jump to the end or inherit a stale selection before the user's first tap.
+                richTextState.setDocument(doc, TextRange.Zero)
                 isHydratingFromDb = false
 
                 pendingFileDeletions.clear()
                 pendingFileAdditions.clear()
                 deferredFileDeletions.clear()
+                imageUuidsByPath.clear()
+                e.images.forEach { img ->
+                    if (img.uuid.isNotBlank()) {
+                        imageUuidsByPath[img.imagePath] = img.uuid
+                    }
+                }
                 lastRemovedMedia = null
 
                 _uiState.value = _uiState.value.copy(

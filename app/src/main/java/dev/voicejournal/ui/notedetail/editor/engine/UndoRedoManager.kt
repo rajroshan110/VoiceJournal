@@ -26,6 +26,7 @@ class UndoRedoManager(
     private val redoStack = ArrayDeque<EditorSnapshot>()
     private var lastPushTimestamp: Long = 0L
     private var currentSessionKind: MutationKind? = null
+    private var lastSelection: TextRange? = null
 
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
@@ -43,11 +44,20 @@ class UndoRedoManager(
             val last = undoStack.last()
             if (last.document == document && last.selection == selection && last.title == title) return
 
+            val prevSel = lastSelection
+            val isContiguousSelection = if (kind == MutationKind.TYPING || kind == MutationKind.DELETION) {
+                prevSel == null || (prevSel.collapsed && selection.collapsed && kotlin.math.abs(selection.start - prevSel.start) <= 1)
+            } else {
+                true
+            }
+
             val isBatchable = kind != MutationKind.STRUCTURAL &&
                 kind == currentSessionKind &&
+                isContiguousSelection &&
                 (now - lastPushTimestamp < batchWindowMs)
             if (isBatchable) {
                 lastPushTimestamp = now
+                lastSelection = selection
                 return
             }
         }
@@ -59,6 +69,7 @@ class UndoRedoManager(
         redoStack.clear()
         lastPushTimestamp = now
         currentSessionKind = kind
+        lastSelection = selection
     }
 
     fun pushState(document: RichTextDocument, selection: TextRange, forceSnapshot: Boolean) {
@@ -75,6 +86,7 @@ class UndoRedoManager(
         redoStack.addLast(EditorSnapshot(currentDocument, currentSelection, currentTitle))
         currentSessionKind = null
         lastPushTimestamp = 0L
+        lastSelection = null
         return previous
     }
 
@@ -88,6 +100,7 @@ class UndoRedoManager(
         undoStack.addLast(EditorSnapshot(currentDocument, currentSelection, currentTitle))
         currentSessionKind = null
         lastPushTimestamp = 0L
+        lastSelection = null
         return next
     }
 
@@ -96,5 +109,6 @@ class UndoRedoManager(
         redoStack.clear()
         lastPushTimestamp = 0L
         currentSessionKind = null
+        lastSelection = null
     }
 }

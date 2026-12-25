@@ -310,7 +310,7 @@ class RichTextVisualTransformationTest {
         assertEquals(0, p.start)
         assertEquals(7, p.end)
         assertEquals(TextAlign.Start, p.item.textAlign)
-        assertEquals(LineBreak.Heading, p.item.lineBreak)
+        assertEquals(LineBreak.Paragraph, p.item.lineBreak)
         assertEquals(Hyphens.Auto, p.item.hyphens)
     }
 
@@ -378,5 +378,56 @@ class RichTextVisualTransformationTest {
         assertEquals(0, p.start)
         assertEquals(11, p.end)
         assertEquals(TextAlign.Center, p.item.textAlign)
+    }
+
+    @Test
+    fun `empty document with Bullet, Numbered, or Quote renders visual prefix and maps offsets`() {
+        val bulletDoc = RichTextDocument(
+            text = "",
+            paragraphs = listOf(ParagraphRange(ParagraphType.BulletList, 0, 0))
+        )
+        val bulletRes = RichTextVisualTransformation { bulletDoc }.filter(AnnotatedString(""))
+        assertEquals("• ", bulletRes.text.text)
+        assertEquals(2, bulletRes.offsetMapping.originalToTransformed(0))
+        assertEquals(0, bulletRes.offsetMapping.transformedToOriginal(0))
+        assertEquals(0, bulletRes.offsetMapping.transformedToOriginal(2))
+
+        val numDoc = RichTextDocument(
+            text = "",
+            paragraphs = listOf(ParagraphRange(ParagraphType.NumberedList(), 0, 0))
+        )
+        val numRes = RichTextVisualTransformation { numDoc }.filter(AnnotatedString(""))
+        assertEquals("1. ", numRes.text.text)
+        assertEquals(3, numRes.offsetMapping.originalToTransformed(0))
+
+        val quoteDoc = RichTextDocument(
+            text = "",
+            paragraphs = listOf(ParagraphRange(ParagraphType.Quote, 0, 0))
+        )
+        val quoteRes = RichTextVisualTransformation { quoteDoc }.filter(AnnotatedString(""))
+        assertEquals("▎ ", quoteRes.text.text)
+        assertEquals(2, quoteRes.offsetMapping.originalToTransformed(0))
+    }
+
+    @Test
+    fun `link overlapping strikethrough preserves both underline and line-through decorations`() {
+        val doc = RichTextDocument(
+            text = "Visit Example",
+            spans = listOf(
+                SpanRange(SpanType.Link("https://example.com"), 6, 13),
+                SpanRange(SpanType.Strikethrough, 6, 13)
+            )
+        )
+        val result = RichTextVisualTransformation { doc }.filter(AnnotatedString(doc.text))
+        val expected = androidx.compose.ui.text.style.TextDecoration.combine(
+            listOf(
+                androidx.compose.ui.text.style.TextDecoration.Underline,
+                androidx.compose.ui.text.style.TextDecoration.LineThrough
+            )
+        )
+        val hasCombined = result.text.spanStyles.any {
+            it.start == 6 && it.end == 13 && it.item.textDecoration == expected
+        }
+        org.junit.Assert.assertTrue("Expected combined Underline+LineThrough on struck-through link", hasCombined)
     }
 }

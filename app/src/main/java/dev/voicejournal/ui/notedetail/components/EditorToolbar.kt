@@ -54,30 +54,28 @@ fun EditorToolbar(
     val windowInfo = AppTheme.windowInfo
     var showLinkDialog by rememberSaveable { mutableStateOf(false) }
 
-    // Active States
-    val isBoldActive = richTextState.isSpanActive(SpanType.Bold)
-    val isItalicActive = richTextState.isSpanActive(SpanType.Italic)
-    val isUnderlineActive = richTextState.isSpanActive(SpanType.Underline)
-    val isStrikethroughActive = richTextState.isSpanActive(SpanType.Strikethrough)
-    val isHighlightActive = richTextState.isSpanActive(SpanType.Highlight())
-    val isLinkActive = richTextState.isLinkActive()
-
-    val isQuoteActive = richTextState.isParagraphActive(ParagraphType.Quote)
-    val isCodeActive = richTextState.isSpanActive(SpanType.Code)
-    val isBulletListActive = richTextState.isParagraphActive(ParagraphType.BulletList)
-    val isNumberedListActive = richTextState.isParagraphActive(ParagraphType.NumberedList())
-
     val scrollState = rememberScrollState()
     var showHeadingBar by rememberSaveable { mutableStateOf(false) }
 
     val configuration = LocalConfiguration.current
     val isLandscape = windowInfo.isCompactLandscape || configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    // Detect active heading level (1..6) if any at the caret
+    // Detect active heading level (1..6) and block style at the caret
     val activeHeadingLevel = (1..6).firstOrNull { level ->
         richTextState.isParagraphActive(ParagraphType.Heading(level))
     }
     val isHeadingActive = activeHeadingLevel != null
+    val isQuoteActive = richTextState.isParagraphActive(ParagraphType.Quote)
+    val isBulletListActive = richTextState.isParagraphActive(ParagraphType.BulletList)
+    val isNumberedListActive = richTextState.isParagraphActive(ParagraphType.NumberedList())
+    val activeBlockParagraph: ParagraphType? = when {
+        activeHeadingLevel != null -> ParagraphType.Heading(activeHeadingLevel)
+        isQuoteActive -> ParagraphType.Quote
+        isBulletListActive -> ParagraphType.BulletList
+        isNumberedListActive -> ParagraphType.NumberedList()
+        else -> null
+    }
+    val isBodyActive = activeBlockParagraph == null
     val currentAlignment = richTextState.getAlignmentAtCursor()
 
     Column(
@@ -121,23 +119,23 @@ fun EditorToolbar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = if (isLandscape) Arrangement.SpaceBetween else Arrangement.spacedBy(Spacing.SpaceX2s)
                     ) {
-                        // Normal Body Paragraph (clears active heading)
+                        // Normal Body Paragraph (clears active heading, quote, or list)
                         ToolbarButton(
-                            isActive = !isHeadingActive,
+                            isActive = isBodyActive,
                             contentDescription = "Normal Body Text",
                             modifier = Modifier
                                 .defaultMinSize(minWidth = 58.dp, minHeight = 40.dp)
                                 .padding(horizontal = Spacing.SpaceX3s),
                             onClick = {
-                                if (activeHeadingLevel != null) {
-                                    richTextState.toggleParagraph(ParagraphType.Heading(activeHeadingLevel))
+                                if (activeBlockParagraph != null) {
+                                    richTextState.toggleParagraph(activeBlockParagraph)
                                 }
                             }
                         ) {
                             Text(
                                 text = "¶ Body",
                                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
-                                fontWeight = if (!isHeadingActive) FontWeight.Bold else FontWeight.Normal,
+                                fontWeight = if (isBodyActive) FontWeight.Bold else FontWeight.Normal,
                                 color = colors.textPrimary,
                                 maxLines = 1,
                                 softWrap = false
@@ -376,6 +374,9 @@ fun EditorToolbar(
 
         var linkText by rememberSaveable(activeLink, showLinkDialog) { mutableStateOf(initialSelectedText) }
         var urlText by rememberSaveable(activeLink, showLinkDialog) { mutableStateOf(initialUrl) }
+        var urlError by rememberSaveable(activeLink, showLinkDialog) { mutableStateOf<String?>(null) }
+        val normalizedPreview = remember(urlText) { normalizeExternalUrl(urlText) }
+        val canApplyLink = normalizedPreview != null
 
         AppAlertDialog(
             onDismissRequest = { showLinkDialog = false },
@@ -402,9 +403,22 @@ fun EditorToolbar(
                     )
                     OutlinedTextField(
                         value = urlText,
-                        onValueChange = { urlText = it },
+                        onValueChange = {
+                            urlText = it
+                            urlError = null
+                        },
                         label = { Text("Link URL", style = MaterialTheme.typography.bodySmall) },
                         placeholder = { Text("https://example.com", color = colors.textSecondary.copy(alpha = 0.6f), style = MaterialTheme.typography.bodyMedium) },
+                        isError = urlError != null || (urlText.isNotBlank() && !canApplyLink),
+                        supportingText = if (urlError != null || (urlText.isNotBlank() && !canApplyLink)) {
+                            {
+                                Text(
+                                    text = urlError ?: "Enter a valid http:// or https:// URL",
+                                    color = colors.error,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        } else null,
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -423,13 +437,23 @@ fun EditorToolbar(
                             Text("Remove Link", color = colors.error, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                         }
                     }
-                    TextButton(onClick = {
-                        if (urlText.isNotBlank()) {
-                            richTextState.insertLink(displayText = linkText, url = urlText.trim())
+                    TextButton(
+                        enabled = canApplyLink,
+                        onClick = {
+                            val inserted = richTextState.insertLink(displayText = linkText, url = urlText.trim())
+                            if (inserted) {
+                                showLinkDialog = false
+                            } else {
+                                urlError = "Enter a valid http:// or https:// URL"
+                            }
                         }
-                        showLinkDialog = false
-                    }) {
-                        Text("Apply", color = colors.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    ) {
+                        Text(
+                            "Apply",
+                            color = if (canApplyLink) colors.primary else colors.textSecondary.copy(alpha = 0.45f),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             },
@@ -474,17 +498,6 @@ private fun ToolbarButton(
     ) {
         content()
     }
-}
-
-@Composable
-private fun ToolbarDivider() {
-    val colors = AppTheme.colors
-    VerticalDivider(
-        modifier = Modifier
-            .height(22.dp)
-            .padding(horizontal = 4.dp),
-        color = colors.divider
-    )
 }
 
 @Composable

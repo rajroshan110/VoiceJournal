@@ -19,6 +19,8 @@ object FormattingEngine {
         }
     }
 
+    fun isExactSpanType(a: SpanType, b: SpanType): Boolean = a == b
+
     fun applySpan(document: RichTextDocument, spanType: SpanType, start: Int, end: Int): RichTextDocument {
         if (start >= end) return document
 
@@ -27,7 +29,7 @@ object FormattingEngine {
         val nonOverlappingSpans = mutableListOf<SpanRange>()
 
         for (span in document.spans) {
-            if (isMatchingSpanType(span.type, spanType)) {
+            if (isExactSpanType(span.type, spanType)) {
                 // If it overlaps or touches the new span range, merge into newStart/newEnd
                 if (span.start <= newEnd && span.end >= newStart) {
                     newStart = minOf(newStart, span.start)
@@ -37,7 +39,7 @@ object FormattingEngine {
                     nonOverlappingSpans.add(span)
                 }
             } else {
-                // Different span type: PRESERVE IT!
+                // Different span type (including different Link URL or Highlight color): PRESERVE IT!
                 nonOverlappingSpans.add(span)
             }
         }
@@ -78,11 +80,11 @@ object FormattingEngine {
 
     fun isSpanActive(document: RichTextDocument, spanType: SpanType, start: Int, end: Int): Boolean {
         if (start >= end) {
-            // Point check (cursor position)
+            // Point check (cursor position) aligned with RichTextState.updateActiveStylesForCursor
             if (start == 0) {
                 return document.spans.any { isMatchingSpanType(it.type, spanType) && it.start == 0 && it.end > 0 }
             }
-            return document.spans.any { isMatchingSpanType(it.type, spanType) && (it.contains(start - 1) || (it.start == start && it.end > start)) }
+            return document.spans.any { isMatchingSpanType(it.type, spanType) && it.contains(start - 1) }
         }
 
         // Check range coverage
@@ -124,8 +126,14 @@ object FormattingEngine {
             if (idx == -1) 0 else idx + 1
         }
 
-        val pEnd = if (selEnd >= text.length) text.length else {
-            val idx = text.indexOf('\n', selEnd)
+        val effectiveEnd = if (selEnd > selStart && selEnd > 0 && text[selEnd - 1] == '\n') {
+            selEnd - 1
+        } else {
+            selEnd
+        }
+
+        val pEnd = if (effectiveEnd >= text.length) text.length else {
+            val idx = text.indexOf('\n', effectiveEnd)
             if (idx == -1) text.length else idx
         }
 
@@ -227,8 +235,56 @@ object FormattingEngine {
         charsInserted: Int,
         activeStyles: Set<SpanType>
     ): RichTextDocument {
+        // Decompose IME composing commits (e.g. "m\n") or Enter-over-selection
+        // that contain a single newline so smart Enter handling always fires.
+        if (charsInserted > 0 && changePos + charsInserted <= newText.length) {
+            val insertedSlice = newText.substring(changePos, changePos + charsInserted)
+            val nlIndex = insertedSlice.indexOf('\n')
+            val isSingleNewline = nlIndex != -1 && insertedSlice.indexOf('\n', nlIndex + 1) == -1
+            if (isSingleNewline && (charsDeleted > 0 || charsInserted > 1)) {
+                val beforeNl = insertedSlice.substring(0, nlIndex)
+                val afterNl = insertedSlice.substring(nlIndex + 1)
+                val oldPrefix = oldDocument.text.substring(0, changePos.coerceIn(0, oldDocument.length))
+                val oldSuffix = oldDocument.text.substring((changePos + charsDeleted).coerceIn(0, oldDocument.length))
+
+                val step1Text = oldPrefix + beforeNl + oldSuffix
+                var current = adjustSpansOnTextChange(
+                    oldDocument = oldDocument,
+                    newText = step1Text,
+                    changePos = changePos,
+                    charsDeleted = charsDeleted,
+                    charsInserted = beforeNl.length,
+                    activeStyles = activeStyles
+                )
+
+                val nlPos = changePos + beforeNl.length
+                val step2Text = step1Text.substring(0, nlPos) + "\n" + step1Text.substring(nlPos)
+                current = adjustSpansOnTextChange(
+                    oldDocument = current,
+                    newText = step2Text,
+                    changePos = nlPos,
+                    charsDeleted = 0,
+                    charsInserted = 1,
+                    activeStyles = activeStyles
+                )
+
+                if (afterNl.isNotEmpty()) {
+                    current = adjustSpansOnTextChange(
+                        oldDocument = current,
+                        newText = newText,
+                        changePos = nlPos + 1,
+                        charsDeleted = 0,
+                        charsInserted = afterNl.length,
+                        activeStyles = activeStyles
+                    )
+                }
+                return current
+            }
+        }
+
         val adjustedSpans = mutableListOf<SpanRange>()
         val isNewline = charsInserted == 1 && charsDeleted == 0 && changePos < newText.length && newText[changePos] == '\n'
+        val delta = charsInserted - charsDeleted
 
         for (span in oldDocument.spans) {
             if (charsDeleted > 0) {
@@ -238,13 +294,36 @@ object FormattingEngine {
                 if (span.end <= delStart) {
                     adjustedSpans.add(span)
                 } else if (span.start >= delEnd) {
-                    adjustedSpans.add(span.copy(start = span.start - charsDeleted + charsInserted, end = span.end - charsDeleted + charsInserted))
+                    adjustedSpans.add(span.copy(start = span.start + delta, end = span.end + delta))
+                } else if (charsInserted > 0 && span.start <= delStart && span.end >= delEnd) {
+                    // In-place replacement (e.g. IME autocorrect or paste-over) wholly inside a span:
+                    // preserve the span and grow/shrink by delta so formatting is not stripped.
+                    val newEnd = (span.end + delta).coerceIn(span.start, newText.length)
+                    if (span.start < newEnd) {
+                        adjustedSpans.add(span.copy(end = newEnd))
+                    }
                 } else {
-                    // Span overlaps deleted region
-                    val newStart = if (span.start >= delStart) changePos else span.start
-                    val newEnd = if (span.end <= delEnd) changePos else span.end - charsDeleted
-                    if (newStart < newEnd) {
-                        adjustedSpans.add(span.copy(start = newStart, end = newEnd))
+                    // Deletion or partial-overlap replacement
+                    val newStart: Int
+                    val newEnd: Int
+                    if (span.start < delStart && span.end > delEnd) {
+                        newStart = span.start
+                        newEnd = span.end + delta
+                    } else if (span.start < delStart) {
+                        newStart = span.start
+                        newEnd = delStart
+                    } else if (span.end > delEnd) {
+                        newStart = delStart + charsInserted
+                        newEnd = span.end + delta
+                    } else {
+                        // Span was completely inside deleted range
+                        newStart = delStart
+                        newEnd = delStart
+                    }
+                    val clampedStart = newStart.coerceIn(0, newText.length)
+                    val clampedEnd = newEnd.coerceIn(0, newText.length)
+                    if (clampedStart < clampedEnd) {
+                        adjustedSpans.add(span.copy(start = clampedStart, end = clampedEnd))
                     }
                 }
             } else {
@@ -264,8 +343,8 @@ object FormattingEngine {
                         adjustedSpans.add(span)
                     }
                 } else if (span.start == changePos) {
-                    // Insertion at span start boundary -> expand if style active
-                    if (activeStyles.any { isMatchingSpanType(it, span.type) }) {
+                    // Insertion at span start boundary -> expand only if style active and not a pure newline
+                    if (!isNewline && activeStyles.any { isMatchingSpanType(it, span.type) }) {
                         adjustedSpans.add(span.copy(end = span.end + charsInserted))
                     } else {
                         adjustedSpans.add(span.copy(start = span.start + charsInserted, end = span.end + charsInserted))
@@ -282,9 +361,21 @@ object FormattingEngine {
             }
         }
 
+        val shouldClearEmptyDocFormatting = charsDeleted > 0 && newText.isEmpty() &&
+            (charsDeleted > 1 || oldDocument.text.contains('\n'))
+        if (shouldClearEmptyDocFormatting) {
+            return doc.copy(paragraphs = emptyList(), alignments = emptyList())
+        }
+
         // Adjust paragraphs with intelligent Enter, continuation, exit, and line-join handling
         val adjustedParagraphs = mutableListOf<ParagraphRange>()
-        val delta = charsInserted - charsDeleted
+        val deletedText = if (charsDeleted > 0) {
+            oldDocument.text.substring(
+                changePos.coerceIn(0, oldDocument.length),
+                (changePos + charsDeleted).coerceIn(0, oldDocument.length)
+            )
+        } else ""
+        val deletedContainsNewline = deletedText.contains('\n')
 
         for (para in oldDocument.paragraphs) {
             if (isNewline && para.start <= changePos && changePos <= para.end) {
@@ -355,9 +446,15 @@ object FormattingEngine {
                     if (para.end <= delStart) {
                         adjustedParagraphs.add(para)
                     } else if (para.start >= delEnd) {
-                        val ns = (para.start + delta).coerceIn(0, newText.length)
-                        val ne = (para.end + delta).coerceIn(0, newText.length)
-                        if (ns <= ne) adjustedParagraphs.add(para.copy(start = ns, end = ne))
+                        if (para.isEmpty && para.start == delEnd && deletedContainsNewline) {
+                            // Empty line below deleted newline: drop so it doesn't leak onto the previous line
+                        } else {
+                            val ns = (para.start + delta).coerceIn(0, newText.length)
+                            val ne = (para.end + delta).coerceIn(0, newText.length)
+                            if (ns <= ne) adjustedParagraphs.add(para.copy(start = ns, end = ne))
+                        }
+                    } else if (deletedContainsNewline && para.start >= delStart && para.end < delEnd) {
+                        // Entire line (including its trailing newline) was deleted -> drop ghost paragraph
                     } else {
                         // Deletion overlaps paragraph
                         val ns = minOf(para.start, delStart).coerceIn(0, newText.length)
@@ -407,9 +504,15 @@ object FormattingEngine {
                     if (align.end <= delStart) {
                         adjustedAlignments.add(align)
                     } else if (align.start >= delEnd) {
-                        val ns = (align.start + delta).coerceIn(0, newText.length)
-                        val ne = (align.end + delta).coerceIn(0, newText.length)
-                        if (ns <= ne) adjustedAlignments.add(align.copy(start = ns, end = ne))
+                        if (align.isEmpty && align.start == delEnd && deletedContainsNewline) {
+                            // Empty line below deleted newline: drop ghost alignment
+                        } else {
+                            val ns = (align.start + delta).coerceIn(0, newText.length)
+                            val ne = (align.end + delta).coerceIn(0, newText.length)
+                            if (ns <= ne) adjustedAlignments.add(align.copy(start = ns, end = ne))
+                        }
+                    } else if (deletedContainsNewline && align.start >= delStart && align.end < delEnd) {
+                        // Entire aligned line deleted -> drop ghost alignment
                     } else {
                         val ns = minOf(align.start, delStart).coerceIn(0, newText.length)
                         val ne = maxOf(delStart, align.end + delta).coerceIn(0, newText.length)

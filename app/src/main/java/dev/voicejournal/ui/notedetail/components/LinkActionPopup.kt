@@ -26,6 +26,9 @@ import dev.voicejournal.ui.designsystem.tokens.Spacing
 import dev.voicejournal.ui.notedetail.editor.engine.RichTextState
 import dev.voicejournal.ui.notedetail.editor.model.SpanType
 
+private val EXPLICIT_SCHEME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
+private val HOST_PORT_PREFIX_REGEX = Regex("^(?:localhost|[a-zA-Z0-9.-]+\\.[a-zA-Z0-9-]+):\\d{1,5}(?:[/?#]|$)", RegexOption.IGNORE_CASE)
+
 /**
  * Validates that [rawUrl] uses an explicit http:// or https:// scheme (case-insensitive)
  * with a non-blank authority and no control characters.
@@ -43,6 +46,24 @@ internal fun isAllowedExternalUrl(rawUrl: String): Boolean {
         .let { if (it == -1) afterScheme.length else it }
     val authority = afterScheme.substring(0, authorityEnd)
     return authority.isNotBlank() && authority.none { it.isWhitespace() }
+}
+
+/**
+ * Normalizes a user-entered URL to http:// or https://, or returns null if the URL
+ * uses a disallowed scheme (e.g. javascript:, mailto:, tel:, file:) or is invalid.
+ */
+internal fun normalizeExternalUrl(rawUrl: String): String? {
+    if (rawUrl.any { it.isISOControl() }) return null
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return null
+    val candidate = when {
+        trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+        trimmed.contains("://") -> return null
+        EXPLICIT_SCHEME_REGEX.containsMatchIn(trimmed) && !HOST_PORT_PREFIX_REGEX.containsMatchIn(trimmed) -> return null
+        else -> "https://$trimmed"
+    }
+    return if (isAllowedExternalUrl(candidate)) candidate else null
 }
 
 private fun openExternalLink(context: Context, rawUrl: String) {

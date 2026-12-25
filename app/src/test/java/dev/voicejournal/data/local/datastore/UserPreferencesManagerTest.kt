@@ -293,6 +293,19 @@ class UserPreferencesManagerTest {
     }
 
     @Test
+    fun linkActionPopup_normalizeExternalUrl_prependsHttpsOnlyForSchemelessHosts() {
+        assertEquals("https://example.com", dev.voicejournal.ui.notedetail.components.normalizeExternalUrl("example.com"))
+        assertEquals("https://example.com:8080/api", dev.voicejournal.ui.notedetail.components.normalizeExternalUrl("example.com:8080/api"))
+        assertEquals("http://localhost:8080", dev.voicejournal.ui.notedetail.components.normalizeExternalUrl("http://localhost:8080"))
+        assertEquals("https://localhost:3000", dev.voicejournal.ui.notedetail.components.normalizeExternalUrl("localhost:3000"))
+        org.junit.Assert.assertNull(dev.voicejournal.ui.notedetail.components.normalizeExternalUrl("javascript:alert(1)"))
+        org.junit.Assert.assertNull(dev.voicejournal.ui.notedetail.components.normalizeExternalUrl("mailto:user@example.com"))
+        org.junit.Assert.assertNull(dev.voicejournal.ui.notedetail.components.normalizeExternalUrl("tel:1234567890"))
+        org.junit.Assert.assertNull(dev.voicejournal.ui.notedetail.components.normalizeExternalUrl("ftp://files.example.com"))
+        org.junit.Assert.assertNull(dev.voicejournal.ui.notedetail.components.normalizeExternalUrl("not a url"))
+    }
+
+    @Test
     fun sttModel_defaultsToNoneAndRoundtripsValidSpecs() = runBlocking {
         val dataStore = PreferenceDataStoreFactory.create(
             produceFile = { File(tmpFolder.newFolder(), "stt_model_prefs_test.preferences_pb") }

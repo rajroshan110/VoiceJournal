@@ -830,6 +830,8 @@ fun NoteDetailScreen(
             UserTextInput(
                 richTextState = viewModel.richTextState,
                 focusRequester = focusRequester,
+                onUndo = { viewModel.undo() },
+                onRedo = { viewModel.redo() },
                 modifier = Modifier.fillMaxWidth()
             )
 

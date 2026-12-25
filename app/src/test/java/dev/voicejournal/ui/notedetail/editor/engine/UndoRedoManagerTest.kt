@@ -113,4 +113,20 @@ class UndoRedoManagerTest {
         }
         assertEquals(100, manager.undoSize)
     }
+
+    @Test
+    fun `typing batch splits when cursor jumps to a non-contiguous position`() {
+        var now = 1_000L
+        val manager = UndoRedoManager(batchWindowMs = 700L, clock = { now })
+
+        manager.pushState(RichTextDocument(text = "hello world"), TextRange(5), MutationKind.TYPING)
+        now += 100L
+        manager.pushState(RichTextDocument(text = "hello! world"), TextRange(6), MutationKind.TYPING)
+        assertEquals(1, manager.undoSize)
+
+        // Jump cursor to the end (12) within the 700ms window
+        now += 100L
+        manager.pushState(RichTextDocument(text = "hello! world"), TextRange(12), MutationKind.TYPING)
+        assertEquals(2, manager.undoSize)
+    }
 }

@@ -295,4 +295,118 @@ class RichTextStateTest {
         state.redo()
         assertEquals("Updated Title", state.titleText)
     }
+
+    @Test
+    fun `typing immediately after inserting a link stays unlinked and preserves alignments`() {
+        val state = RichTextState(
+            initialDocument = RichTextDocument(
+                text = "Visit site",
+                alignments = listOf(dev.voicejournal.ui.notedetail.editor.model.AlignmentRange(dev.voicejournal.ui.notedetail.editor.model.TextAlignment.Center, 0, 10))
+            ),
+            initialSelection = TextRange(10, 6) // Reversed selection covering "site"
+        )
+
+        val inserted = state.insertLink(displayText = "Google", url = "google.com")
+        assertTrue(inserted)
+        assertEquals("Visit Google", state.document.text)
+        assertEquals(1, state.document.alignments.size)
+        assertEquals(dev.voicejournal.ui.notedetail.editor.model.TextAlignment.Center, state.document.alignments[0].alignment)
+
+        // User immediately types after insertLink (commitMutation already synced cursor styles)
+        state.onTextFieldValueChange(TextFieldValue(text = "Visit Google now", selection = TextRange(16)))
+        val link = state.document.spans.first { it.type is SpanType.Link }
+        assertEquals(6, link.start)
+        assertEquals(12, link.end)
+    }
+
+    @Test
+    fun `insertLink rejects invalid schemes and does not crash shrinking across paragraphs`() {
+        val state = RichTextState(
+            initialDocument = RichTextDocument(
+                text = "Intro\nSome very long paragraph text",
+                paragraphs = listOf(ParagraphRange(ParagraphType.BulletList, 6, 35))
+            ),
+            initialSelection = TextRange(0, 35)
+        )
+
+        org.junit.Assert.assertFalse(state.insertLink("Bad", "javascript:alert(1)"))
+        org.junit.Assert.assertFalse(state.insertLink("Bad", "mailto:user@example.com"))
+        assertTrue(state.insertLink("Ok", "https://example.com"))
+        assertEquals("Ok", state.document.text)
+        assertEquals(1, state.document.spans.size)
+    }
+
+    @Test
+    fun `repeated newline Enter at cursor 6 in Bullet list splits instead of exiting`() {
+        val state = RichTextState(
+            initialDocument = RichTextDocument(
+                text = "Bullet\n",
+                paragraphs = listOf(
+                    ParagraphRange(ParagraphType.BulletList, 0, 6),
+                    ParagraphRange(ParagraphType.BulletList, 7, 7)
+                )
+            ),
+            initialSelection = TextRange(6)
+        )
+
+        state.onTextFieldValueChange(TextFieldValue(text = "Bullet\n\n", selection = TextRange(7)))
+        assertEquals(3, state.document.paragraphs.size)
+        assertEquals(ParagraphRange(ParagraphType.BulletList, 0, 6), state.document.paragraphs[0])
+        assertEquals(ParagraphRange(ParagraphType.BulletList, 7, 7), state.document.paragraphs[1])
+        assertEquals(ParagraphRange(ParagraphType.BulletList, 8, 8), state.document.paragraphs[2])
+    }
+
+    @Test
+    fun `same-selection IME update does not revert toolbar toggle off`() {
+        val state = RichTextState(
+            initialDocument = RichTextDocument(
+                text = "Hello",
+                spans = listOf(SpanRange(SpanType.Bold, 0, 5))
+            ),
+            initialSelection = TextRange(0)
+        )
+        state.updateSelection(TextRange(5))
+        assertTrue(state.isSpanActive(SpanType.Bold))
+
+        state.toggleSpan(SpanType.Bold)
+        org.junit.Assert.assertFalse(state.isSpanActive(SpanType.Bold))
+
+        // IME sends a composition update with identical text and identical selection
+        state.onTextFieldValueChange(TextFieldValue(text = "Hello", selection = TextRange(5), composition = TextRange(0, 5)))
+        org.junit.Assert.assertFalse(state.isSpanActive(SpanType.Bold))
+    }
+
+    @Test
+    fun `clearParagraphAtCursor clears empty list or quote and supports undo`() {
+        val state = RichTextState(
+            initialDocument = RichTextDocument(
+                text = "",
+                paragraphs = listOf(ParagraphRange(ParagraphType.BulletList, 0, 0))
+            ),
+            initialSelection = TextRange.Zero
+        )
+
+        assertTrue(state.clearParagraphAtCursor())
+        assertTrue(state.document.paragraphs.isEmpty())
+
+        state.undo()
+        assertEquals(1, state.document.paragraphs.size)
+        assertEquals(ParagraphType.BulletList, state.document.paragraphs[0].type)
+    }
+
+    @Test
+    fun `emoji replacement inside bold span preserves full surrogate pair span`() {
+        val state = RichTextState(
+            initialDocument = RichTextDocument(
+                text = "Hi 😀!",
+                spans = listOf(SpanRange(SpanType.Bold, 0, 6))
+            ),
+            initialSelection = TextRange(5)
+        )
+
+        state.onTextFieldValueChange(TextFieldValue(text = "Hi 😁!", selection = TextRange(5)))
+        assertEquals(1, state.document.spans.size)
+        assertEquals(0, state.document.spans[0].start)
+        assertEquals(6, state.document.spans[0].end)
+    }
 }
