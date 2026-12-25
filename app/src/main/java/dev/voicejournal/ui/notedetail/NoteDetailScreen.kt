@@ -199,12 +199,12 @@ fun NoteDetailScreen(
     ) { uris ->
         val remaining = (NoteDetailViewModel.MAX_ATTACHED_IMAGES - uiState.attachedImages.size).coerceAtLeast(0)
         uris.take(remaining).forEach { uri ->
-            viewModel.addImage(uri.toString())
+            viewModel.addMediaUri(uri.toString())
         }
         if (uris.size > remaining) {
             Toast.makeText(
                 context,
-                "Added $remaining photo(s). Maximum ${NoteDetailViewModel.MAX_ATTACHED_IMAGES} per note.",
+                "Added $remaining item(s). Maximum ${NoteDetailViewModel.MAX_ATTACHED_IMAGES} per note.",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -215,12 +215,38 @@ fun NoteDetailScreen(
     ) { uri ->
         uri?.let {
             if (uiState.attachedImages.size < NoteDetailViewModel.MAX_ATTACHED_IMAGES) {
-                viewModel.addImage(it.toString())
+                viewModel.addMediaUri(it.toString())
             }
         }
     }
 
     var currentPhotoFile by rememberSaveable { mutableStateOf<File?>(null) }
+    var currentVideoFile by rememberSaveable { mutableStateOf<File?>(null) }
+
+    val videoCaptureContract = remember {
+        object : ActivityResultContracts.CaptureVideo() {
+            override fun createIntent(context: android.content.Context, input: android.net.Uri): android.content.Intent {
+                return super.createIntent(context, input).apply {
+                    putExtra(android.provider.MediaStore.EXTRA_DURATION_LIMIT, 60)
+                    putExtra(android.provider.MediaStore.EXTRA_VIDEO_QUALITY, 1)
+                }
+            }
+        }
+    }
+
+    val videoCaptureLauncher = rememberLauncherForActivityResult(
+        contract = videoCaptureContract
+    ) { success ->
+        val file = currentVideoFile
+        currentVideoFile = null
+        if (file != null) {
+            if (success) {
+                viewModel.addVideo(file.absolutePath)
+            } else {
+                viewModel.discardTempImageFile(file.absolutePath)
+            }
+        }
+    }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -436,10 +462,59 @@ fun NoteDetailScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                // Photo Mosaic Section
+                // Video Processing / Optimization Banner
+            if (uiState.isProcessingVideo) {
+                Surface(
+                    color = colors.surfaceVariant,
+                    shape = RoundedCornerShape(Radius.RadiusMd),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = Spacing.SpaceLg, vertical = Spacing.SpaceMd),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            val pctText = uiState.videoProcessProgress?.let { " ${(it * 100).toInt()}%" } ?: ""
+                            Text(
+                                text = (uiState.videoProcessLabel ?: "Optimizing video…") + pctText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.textPrimary
+                            )
+                            TextButton(onClick = { viewModel.cancelVideoProcessing() }) {
+                                Text(
+                                    text = "Cancel",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = colors.primary
+                                )
+                            }
+                        }
+                        val progress = uiState.videoProcessProgress
+                        if (progress != null) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = colors.primary
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = colors.primary
+                            )
+                        }
+                    }
+                }
+            }
+
+                // Photo & Video Mosaic Section
             if (uiState.attachedImages.isNotEmpty()) {
                 ImageMosaic(
                     images = uiState.attachedImages,
+                    mediaItems = uiState.attachedMediaItems,
                     enabled = !trackSelectionState.isSelectionMode,
                     onImageClick = { idx ->
                         if (!trackSelectionState.isSelectionMode && idx in uiState.attachedImages.indices) {
@@ -871,15 +946,17 @@ fun NoteDetailScreen(
         )
     }
 
-    // June Add Attachment Bottom Sheet
+    // Add Attachment Bottom Sheet
     if (showAddItemSheet) {
+        val remainingMedia = (NoteDetailViewModel.MAX_ATTACHED_IMAGES - uiState.attachedImages.size).coerceAtLeast(0)
         AddItemSheet(
+            remainingMediaSlots = remainingMedia,
             onDismiss = { showAddItemSheet = false },
             onTakePhotoClick = {
-                if (uiState.attachedImages.size >= NoteDetailViewModel.MAX_ATTACHED_IMAGES) {
+                if (remainingMedia <= 0) {
                     Toast.makeText(
                         context,
-                        "Maximum ${NoteDetailViewModel.MAX_ATTACHED_IMAGES} photos per note",
+                        "Maximum ${NoteDetailViewModel.MAX_ATTACHED_IMAGES} media items per note",
                         Toast.LENGTH_SHORT
                     ).show()
                     return@AddItemSheet
@@ -902,19 +979,45 @@ fun NoteDetailScreen(
                     Toast.makeText(context, "Failed to launch camera: ${e.message}", Toast.LENGTH_SHORT).show()
                 }
             },
-            onAddPhotoClick = {
-                val remaining = NoteDetailViewModel.MAX_ATTACHED_IMAGES - uiState.attachedImages.size
-                if (remaining <= 0) {
+            onRecordVideoClick = {
+                if (remainingMedia <= 0) {
                     Toast.makeText(
                         context,
-                        "Maximum ${NoteDetailViewModel.MAX_ATTACHED_IMAGES} photos per note",
+                        "Maximum ${NoteDetailViewModel.MAX_ATTACHED_IMAGES} media items per note",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@AddItemSheet
+                }
+                var createdFile: File? = null
+                try {
+                    val videoFile = MediaStorageManager.generateVideoFile(context, "mp4")
+                    createdFile = videoFile
+                    currentVideoFile = videoFile
+                    val videoUri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        videoFile
+                    )
+                    dev.voicejournal.ui.util.AppLockStateManager.notifySystemPickerLaunched()
+                    videoCaptureLauncher.launch(videoUri)
+                } catch (e: Exception) {
+                    currentVideoFile = null
+                    createdFile?.let { viewModel.discardTempImageFile(it.absolutePath) }
+                    Toast.makeText(context, "Failed to launch video camera: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onAddMediaClick = {
+                if (remainingMedia <= 0) {
+                    Toast.makeText(
+                        context,
+                        "Maximum ${NoteDetailViewModel.MAX_ATTACHED_IMAGES} media items per note",
                         Toast.LENGTH_SHORT
                     ).show()
                     return@AddItemSheet
                 }
                 dev.voicejournal.ui.util.AppLockStateManager.notifySystemPickerLaunched()
-                val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                if (remaining == 1) {
+                val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                if (remainingMedia == 1) {
                     singlePhotoPickerLauncher.launch(request)
                 } else {
                     photoPickerLauncher.launch(request)
@@ -1118,11 +1221,15 @@ fun NoteDetailScreen(
         )
     }
 
-    // Full-screen Media Viewer Dialog
+    // Full-screen Media Viewer Dialog (Photos & Videos)
     selectedMediaViewerIndex?.let { initialIdx ->
         if (uiState.attachedImages.isNotEmpty()) {
-            val viewerItems = remember(uiState.attachedImages) {
-                uiState.attachedImages.toMediaAttachments()
+            val viewerItems = remember(uiState.attachedMediaItems, uiState.attachedImages) {
+                if (uiState.attachedMediaItems.size == uiState.attachedImages.size) {
+                    uiState.attachedMediaItems.toMediaAttachments()
+                } else {
+                    uiState.attachedImages.toMediaAttachments()
+                }
             }
             MediaViewerDialog(
                 state = MediaViewerState(
@@ -1138,6 +1245,7 @@ fun NoteDetailScreen(
                 undoId = uiState.lastRemovedMediaUndoId,
                 onUndoDelete = { viewModel.undoLastMediaRemoval() },
                 onDismissUndo = { viewModel.clearMediaUndoBanner() },
+                onPauseActiveAudio = { viewModel.pauseAudioForVideo() },
                 onDismiss = { selectedMediaViewerIndex = null },
                 onDelete = { attachment ->
                     viewModel.deleteSingleImage(attachment.uri)

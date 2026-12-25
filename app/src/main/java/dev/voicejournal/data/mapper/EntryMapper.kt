@@ -100,7 +100,10 @@ fun EntryImageEntity.toDomain(): EntryImage {
         uuid = uuid,
         entryId = entryId,
         imagePath = imagePath,
-        displayOrder = displayOrder
+        displayOrder = displayOrder,
+        mediaType = mediaType,
+        durationMs = durationMs,
+        thumbnailPath = thumbnailPath
     )
 }
 
@@ -110,7 +113,10 @@ fun EntryImage.toEntity(entryId: Long): EntryImageEntity {
         uuid = uuid,
         entryId = entryId,
         imagePath = imagePath,
-        displayOrder = displayOrder
+        displayOrder = displayOrder,
+        mediaType = mediaType,
+        durationMs = durationMs,
+        thumbnailPath = thumbnailPath
     )
 }
 

@@ -22,6 +22,8 @@ import dev.voicejournal.audio.PlayerState
 import dev.voicejournal.audio.RecordingState
 import dev.voicejournal.data.storage.MediaStorageManager
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
+import dev.voicejournal.data.media.VideoProcessResult
+import dev.voicejournal.data.media.VideoProcessor
 import dev.voicejournal.domain.model.AudioFormat
 import dev.voicejournal.domain.model.AudioTrack
 import dev.voicejournal.domain.model.EntryImage
@@ -95,6 +97,10 @@ data class NoteSnapshot(
     val userHtml: String = "",
     val selectedMood: String = "😊",
     val attachedImages: List<String> = emptyList(),
+    val attachedMediaItems: List<EntryImage> = emptyList(),
+    val isProcessingVideo: Boolean = false,
+    val videoProcessProgress: Float? = null,
+    val videoProcessLabel: String? = null,
     val tags: List<Tag> = emptyList(),
     val audioTrackPaths: List<String> = emptyList(),
     val createdAt: Long = 0L,
@@ -129,6 +135,10 @@ data class NoteDetailUiState(
     val titleText: String = "",
     val userText: String = "",
     val attachedImages: List<String> = emptyList(),
+    val attachedMediaItems: List<EntryImage> = emptyList(),
+    val isProcessingVideo: Boolean = false,
+    val videoProcessProgress: Float? = null,
+    val videoProcessLabel: String? = null,
     val tags: List<Tag> = emptyList(),
     val allAvailableTags: List<Tag> = emptyList(),
     val selectedMood: String = "😊",
@@ -275,7 +285,10 @@ class NoteDetailViewModel internal constructor(
     private val pendingFileAdditions = mutableSetOf<String>()
     private val deferredFileDeletions = mutableSetOf<String>()
     private val imageUuidsByPath = mutableMapOf<String, String>()
+    private val mediaMetaByPath = mutableMapOf<String, EntryImage>()
     private var lastRemovedMedia: RemovedMediaUndo? = null
+    private val pendingVideoQueue = ArrayDeque<String>()
+    private var videoProcessJob: Job? = null
     @Volatile private var isSaving = false
     @Volatile private var isDeletingEntry = false
     @Volatile private var isModelDownloadCancelled = false
@@ -624,11 +637,15 @@ class NoteDetailViewModel internal constructor(
                     hasTranscript = !primaryTrack?.transcript.isNullOrEmpty(),
                     tags = state.tags,
                     images = state.attachedImages.mapIndexed { index, path ->
+                        val meta = mediaMetaByPath[path]
                         EntryImage(
                             entryId = if (state.entryId > 0L) state.entryId else 0L,
                             imagePath = path,
                             displayOrder = index,
-                            uuid = imageUuidsByPath.getOrPut(path) { UUID.randomUUID().toString() }
+                            uuid = imageUuidsByPath.getOrPut(path) { meta?.uuid ?: UUID.randomUUID().toString() },
+                            mediaType = meta?.mediaType ?: if (MediaStorageManager.isVideoPath(path)) EntryImage.MEDIA_TYPE_VIDEO else EntryImage.MEDIA_TYPE_IMAGE,
+                            durationMs = meta?.durationMs,
+                            thumbnailPath = meta?.thumbnailPath
                         )
                     },
                     audioTracks = state.audioTracks,
@@ -699,10 +716,27 @@ class NoteDetailViewModel internal constructor(
         flushAutosaveNow()
     }
 
+    private fun buildMediaItemsForPaths(paths: List<String>): List<EntryImage> {
+        val entryId = _uiState.value.entryId.coerceAtLeast(0L)
+        return paths.mapIndexed { index, path ->
+            val meta = mediaMetaByPath[path]
+            EntryImage(
+                entryId = entryId,
+                imagePath = path,
+                displayOrder = index,
+                uuid = imageUuidsByPath.getOrPut(path) { meta?.uuid ?: UUID.randomUUID().toString() },
+                mediaType = meta?.mediaType ?: if (MediaStorageManager.isVideoPath(path)) EntryImage.MEDIA_TYPE_VIDEO else EntryImage.MEDIA_TYPE_IMAGE,
+                durationMs = meta?.durationMs,
+                thumbnailPath = meta?.thumbnailPath
+            )
+        }
+    }
+
     fun undoLastMediaRemoval() {
         val undo = lastRemovedMedia ?: return
         lastRemovedMedia = null
-        val restoredPaths = undo.tracks.map { it.path } + undo.images
+        val restoredThumbPaths = undo.images.mapNotNull { mediaMetaByPath[it]?.thumbnailPath }
+        val restoredPaths = undo.tracks.map { it.path } + undo.images + restoredThumbPaths
         deferredFileDeletions.removeAll(restoredPaths.toSet())
         pendingFileDeletions.removeAll(restoredPaths.toSet())
 
@@ -726,6 +760,7 @@ class NoteDetailViewModel internal constructor(
             state.copy(
                 audioTracks = mergedTracks,
                 attachedImages = restoredImages,
+                attachedMediaItems = buildMediaItemsForPaths(restoredImages),
                 lastRemovedMediaUndoLabel = null
             )
         }
@@ -832,6 +867,7 @@ class NoteDetailViewModel internal constructor(
         pendingFileAdditions.clear()
         deferredFileDeletions.clear()
         imageUuidsByPath.clear()
+        mediaMetaByPath.clear()
         lastRemovedMedia = null
         entryUuid = UUID.randomUUID().toString()
         isCreatedInCurrentSession = false
@@ -972,10 +1008,12 @@ class NoteDetailViewModel internal constructor(
                 pendingFileAdditions.clear()
                 deferredFileDeletions.clear()
                 imageUuidsByPath.clear()
+                mediaMetaByPath.clear()
                 e.images.forEach { img ->
                     if (img.uuid.isNotBlank()) {
                         imageUuidsByPath[img.imagePath] = img.uuid
                     }
+                    mediaMetaByPath[img.imagePath] = img
                 }
                 lastRemovedMedia = null
 
@@ -987,6 +1025,7 @@ class NoteDetailViewModel internal constructor(
                     titleText = e.title ?: "",
                     userText = RichTextHtmlSerializer.toHtml(doc),
                     attachedImages = e.images.map { it.imagePath },
+                    attachedMediaItems = e.images,
                     tags = e.tags,
                     selectedMood = e.moodEmoji ?: "😊",
                     audioFormat = e.audioFormat,
@@ -1232,7 +1271,8 @@ class NoteDetailViewModel internal constructor(
         autosaveJob?.cancel()
         autosaveJob = null
         val filesStillReferenced = _uiState.value.audioTracks.map { it.path }.toSet() +
-            _uiState.value.attachedImages.toSet()
+            _uiState.value.attachedImages.toSet() +
+            _uiState.value.attachedMediaItems.mapNotNull { it.thumbnailPath }.toSet()
         val unreferencedDeferred = deferredFileDeletions.filter { it !in filesStillReferenced }
         deferredFileDeletions.clear()
         lastRemovedMedia = null
@@ -1771,6 +1811,187 @@ class NoteDetailViewModel internal constructor(
         }
     }
 
+    fun addMediaUri(uriString: String) {
+        val mime = runCatching {
+            if (uriString.startsWith("/")) {
+                if (MediaStorageManager.isVideoPath(uriString)) "video/*" else "image/*"
+            } else {
+                context.contentResolver.getType(android.net.Uri.parse(uriString))
+            }
+        }.getOrNull()
+        val isVideo = mime?.startsWith("video/", ignoreCase = true) == true ||
+            MediaStorageManager.isVideoPath(uriString)
+        if (isVideo) {
+            addVideo(uriString)
+        } else {
+            addImage(uriString)
+        }
+    }
+
+    fun addVideo(uriString: String) {
+        val reservedCount = _uiState.value.attachedImages.size + pendingVideoQueue.size +
+            if (videoProcessJob?.isActive == true) 1 else 0
+        if (reservedCount >= MAX_ATTACHED_IMAGES) {
+            if (MediaStorageManager.isInternalMedia(context, uriString)) {
+                discardTempImageFile(uriString)
+            }
+            _uiState.update {
+                it.copy(
+                    errorTitle = "Media Limit Reached",
+                    errorMessage = "Maximum $MAX_ATTACHED_IMAGES photos and videos per note."
+                )
+            }
+            return
+        }
+        pendingVideoQueue.addLast(uriString)
+        if (videoProcessJob?.isActive == true) {
+            return
+        }
+        processNextQueuedVideo()
+    }
+
+    private fun processNextQueuedVideo() {
+        val uriString = pendingVideoQueue.removeFirstOrNull() ?: run {
+            _uiState.update {
+                it.copy(
+                    isProcessingVideo = false,
+                    videoProcessProgress = null,
+                    videoProcessLabel = null
+                )
+            }
+            return
+        }
+        val isInternalTempSource = MediaStorageManager.isInternalMedia(context, uriString)
+        val remainingAfterCurrent = pendingVideoQueue.size
+
+        videoProcessJob = viewModelScope.launch {
+            val baseLabel = if (remainingAfterCurrent > 0) {
+                "Preparing video (${remainingAfterCurrent + 1} queued)…"
+            } else {
+                "Preparing video…"
+            }
+            _uiState.update {
+                it.copy(
+                    isProcessingVideo = true,
+                    videoProcessProgress = null,
+                    videoProcessLabel = baseLabel
+                )
+            }
+            var finalVideoPath: String? = null
+            try {
+                when (
+                    val result = VideoProcessor.processVideo(
+                        context = context,
+                        uriString = uriString,
+                        onProgress = { label, progress ->
+                            val queueSuffix = if (pendingVideoQueue.isNotEmpty()) {
+                                " (${pendingVideoQueue.size} more queued)"
+                            } else ""
+                            _uiState.update {
+                                it.copy(
+                                    videoProcessLabel = label + queueSuffix,
+                                    videoProcessProgress = progress
+                                )
+                            }
+                        }
+                    )
+                ) {
+                    is VideoProcessResult.Success -> {
+                        finalVideoPath = result.videoPath
+                        var added = false
+                        val uuid = UUID.randomUUID().toString()
+                        val item = EntryImage(
+                            entryId = _uiState.value.entryId.coerceAtLeast(0L),
+                            imagePath = result.videoPath,
+                            displayOrder = _uiState.value.attachedImages.size,
+                            uuid = uuid,
+                            mediaType = EntryImage.MEDIA_TYPE_VIDEO,
+                            durationMs = result.durationMs,
+                            thumbnailPath = result.thumbnailPath
+                        )
+                        _uiState.update { state ->
+                            if (state.attachedImages.size < MAX_ATTACHED_IMAGES && result.videoPath !in state.attachedImages) {
+                                added = true
+                                imageUuidsByPath[result.videoPath] = uuid
+                                mediaMetaByPath[result.videoPath] = item
+                                val nextPaths = state.attachedImages + result.videoPath
+                                state.copy(
+                                    attachedImages = nextPaths,
+                                    attachedMediaItems = buildMediaItemsForPaths(nextPaths)
+                                )
+                            } else {
+                                state
+                            }
+                        }
+                        if (added) {
+                            updateUnsavedChangesState()
+                            flushAutosaveNow()
+                        } else {
+                            deletePhysicalFilesAsync(listOfNotNull(result.videoPath, result.thumbnailPath))
+                        }
+                    }
+                    is VideoProcessResult.TooLong -> {
+                        val formatted = VideoProcessor.formatDurationShort(result.durationMs)
+                        _uiState.update {
+                            it.copy(
+                                errorTitle = "Video Too Long",
+                                errorMessage = "This video is $formatted long. Maximum allowed length is 60 seconds."
+                            )
+                        }
+                    }
+                    is VideoProcessResult.InsufficientStorage -> {
+                        _uiState.update {
+                            it.copy(
+                                errorTitle = "Not Enough Storage",
+                                errorMessage = "Free up some storage space before adding this video."
+                            )
+                        }
+                    }
+                    is VideoProcessResult.Error -> {
+                        _uiState.update {
+                            it.copy(
+                                errorTitle = "Video Error",
+                                errorMessage = result.message
+                            )
+                        }
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                // Clean up internal camera temp file so it never leaks a duplicate copy in filesDir/videos/
+                if (isInternalTempSource && uriString != finalVideoPath) {
+                    discardTempImageFile(uriString)
+                }
+            }
+            processNextQueuedVideo()
+        }
+    }
+
+    fun cancelVideoProcessing() {
+        val queuedInternal = pendingVideoQueue.filter { MediaStorageManager.isInternalMedia(context, it) }
+        pendingVideoQueue.clear()
+        if (queuedInternal.isNotEmpty()) {
+            deletePhysicalFilesAsync(queuedInternal)
+        }
+        videoProcessJob?.cancel()
+        videoProcessJob = null
+        _uiState.update {
+            it.copy(
+                isProcessingVideo = false,
+                videoProcessProgress = null,
+                videoProcessLabel = null
+            )
+        }
+    }
+
+    fun pauseAudioForVideo() {
+        if (_uiState.value.isPlaying || _uiState.value.playingTrackId != null) {
+            audioPlayerManager.stop()
+            _uiState.update { it.copy(isPlaying = false, playingTrackId = null) }
+        }
+    }
+
     fun addImage(uriString: String) {
         if (_uiState.value.attachedImages.size >= MAX_ATTACHED_IMAGES) return
         viewModelScope.launch {
@@ -1782,8 +2003,19 @@ class NoteDetailViewModel internal constructor(
                 _uiState.update { state ->
                     if (state.attachedImages.size < MAX_ATTACHED_IMAGES && permanentPath !in state.attachedImages) {
                         added = true
-                        imageUuidsByPath.putIfAbsent(permanentPath, UUID.randomUUID().toString())
-                        state.copy(attachedImages = state.attachedImages + permanentPath)
+                        val uuid = imageUuidsByPath.getOrPut(permanentPath) { UUID.randomUUID().toString() }
+                        mediaMetaByPath[permanentPath] = EntryImage(
+                            entryId = state.entryId.coerceAtLeast(0L),
+                            imagePath = permanentPath,
+                            displayOrder = state.attachedImages.size,
+                            uuid = uuid,
+                            mediaType = EntryImage.MEDIA_TYPE_IMAGE
+                        )
+                        val nextPaths = state.attachedImages + permanentPath
+                        state.copy(
+                            attachedImages = nextPaths,
+                            attachedMediaItems = buildMediaItemsForPaths(nextPaths)
+                        )
                     } else {
                         state
                     }
@@ -1978,16 +2210,22 @@ class NoteDetailViewModel internal constructor(
         val currentImages = _uiState.value.attachedImages
         val removedIndex = currentImages.indexOf(uriString)
         if (removedIndex == -1) return
+        val removedMeta = mediaMetaByPath[uriString]
+        val isVideo = removedMeta?.isVideo == true || MediaStorageManager.isVideoPath(uriString)
+        val undoLabel = if (isVideo) "Video removed" else "Photo removed"
         deferredFileDeletions.add(uriString)
+        removedMeta?.thumbnailPath?.let { if (it.isNotBlank()) deferredFileDeletions.add(it) }
         lastRemovedMedia = RemovedMediaUndo(
             images = listOf(uriString),
             indexedImages = listOf(removedIndex to uriString),
-            label = "Photo removed"
+            label = undoLabel
         )
         _uiState.update { state ->
+            val nextPaths = state.attachedImages.filter { it != uriString }
             state.copy(
-                attachedImages = state.attachedImages.filter { it != uriString },
-                lastRemovedMediaUndoLabel = "Photo removed",
+                attachedImages = nextPaths,
+                attachedMediaItems = buildMediaItemsForPaths(nextPaths),
+                lastRemovedMediaUndoLabel = undoLabel,
                 lastRemovedMediaUndoId = state.lastRemovedMediaUndoId + 1L
             )
         }
@@ -2008,7 +2246,10 @@ class NoteDetailViewModel internal constructor(
             add(0, imagePath)
         }
         _uiState.update { state ->
-            state.copy(attachedImages = reordered)
+            state.copy(
+                attachedImages = reordered,
+                attachedMediaItems = buildMediaItemsForPaths(reordered)
+            )
         }
         updateUnsavedChangesState()
         flushAutosaveNow()

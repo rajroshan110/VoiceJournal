@@ -9,5 +9,15 @@ data class EntryImage(
     val entryId: Long,
     val imagePath: String,
     val displayOrder: Int,
-    val uuid: String = UUID.randomUUID().toString()
-)
+    val uuid: String = UUID.randomUUID().toString(),
+    val mediaType: String = MEDIA_TYPE_IMAGE,
+    val durationMs: Long? = null,
+    val thumbnailPath: String? = null
+) {
+    val isVideo: Boolean get() = mediaType == MEDIA_TYPE_VIDEO
+
+    companion object {
+        const val MEDIA_TYPE_IMAGE = "image"
+        const val MEDIA_TYPE_VIDEO = "video"
+    }
+}

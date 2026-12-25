@@ -226,6 +226,7 @@ class JournalRepositoryImpl @Inject constructor(
                     
                     entryWithDetails.images.forEach { image ->
                         if (image.imagePath.isNotBlank()) pathsToDelete.add(image.imagePath)
+                        if (!image.thumbnailPath.isNullOrBlank()) pathsToDelete.add(image.thumbnailPath)
                     }
                 }
                 

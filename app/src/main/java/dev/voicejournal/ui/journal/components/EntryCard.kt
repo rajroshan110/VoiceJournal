@@ -23,14 +23,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -144,6 +148,7 @@ fun EntryCard(
 
                 EntryMediaRow(
                     thumbnails = entry.mediaThumbnails,
+                    mediaItems = entry.images,
                     onImageClick = onImageClick,
                     modifier = Modifier.padding(bottom = Spacing.SpaceXs)
                 )
@@ -228,6 +233,7 @@ fun EntryCard(
                 Spacer(modifier = Modifier.height(Spacing.SpaceXs))
                 EntryMediaRow(
                     thumbnails = entry.mediaThumbnails,
+                    mediaItems = entry.images,
                     onImageClick = onImageClick
                 )
             }
@@ -422,6 +428,7 @@ private fun EntryMetadataRow(
 @Composable
 private fun EntryMediaRow(
     thumbnails: List<String>,
+    mediaItems: List<dev.voicejournal.domain.model.EntryImage> = emptyList(),
     onImageClick: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -429,43 +436,81 @@ private fun EntryMediaRow(
     val context = LocalContext.current
     val colors = AppTheme.colors
     val overflowCount = (thumbnails.size - 4).coerceAtLeast(0)
+    val itemsByPath = remember(mediaItems) { mediaItems.associateBy { it.imagePath } }
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs),
         modifier = modifier.fillMaxWidth()
     ) {
         thumbnails.take(4).forEachIndexed { index, imagePath ->
-            val cacheKey = remember(imagePath) {
-                dev.voicejournal.data.storage.MediaStorageManager.mediaMemoryCacheKey(imagePath)
+            val meta = itemsByPath[imagePath]
+            val isVideo = meta?.isVideo == true || dev.voicejournal.data.storage.MediaStorageManager.isVideoPath(imagePath)
+            var resolvedThumb by remember(imagePath, meta?.thumbnailPath) {
+                mutableStateOf(
+                    if (isVideo) meta?.thumbnailPath?.takeIf { it.isNotBlank() && File(it).exists() } else imagePath
+                )
             }
-            val imageRequest = remember(imagePath, cacheKey, context) {
-                val modelObj: Any = if (imagePath.startsWith("/")) File(imagePath) else imagePath
-                ImageRequest.Builder(context)
-                    .data(modelObj)
-                    .memoryCacheKey(cacheKey)
-                    .size(160)
-                    .crossfade(true)
-                    .build()
+            LaunchedEffect(imagePath, isVideo) {
+                if (isVideo && resolvedThumb == null) {
+                    resolvedThumb = dev.voicejournal.data.media.VideoProcessor.ensureThumbnail(context, imagePath)
+                }
+            }
+            val displayPath = resolvedThumb
+            val cacheKey = remember(displayPath) {
+                displayPath?.let { dev.voicejournal.data.storage.MediaStorageManager.mediaMemoryCacheKey(it) }
+            }
+            val imageRequest = remember(displayPath, cacheKey, context) {
+                displayPath?.let { path ->
+                    val modelObj: Any = if (path.startsWith("/")) File(path) else path
+                    ImageRequest.Builder(context)
+                        .data(modelObj)
+                        .apply {
+                            if (cacheKey != null) memoryCacheKey(cacheKey)
+                        }
+                        .size(160)
+                        .crossfade(true)
+                        .build()
+                }
             }
             val isOverflowTile = index == 3 && overflowCount > 0
             Box(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(Radius.RadiusSm))
+                    .background(if (isVideo) androidx.compose.ui.graphics.Color(0xFF141416) else colors.surfaceVariant)
                     .clickable { onImageClick(index) }
             ) {
-                AsyncImage(
-                    model = imageRequest,
-                    contentDescription = if (isOverflowTile) {
-                        "Media preview ${index + 1}, plus $overflowCount more"
-                    } else {
-                        "Media preview ${index + 1}"
-                    },
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(colors.surfaceVariant)
-                )
+                if (imageRequest != null) {
+                    AsyncImage(
+                        model = imageRequest,
+                        contentDescription = when {
+                            isOverflowTile -> "Media preview ${index + 1}, plus $overflowCount more"
+                            isVideo -> "Video preview ${index + 1}"
+                            else -> "Media preview ${index + 1}"
+                        },
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                if (isVideo && !isOverflowTile) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(20.dp)
+                            .background(
+                                androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.65f),
+                                androidx.compose.foundation.shape.CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "Video",
+                            tint = androidx.compose.ui.graphics.Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
                 if (isOverflowTile) {
                     Box(
                         modifier = Modifier

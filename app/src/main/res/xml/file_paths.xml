@@ -2,6 +2,8 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <files-path name="files_root" path="." />
     <files-path name="images" path="images/" />
+    <files-path name="videos" path="videos/" />
+    <files-path name="media_thumbs" path="media_thumbs/" />
     <files-path name="recordings" path="recordings/" />
     <files-path name="legacy_audio" path="audio/" />
     <cache-path name="shared_notes" path="shared_notes/" />

@@ -13,6 +13,8 @@ object MediaStorageManager {
 
     const val DIR_RECORDINGS = "recordings"
     const val DIR_IMAGES = "images"
+    const val DIR_VIDEOS = "videos"
+    const val DIR_MEDIA_THUMBS = "media_thumbs"
     private const val DIR_LEGACY_AUDIO = "audio"
     
     // For transcription temp files
@@ -25,6 +27,14 @@ object MediaStorageManager {
 
     fun getImagesDir(context: Context): File {
         return File(context.filesDir, DIR_IMAGES).apply { if (!exists()) mkdirs() }
+    }
+
+    fun getVideosDir(context: Context): File {
+        return File(context.filesDir, DIR_VIDEOS).apply { if (!exists()) mkdirs() }
+    }
+
+    fun getMediaThumbsDir(context: Context): File {
+        return File(context.filesDir, DIR_MEDIA_THUMBS).apply { if (!exists()) mkdirs() }
     }
     
     private fun getLegacyAudioDir(context: Context): File {
@@ -44,6 +54,18 @@ object MediaStorageManager {
     fun generateImageFile(context: Context, extension: String = "jpg"): File {
         val dir = getImagesDir(context)
         return File(dir, "image_${System.currentTimeMillis()}_${(100..999).random()}.$extension")
+    }
+
+    fun generateVideoFile(context: Context, extension: String = "mp4"): File {
+        val dir = getVideosDir(context)
+        val ext = extension.trimStart('.').ifBlank { "mp4" }
+        return File(dir, "video_${System.currentTimeMillis()}_${(100..999).random()}.$ext")
+    }
+
+    fun generateThumbnailFile(context: Context, baseName: String = "thumb_${System.currentTimeMillis()}_${(100..999).random()}"): File {
+        val dir = getMediaThumbsDir(context)
+        val safeBase = baseName.substringBeforeLast('.').ifBlank { "thumb_${System.currentTimeMillis()}" }
+        return File(dir, "${safeBase}_thumb.jpg")
     }
 
     fun getAudioFile(context: Context, fileNameOrPath: String): File {
@@ -123,6 +145,36 @@ object MediaStorageManager {
         }
     }
 
+    fun getVideoFile(context: Context, fileNameOrPath: String): File {
+        val fileName = if (fileNameOrPath.contains("/")) File(fileNameOrPath).name else fileNameOrPath
+        return File(getVideosDir(context), fileName)
+    }
+
+    fun resolveVideoFile(context: Context, videoPath: String): File? {
+        if (videoPath.isBlank()) return null
+        val direct = File(videoPath)
+        if (direct.exists() && direct.length() > 0L) return direct
+        val fallback = getVideoFile(context, videoPath)
+        return fallback.takeIf { it.exists() && it.length() > 0L }
+    }
+
+    fun resolveVideoMimeType(file: File): String {
+        return when (file.extension.lowercase()) {
+            "mov", "qt" -> "video/quicktime"
+            "webm" -> "video/webm"
+            "mkv" -> "video/x-matroska"
+            "3gp" -> "video/3gpp"
+            else -> "video/mp4"
+        }
+    }
+
+    fun isVideoPath(path: String): Boolean {
+        val ext = path.substringBefore('?').substringAfterLast('.', "").lowercase()
+        return ext in VIDEO_EXTENSIONS
+    }
+
+    private val VIDEO_EXTENSIONS = setOf("mp4", "mov", "qt", "webm", "mkv", "3gp", "m4v")
+
     fun mediaMemoryCacheKey(imagePath: String): String = "note_media_$imagePath"
     
     fun getTranscribeCacheDir(context: Context): File {
@@ -156,6 +208,8 @@ object MediaStorageManager {
         val dirsToClear = listOf(
             getRecordingsDir(context),
             getImagesDir(context),
+            getVideosDir(context),
+            getMediaThumbsDir(context),
             getLegacyAudioDir(context),
             getTranscribeCacheDir(context),
             getSharedNotesCacheDir(context)

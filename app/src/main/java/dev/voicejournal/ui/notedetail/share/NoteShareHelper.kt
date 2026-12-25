@@ -84,11 +84,20 @@ object NoteShareHelper {
         }
 
         if (options.includeImages) {
-            state.attachedImages.forEach { imagePath ->
-                val file = MediaStorageManager.resolveImageFile(context, imagePath)
-                if (file != null) {
-                    getUriForFileOrNull(context, authority, file)?.let { uri ->
-                        attachments += uri to MediaStorageManager.resolveImageMimeType(file)
+            state.attachedImages.forEach { mediaPath ->
+                if (MediaStorageManager.isVideoPath(mediaPath)) {
+                    val file = MediaStorageManager.resolveVideoFile(context, mediaPath)
+                    if (file != null) {
+                        getUriForFileOrNull(context, authority, file)?.let { uri ->
+                            attachments += uri to MediaStorageManager.resolveVideoMimeType(file)
+                        }
+                    }
+                } else {
+                    val file = MediaStorageManager.resolveImageFile(context, mediaPath)
+                    if (file != null) {
+                        getUriForFileOrNull(context, authority, file)?.let { uri ->
+                            attachments += uri to MediaStorageManager.resolveImageMimeType(file)
+                        }
                     }
                 }
             }

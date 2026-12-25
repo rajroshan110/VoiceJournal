@@ -69,7 +69,7 @@ fun MediaInfoSheet(
             verticalArrangement = Arrangement.spacedBy(Spacing.SpaceMd)
         ) {
             Text(
-                text = "Photo details",
+                text = if (attachment.isVideo) "Video details" else "Photo details",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = colors.textPrimary
@@ -108,6 +108,13 @@ fun MediaInfoSheet(
                                 if (info.exists) "Unavailable" else "File missing"
                             }
                             InfoRow(label = "Dimensions", value = dimensionValue)
+
+                            info.durationMs?.takeIf { it > 0L }?.let { dur ->
+                                InfoRow(
+                                    label = "Duration",
+                                    value = dev.voicejournal.data.media.VideoProcessor.formatDurationShort(dur)
+                                )
+                            }
 
                             info.sizeBytes?.let { bytes ->
                                 InfoRow(label = "File size", value = MediaFileActions.formatFileSize(bytes))

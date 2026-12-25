@@ -996,9 +996,9 @@ fun JournalScreen(
                 val viewerEntry = remember(viewerEntryId, uiState.entries) {
                     uiState.entries.find { it.id == viewerEntryId }
                 }
-                val viewerPaths = viewerEntry?.mediaThumbnails.orEmpty()
-                if (viewerEntry != null && viewerPaths.isNotEmpty()) {
-                    val viewerItems = remember(viewerPaths) { viewerPaths.toMediaAttachments() }
+                val viewerMedia = viewerEntry?.images.orEmpty()
+                if (viewerEntry != null && viewerMedia.isNotEmpty()) {
+                    val viewerItems = remember(viewerMedia) { viewerMedia.toMediaAttachments() }
                     MediaViewerDialog(
                         state = MediaViewerState(
                             items = viewerItems,

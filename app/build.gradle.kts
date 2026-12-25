@@ -149,6 +149,8 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
 
     implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.transformer)
+    implementation(libs.androidx.media3.effect)
     implementation("androidx.media:media:1.7.0")
 
     implementation(libs.coil.compose)

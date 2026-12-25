@@ -15,12 +15,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,7 +42,9 @@ import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import dev.voicejournal.data.media.VideoProcessor
 import dev.voicejournal.data.storage.MediaStorageManager
+import dev.voicejournal.domain.model.EntryImage
 import dev.voicejournal.ui.designsystem.motion.MotionSpecs
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.tokens.IconSize
@@ -50,10 +56,27 @@ import java.io.File
 @Composable
 fun ImageMosaic(
     images: List<String>,
+    mediaItems: List<EntryImage> = emptyList(),
     enabled: Boolean = true,
     onImageClick: (Int) -> Unit
 ) {
     if (images.isEmpty()) return
+
+    val resolvedItems = remember(images, mediaItems) {
+        if (mediaItems.size == images.size) {
+            mediaItems
+        } else {
+            val byPath = mediaItems.associateBy { it.imagePath }
+            images.mapIndexed { idx, path ->
+                byPath[path] ?: EntryImage(
+                    entryId = 0L,
+                    imagePath = path,
+                    displayOrder = idx,
+                    mediaType = if (MediaStorageManager.isVideoPath(path)) EntryImage.MEDIA_TYPE_VIDEO else EntryImage.MEDIA_TYPE_IMAGE
+                )
+            }
+        }
+    }
 
     val windowInfo = AppTheme.windowInfo
     val mosaicHeight = if (windowInfo.isCompactLandscape) {
@@ -61,7 +84,7 @@ fun ImageMosaic(
     } else {
         (windowInfo.normalizedHeightDp * 0.28f).dp.coerceIn(170.dp, 260.dp)
     }
-    val overflowCount = (images.size - 4).coerceAtLeast(0)
+    val overflowCount = (resolvedItems.size - 4).coerceAtLeast(0)
     val tileGap = Spacing.SpaceXs
 
     Box(
@@ -71,10 +94,10 @@ fun ImageMosaic(
             .graphicsLayer { alpha = if (enabled) 1f else 0.55f }
             .clip(RoundedCornerShape(Radius.RadiusLg))
     ) {
-        when (images.size) {
+        when (resolvedItems.size) {
             1 -> {
-                MosaicImageItem(
-                    imagePath = images[0],
+                MosaicMediaItem(
+                    item = resolvedItems[0],
                     index = 0,
                     enabled = enabled,
                     onImageClick = onImageClick,
@@ -86,8 +109,8 @@ fun ImageMosaic(
                     modifier = Modifier.fillMaxSize(),
                     horizontalArrangement = Arrangement.spacedBy(tileGap)
                 ) {
-                    MosaicImageItem(
-                        imagePath = images[0],
+                    MosaicMediaItem(
+                        item = resolvedItems[0],
                         index = 0,
                         enabled = enabled,
                         onImageClick = onImageClick,
@@ -95,8 +118,8 @@ fun ImageMosaic(
                             .weight(1f)
                             .fillMaxHeight()
                     )
-                    MosaicImageItem(
-                        imagePath = images[1],
+                    MosaicMediaItem(
+                        item = resolvedItems[1],
                         index = 1,
                         enabled = enabled,
                         onImageClick = onImageClick,
@@ -111,8 +134,8 @@ fun ImageMosaic(
                     modifier = Modifier.fillMaxSize(),
                     horizontalArrangement = Arrangement.spacedBy(tileGap)
                 ) {
-                    MosaicImageItem(
-                        imagePath = images[0],
+                    MosaicMediaItem(
+                        item = resolvedItems[0],
                         index = 0,
                         enabled = enabled,
                         onImageClick = onImageClick,
@@ -126,8 +149,8 @@ fun ImageMosaic(
                             .fillMaxHeight(),
                         verticalArrangement = Arrangement.spacedBy(tileGap)
                     ) {
-                        MosaicImageItem(
-                            imagePath = images[1],
+                        MosaicMediaItem(
+                            item = resolvedItems[1],
                             index = 1,
                             enabled = enabled,
                             onImageClick = onImageClick,
@@ -135,8 +158,8 @@ fun ImageMosaic(
                                 .weight(1f)
                                 .fillMaxWidth()
                         )
-                        MosaicImageItem(
-                            imagePath = images[2],
+                        MosaicMediaItem(
+                            item = resolvedItems[2],
                             index = 2,
                             enabled = enabled,
                             onImageClick = onImageClick,
@@ -156,8 +179,8 @@ fun ImageMosaic(
                         modifier = Modifier.weight(1f),
                         horizontalArrangement = Arrangement.spacedBy(tileGap)
                     ) {
-                        MosaicImageItem(
-                            imagePath = images[0],
+                        MosaicMediaItem(
+                            item = resolvedItems[0],
                             index = 0,
                             enabled = enabled,
                             onImageClick = onImageClick,
@@ -165,8 +188,8 @@ fun ImageMosaic(
                                 .weight(1f)
                                 .fillMaxHeight()
                         )
-                        MosaicImageItem(
-                            imagePath = images[1],
+                        MosaicMediaItem(
+                            item = resolvedItems[1],
                             index = 1,
                             enabled = enabled,
                             onImageClick = onImageClick,
@@ -179,8 +202,8 @@ fun ImageMosaic(
                         modifier = Modifier.weight(1f),
                         horizontalArrangement = Arrangement.spacedBy(tileGap)
                     ) {
-                        MosaicImageItem(
-                            imagePath = images[2],
+                        MosaicMediaItem(
+                            item = resolvedItems[2],
                             index = 2,
                             enabled = enabled,
                             onImageClick = onImageClick,
@@ -188,8 +211,8 @@ fun ImageMosaic(
                                 .weight(1f)
                                 .fillMaxHeight()
                         )
-                        MosaicImageItem(
-                            imagePath = images[3],
+                        MosaicMediaItem(
+                            item = resolvedItems[3],
                             index = 3,
                             overflowCount = overflowCount,
                             enabled = enabled,
@@ -206,8 +229,8 @@ fun ImageMosaic(
 }
 
 @Composable
-private fun MosaicImageItem(
-    imagePath: String,
+private fun MosaicMediaItem(
+    item: EntryImage,
     index: Int,
     overflowCount: Int = 0,
     enabled: Boolean = true,
@@ -223,17 +246,35 @@ private fun MosaicImageItem(
         animationSpec = MotionSpecs.tweenFast(),
         label = "mosaic_press_scale"
     )
-    var isError by remember(imagePath) { mutableStateOf(false) }
+    val isVideo = item.isVideo || MediaStorageManager.isVideoPath(item.imagePath)
+    var resolvedThumbPath by remember(item.imagePath, item.thumbnailPath) {
+        mutableStateOf(item.thumbnailPath?.takeIf { it.isNotBlank() && File(it).exists() })
+    }
+    var isError by remember(item.imagePath) { mutableStateOf(false) }
 
-    val cacheKey = remember(imagePath) { MediaStorageManager.mediaMemoryCacheKey(imagePath) }
-    val imageRequest = remember(imagePath, cacheKey, context) {
-        val modelObj: Any = if (imagePath.startsWith("/")) File(imagePath) else imagePath
-        ImageRequest.Builder(context)
-            .data(modelObj)
-            .memoryCacheKey(cacheKey)
-            .size(800)
-            .crossfade(true)
-            .build()
+    // Lazily generate poster thumbnail if missing (e.g. after backup restore)
+    LaunchedEffect(item.imagePath, isVideo) {
+        if (isVideo && resolvedThumbPath == null) {
+            resolvedThumbPath = VideoProcessor.ensureThumbnail(context, item.imagePath)
+        }
+    }
+
+    val displayPath = if (isVideo) resolvedThumbPath else item.imagePath
+    val cacheKey = remember(displayPath) {
+        displayPath?.let { MediaStorageManager.mediaMemoryCacheKey(it) }
+    }
+    val imageRequest = remember(displayPath, cacheKey, context) {
+        displayPath?.let { path ->
+            val modelObj: Any = if (path.startsWith("/")) File(path) else path
+            ImageRequest.Builder(context)
+                .data(modelObj)
+                .apply {
+                    if (cacheKey != null) memoryCacheKey(cacheKey)
+                }
+                .size(800)
+                .crossfade(true)
+                .build()
+        }
     }
     val shape = RoundedCornerShape(Radius.RadiusMd)
 
@@ -244,7 +285,7 @@ private fun MosaicImageItem(
                 scaleY = pressScale
             }
             .clip(shape)
-            .background(colors.surfaceVariant)
+            .background(if (isVideo) Color(0xFF141416) else colors.surfaceVariant)
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
@@ -252,33 +293,70 @@ private fun MosaicImageItem(
                 onClick = { onImageClick(index) }
             )
     ) {
-        AsyncImage(
-            model = imageRequest,
-            contentDescription = if (overflowCount > 0) {
-                "Note image ${index + 1}, plus $overflowCount more photos"
-            } else {
-                "Note image ${index + 1}"
-            },
-            contentScale = ContentScale.Crop,
-            onState = { state ->
-                isError = state is AsyncImagePainter.State.Error
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+        if (imageRequest != null) {
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = when {
+                    overflowCount > 0 -> "Note media ${index + 1}, plus $overflowCount more items"
+                    isVideo -> "Note video ${index + 1}"
+                    else -> "Note image ${index + 1}"
+                },
+                contentScale = ContentScale.Crop,
+                onState = { state ->
+                    isError = state is AsyncImagePainter.State.Error
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
-        if (isError) {
+        if (isError || (isVideo && displayPath == null)) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(colors.surfaceVariant),
+                    .background(if (isVideo) Color(0xFF1A1A1E) else colors.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = MediaViewerIcons.BrokenImage,
-                    contentDescription = "Missing photo",
-                    tint = colors.textSecondary.copy(alpha = 0.65f),
+                    imageVector = if (isVideo) MediaViewerIcons.Videocam else MediaViewerIcons.BrokenImage,
+                    contentDescription = if (isVideo) "Video preview" else "Missing photo",
+                    tint = if (isVideo) Color.White.copy(alpha = 0.6f) else colors.textSecondary.copy(alpha = 0.65f),
                     modifier = Modifier.size(IconSize.IconLg)
                 )
+            }
+        }
+
+        if (isVideo && overflowCount == 0) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(40.dp)
+                    .background(Color.Black.copy(alpha = 0.62f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = "Play video",
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            item.durationMs?.takeIf { it > 0L }?.let { dur ->
+                Surface(
+                    color = Color.Black.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(Radius.RadiusSm),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(Spacing.SpaceX2s)
+                ) {
+                    Text(
+                        text = VideoProcessor.formatDurationShort(dur),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
             }
         }
 

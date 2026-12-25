@@ -18,5 +18,8 @@ data class EntryImageEntity(
     val entryId: Long,
     val imagePath: String,
     val displayOrder: Int,
-    val uuid: String = UUID.randomUUID().toString()
+    val uuid: String = UUID.randomUUID().toString(),
+    val mediaType: String = "image",
+    val durationMs: Long? = null,
+    val thumbnailPath: String? = null
 )

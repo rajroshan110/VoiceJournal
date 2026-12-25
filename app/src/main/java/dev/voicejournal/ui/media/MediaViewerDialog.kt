@@ -42,7 +42,13 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -117,6 +123,7 @@ fun MediaViewerDialog(
     undoId: Long = 0L,
     onUndoDelete: (() -> Unit)? = null,
     onDismissUndo: (() -> Unit)? = null,
+    onPauseActiveAudio: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onDelete: ((MediaAttachment) -> Unit)? = null,
     onSetAsCover: ((MediaAttachment) -> Unit)? = null
@@ -132,12 +139,42 @@ fun MediaViewerDialog(
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val colors = AppTheme.colors
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     // Track viewer items in sync with upstream state (supports delete-with-advance AND undo restore to original index)
     val localItems = remember {
         mutableStateListOf<MediaAttachment>().apply { addAll(state.items) }
     }
     var pendingRestoreId by remember { mutableStateOf<String?>(null) }
+    val hasAnyVideo = localItems.any { it.isVideo }
+    var isVideoMuted by rememberSaveable { mutableStateOf(true) }
+
+    // Single shared ExoPlayer instance (lazy — created only when a video exists, avoids decoder exhaustion)
+    val sharedExoPlayer = remember(hasAnyVideo) {
+        if (hasAnyVideo) {
+            ExoPlayer.Builder(context).build().apply {
+                volume = 0f
+            }
+        } else {
+            null
+        }
+    }
+    DisposableEffect(sharedExoPlayer) {
+        onDispose {
+            sharedExoPlayer?.release()
+        }
+    }
+    DisposableEffect(lifecycleOwner, sharedExoPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                sharedExoPlayer?.pause()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
     val safeInitialIndex = state.initialIndex.coerceIn(0, (localItems.size - 1).coerceAtLeast(0))
     val pagerState = rememberPagerState(
         initialPage = safeInitialIndex,
@@ -220,9 +257,21 @@ fun MediaViewerDialog(
         }
     }
 
+    val currentIndex = pagerState.currentPage.coerceIn(0, (localItems.size - 1).coerceAtLeast(0))
+    val currentAttachment = localItems.getOrNull(currentIndex)
+
+    LaunchedEffect(currentAttachment?.id, currentAttachment?.isVideo, sharedExoPlayer) {
+        if (currentAttachment?.isVideo != true) {
+            // Pause and rewind instead of tearing down the decoder so swiping back feels instant and jitter-free
+            sharedExoPlayer?.pause()
+            sharedExoPlayer?.seekTo(0L)
+        }
+    }
+
     fun requestAnimatedDismiss() {
         if (isExiting) return
         isExiting = true
+        sharedExoPlayer?.pause()
         showOverflowMenu = false
         showInfoSheet = false
         scope.launch {
@@ -231,20 +280,18 @@ fun MediaViewerDialog(
         }
     }
 
-    val currentIndex = pagerState.currentPage.coerceIn(0, (localItems.size - 1).coerceAtLeast(0))
-    val currentAttachment = localItems.getOrNull(currentIndex)
-
     fun performSaveToGallery(attachment: MediaAttachment) {
         if (isSavingToGallery) return
         isSavingToGallery = true
         scope.launch {
-            val result = MediaFileActions.saveImageToGallery(context, attachment)
+            val result = MediaFileActions.saveMediaToGallery(context, attachment)
             isSavingToGallery = false
             result.onSuccess { folder ->
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 Toast.makeText(context, "Saved to $folder", Toast.LENGTH_SHORT).show()
             }.onFailure {
-                Toast.makeText(context, "Could not save photo to gallery", Toast.LENGTH_SHORT).show()
+                val noun = if (attachment.isVideo) "video" else "photo"
+                Toast.makeText(context, "Could not save $noun to gallery", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -252,6 +299,10 @@ fun MediaViewerDialog(
     fun performDelete(attachment: MediaAttachment) {
         val removeIdx = localItems.indexOfFirst { it.id == attachment.id }
         if (removeIdx == -1) return
+        if (attachment.isVideo) {
+            sharedExoPlayer?.stop()
+            sharedExoPlayer?.clearMediaItems()
+        }
         onDelete?.invoke(attachment)
         localItems.removeAt(removeIdx)
         if (localItems.isEmpty()) {
@@ -271,7 +322,7 @@ fun MediaViewerDialog(
         localItems.add(0, attachment)
         onSetAsCover?.invoke(attachment)
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        Toast.makeText(context, "Set as cover photo", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Set as cover", Toast.LENGTH_SHORT).show()
         scope.launch {
             pagerState.animateScrollToPage(0)
         }
@@ -310,6 +361,9 @@ fun MediaViewerDialog(
                     .background(Color.Black)
             )
 
+            val chromeVisible = showChrome && !isExiting && !isDraggingToDismiss
+            val showUndoBanner = !undoLabel.isNullOrBlank() && onUndoDelete != null && !isExiting
+
             // Main Pager Layer
             Box(
                 modifier = Modifier
@@ -337,82 +391,118 @@ fun MediaViewerDialog(
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
                     val item = localItems[page]
-                    ZoomableMediaPage(
-                        attachment = item,
-                        pageIndex = page,
-                        totalCount = localItems.size,
-                        isCurrentPage = page == currentIndex,
-                        canEdit = state.canEdit && onDelete != null,
-                        onSingleTap = { showChrome = !showChrome },
-                        onZoomStateChanged = { zoomed ->
-                            if (page == currentIndex) {
-                                val wasZoomed = isCurrentPageZoomed
-                                isCurrentPageZoomed = zoomed
-                                if (zoomed && !wasZoomed) {
-                                    showChrome = false
-                                }
-                            }
-                        },
-                        onVerticalDismissDragStart = {
+                    val dismissStart = {
+                        hasCrossedDismissThreshold = false
+                        useAnimY = false
+                        isDraggingToDismiss = true
+                    }
+                    val dismissDrag: (Float) -> Unit = { deltaY ->
+                        val nextY = dragOffsetY + deltaY
+                        dragOffsetY = nextY
+                        val crossed = abs(nextY) >= dismissThresholdPx
+                        if (crossed && !hasCrossedDismissThreshold) {
+                            hasCrossedDismissThreshold = true
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        } else if (!crossed && hasCrossedDismissThreshold) {
                             hasCrossedDismissThreshold = false
-                            useAnimY = false
-                            isDraggingToDismiss = true
-                        },
-                        onVerticalDismissDrag = { deltaY ->
-                            val nextY = dragOffsetY + deltaY
-                            dragOffsetY = nextY
-                            val crossed = abs(nextY) >= dismissThresholdPx
-                            if (crossed && !hasCrossedDismissThreshold) {
-                                hasCrossedDismissThreshold = true
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            } else if (!crossed && hasCrossedDismissThreshold) {
-                                hasCrossedDismissThreshold = false
-                            }
-                        },
-                        onVerticalDismissDragEnd = { velocityY ->
-                            val startY = dragOffsetY
-                            val shouldDismiss = abs(startY) >= dismissThresholdPx || abs(velocityY) > 900f
-                            if (shouldDismiss) {
-                                val direction = if (startY > 0f || (startY == 0f && velocityY >= 0f)) 1f else -1f
-                                isExiting = true
-                                scope.launch {
-                                    dismissAnimY.snapTo(startY)
-                                    useAnimY = true
-                                    launch {
-                                        dismissAnimY.animateTo(
-                                            targetValue = direction * screenHeightPx * 0.72f,
-                                            animationSpec = MotionSpecs.viewerExit()
-                                        )
-                                    }
-                                    launch {
-                                        enterProgress.animateTo(0f, MotionSpecs.viewerExit())
-                                    }
-                                }.invokeOnCompletion { onDismiss() }
-                            } else {
-                                scope.launch {
-                                    dismissAnimY.snapTo(startY)
-                                    useAnimY = true
-                                    isDraggingToDismiss = false
+                        }
+                    }
+                    val dismissEnd: (Float) -> Unit = { velocityY ->
+                        val startY = dragOffsetY
+                        val shouldDismiss = abs(startY) >= dismissThresholdPx || abs(velocityY) > 900f
+                        if (shouldDismiss) {
+                            val direction = if (startY > 0f || (startY == 0f && velocityY >= 0f)) 1f else -1f
+                            isExiting = true
+                            sharedExoPlayer?.pause()
+                            scope.launch {
+                                dismissAnimY.snapTo(startY)
+                                useAnimY = true
+                                launch {
                                     dismissAnimY.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = Spring.StiffnessHigh
-                                        )
+                                        targetValue = direction * screenHeightPx * 0.72f,
+                                        animationSpec = MotionSpecs.viewerExit()
                                     )
-                                    dragOffsetY = 0f
-                                    useAnimY = false
                                 }
+                                launch {
+                                    enterProgress.animateTo(0f, MotionSpecs.viewerExit())
+                                }
+                            }.invokeOnCompletion { onDismiss() }
+                        } else {
+                            scope.launch {
+                                dismissAnimY.snapTo(startY)
+                                useAnimY = true
+                                isDraggingToDismiss = false
+                                dismissAnimY.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessHigh
+                                    )
+                                )
+                                dragOffsetY = 0f
+                                useAnimY = false
                             }
-                        },
-                        onRemoveBrokenClick = if (state.canEdit && onDelete != null) {
-                            { pendingDeleteItem = item }
-                        } else null
-                    )
+                        }
+                    }
+
+                    if (item.isVideo && sharedExoPlayer != null) {
+                        val scrubBottomPadding = when {
+                            showUndoBanner && localItems.size > 1 -> 208.dp
+                            localItems.size > 1 -> 156.dp
+                            showUndoBanner -> 144.dp
+                            else -> 92.dp
+                        }
+                        VideoPlayerPage(
+                            attachment = item,
+                            exoPlayer = sharedExoPlayer,
+                            isCurrentPage = page == currentIndex,
+                            isPagerSettled = !pagerState.isScrollInProgress && pagerState.currentPage == page,
+                            showControls = chromeVisible,
+                            isMuted = isVideoMuted,
+                            canEdit = state.canEdit && onDelete != null,
+                            controlsBottomPadding = scrubBottomPadding,
+                            onSingleTap = { showChrome = !showChrome },
+                            onToggleMute = {
+                                val nextMuted = !isVideoMuted
+                                isVideoMuted = nextMuted
+                                if (!nextMuted) {
+                                    onPauseActiveAudio?.invoke()
+                                }
+                            },
+                            onVerticalDismissDragStart = dismissStart,
+                            onVerticalDismissDrag = dismissDrag,
+                            onVerticalDismissDragEnd = dismissEnd,
+                            onRemoveBrokenClick = if (state.canEdit && onDelete != null) {
+                                { pendingDeleteItem = item }
+                            } else null
+                        )
+                    } else {
+                        ZoomableMediaPage(
+                            attachment = item,
+                            pageIndex = page,
+                            totalCount = localItems.size,
+                            isCurrentPage = page == currentIndex,
+                            canEdit = state.canEdit && onDelete != null,
+                            onSingleTap = { showChrome = !showChrome },
+                            onZoomStateChanged = { zoomed ->
+                                if (page == currentIndex) {
+                                    val wasZoomed = isCurrentPageZoomed
+                                    isCurrentPageZoomed = zoomed
+                                    if (zoomed && !wasZoomed) {
+                                        showChrome = false
+                                    }
+                                }
+                            },
+                            onVerticalDismissDragStart = dismissStart,
+                            onVerticalDismissDrag = dismissDrag,
+                            onVerticalDismissDragEnd = dismissEnd,
+                            onRemoveBrokenClick = if (state.canEdit && onDelete != null) {
+                                { pendingDeleteItem = item }
+                            } else null
+                        )
+                    }
                 }
             }
-
-            val chromeVisible = showChrome && !isExiting && !isDraggingToDismiss
 
             // Top Chrome Bar
             AnimatedVisibility(
@@ -450,7 +540,6 @@ fun MediaViewerDialog(
             }
 
             // Bottom Chrome (In-viewer Undo Pill + Thumbnail Filmstrip + Action Bar)
-            val showUndoBanner = !undoLabel.isNullOrBlank() && onUndoDelete != null && !isExiting
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -575,11 +664,12 @@ fun MediaViewerDialog(
 
     // Accurate Delete / Remove Confirmation Dialog
     pendingDeleteItem?.let { itemToDelete ->
+        val itemNoun = if (itemToDelete.isVideo) "video" else "photo"
         AppAlertDialog(
             onDismissRequest = { pendingDeleteItem = null },
             title = {
                 Text(
-                    text = "Remove photo from note?",
+                    text = "Remove $itemNoun from note?",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -587,9 +677,9 @@ fun MediaViewerDialog(
             text = {
                 Text(
                     text = if (supportsUndo) {
-                        "This photo will be removed from the note. You can undo this for a few seconds after removing."
+                        "This $itemNoun will be removed from the note. You can undo this for a few seconds after removing."
                     } else {
-                        "Are you sure you want to remove this photo from the note?"
+                        "Are you sure you want to remove this $itemNoun from the note?"
                     },
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -733,7 +823,7 @@ private fun ViewerTopBar(
             ) {
                 if (canSetAsCover) {
                     AppDropdownMenuItem(
-                        text = "Set as cover photo",
+                        text = "Set as cover",
                         leadingIcon = {
                             Icon(
                                 imageVector = MediaViewerIcons.StarCover,
@@ -814,8 +904,8 @@ private fun FilmstripThumbnail(
         label = "filmstrip_size"
     )
     val shape = RoundedCornerShape(Radius.RadiusSm)
-    val request = remember(attachment.uri, attachment.placeholderCacheKey, context) {
-        val modelObj: Any = if (attachment.uri.startsWith("/")) File(attachment.uri) else attachment.uri
+    val request = remember(attachment.previewUri, attachment.placeholderCacheKey, context) {
+        val modelObj: Any = if (attachment.previewUri.startsWith("/")) File(attachment.previewUri) else attachment.previewUri
         ImageRequest.Builder(context)
             .data(modelObj)
             .size(160)
@@ -839,10 +929,11 @@ private fun FilmstripThumbnail(
                 shape = shape
             )
             .semantics {
+                val noun = if (attachment.isVideo) "video" else "photo"
                 contentDescription = if (isSelected) {
-                    "Current photo ${index + 1} of $totalCount"
+                    "Current $noun ${index + 1} of $totalCount"
                 } else {
-                    "View photo ${index + 1} of $totalCount"
+                    "View $noun ${index + 1} of $totalCount"
                 }
             }
             .clickable(role = Role.Button, onClick = onClick)
@@ -853,6 +944,22 @@ private fun FilmstripThumbnail(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
+        if (attachment.isVideo) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(20.dp)
+                    .background(Color.Black.copy(alpha = 0.68f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+        }
     }
 }
 
