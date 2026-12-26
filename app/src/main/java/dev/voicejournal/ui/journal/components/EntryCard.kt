@@ -494,12 +494,18 @@ private fun EntryMediaRow(
             val isVideo = meta?.isVideo == true || dev.voicejournal.data.storage.MediaStorageManager.isVideoPath(imagePath)
             var resolvedThumb by remember(imagePath, meta?.thumbnailPath) {
                 mutableStateOf(
-                    if (isVideo) meta?.thumbnailPath?.takeIf { it.isNotBlank() && File(it).exists() } else imagePath
+                    if (isVideo) meta?.thumbnailPath?.takeIf { it.isNotBlank() } else imagePath
                 )
             }
-            LaunchedEffect(imagePath, isVideo) {
-                if (isVideo && resolvedThumb == null) {
-                    resolvedThumb = dev.voicejournal.data.media.VideoProcessor.ensureThumbnail(context, imagePath)
+            LaunchedEffect(imagePath, isVideo, meta?.thumbnailPath) {
+                if (isVideo) {
+                    val current = resolvedThumb
+                    val exists = current != null && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        File(current).exists()
+                    }
+                    if (!exists) {
+                        resolvedThumb = dev.voicejournal.data.media.VideoProcessor.ensureThumbnail(context, imagePath)
+                    }
                 }
             }
             val displayPath = resolvedThumb

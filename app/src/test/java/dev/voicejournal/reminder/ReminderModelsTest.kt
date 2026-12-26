@@ -70,4 +70,30 @@ class ReminderModelsTest {
             assertTrue(body.isNotBlank())
         }
     }
+
+    @Test
+    fun `computeTodayBoundsMillis returns local midnight to next local midnight`() {
+        val now = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 26, 10, 1, 15)
+            set(Calendar.MILLISECOND, 500)
+        }
+        val (startMs, endMs) = computeTodayBoundsMillis(now.timeInMillis)
+        val start = Calendar.getInstance().apply { timeInMillis = startMs }
+        val end = Calendar.getInstance().apply { timeInMillis = endMs }
+
+        assertEquals(2026, start.get(Calendar.YEAR))
+        assertEquals(Calendar.DECEMBER, start.get(Calendar.MONTH))
+        assertEquals(26, start.get(Calendar.DAY_OF_MONTH))
+        assertEquals(0, start.get(Calendar.HOUR_OF_DAY))
+        assertEquals(0, start.get(Calendar.MINUTE))
+        assertEquals(0, start.get(Calendar.SECOND))
+
+        assertEquals(2026, end.get(Calendar.YEAR))
+        assertEquals(Calendar.DECEMBER, end.get(Calendar.MONTH))
+        assertEquals(27, end.get(Calendar.DAY_OF_MONTH))
+        assertEquals(0, end.get(Calendar.HOUR_OF_DAY))
+        assertEquals(0, end.get(Calendar.MINUTE))
+        assertEquals(0, end.get(Calendar.SECOND))
+        assertTrue(now.timeInMillis in startMs until endMs)
+    }
 }

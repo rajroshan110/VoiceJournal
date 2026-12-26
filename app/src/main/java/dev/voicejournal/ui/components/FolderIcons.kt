@@ -267,3 +267,34 @@ fun getDraftIcon(tintColor: Color = Color.Unspecified): ImageVector {
         }
     }.build()
 }
+
+fun getSortIcon(tintColor: Color = Color.Unspecified): ImageVector {
+    return ImageVector.Builder(
+        name = "Sort",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(fill = SolidColor(tintColor)) {
+            moveTo(3f, 18f)
+            horizontalLineToRelative(6f)
+            verticalLineToRelative(-2f)
+            horizontalLineTo(3f)
+            verticalLineToRelative(2f)
+            close()
+            moveTo(3f, 6f)
+            verticalLineToRelative(2f)
+            horizontalLineToRelative(18f)
+            verticalLineTo(6f)
+            horizontalLineTo(3f)
+            close()
+            moveTo(3f, 13f)
+            horizontalLineToRelative(12f)
+            verticalLineToRelative(-2f)
+            horizontalLineTo(3f)
+            verticalLineToRelative(2f)
+            close()
+        }
+    }.build()
+}

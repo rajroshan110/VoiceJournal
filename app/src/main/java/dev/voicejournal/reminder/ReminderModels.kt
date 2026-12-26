@@ -157,6 +157,23 @@ fun computeNextReminderDelayMs(
     return 24 * 60 * 60 * 1000L
 }
 
+/**
+ * Returns `[startOfDayMs, startOfNextDayMs)` in the device's local timezone using calendar
+ * arithmetic so DST transitions are handled accurately.
+ */
+fun computeTodayBoundsMillis(nowMillis: Long = System.currentTimeMillis()): Pair<Long, Long> {
+    val start = Calendar.getInstance().apply {
+        timeInMillis = nowMillis
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val startMs = start.timeInMillis
+    start.add(Calendar.DAY_OF_YEAR, 1)
+    return startMs to start.timeInMillis
+}
+
 fun formatReminderTime(hour: Int, minute: Int, use24Hour: Boolean): String {
     val h = hour.coerceIn(0, 23)
     val m = minute.coerceIn(0, 59)

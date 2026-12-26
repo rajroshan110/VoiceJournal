@@ -50,6 +50,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -197,7 +198,9 @@ fun JournalScreen(
 
     // Smooth sort repositioning with fluid animation ONLY when user changes sort option
     var prevSortOption by remember { mutableStateOf<SortOption?>(null) }
-    LaunchedEffect(uiState.sortOption) {
+    val isFeedLoaded = uiState.feedState !is FeedState.Loading
+    LaunchedEffect(uiState.sortOption, isFeedLoaded) {
+        if (!isFeedLoaded) return@LaunchedEffect
         if (prevSortOption != null && prevSortOption != uiState.sortOption) {
             listState.animateScrollToItem(0)
         }
@@ -322,6 +325,28 @@ fun JournalScreen(
         }
     }
 
+    val hasActiveFiltersOrSearch =
+        uiState.searchQuery.isNotBlank() ||
+            (uiState.isTopicsEnabled && uiState.filterState.selectedTags.isNotEmpty()) ||
+            (uiState.isPeopleEnabled && uiState.filterState.selectedPeople.isNotEmpty()) ||
+            (uiState.isMoodEnabled && uiState.filterState.selectedMoods.isNotEmpty())
+    val canManualReorder = uiState.sortOption == SortOption.MANUAL &&
+        !hasActiveFiltersOrSearch &&
+        !selectionState.isSelectionMode &&
+        uiState.feedState is FeedState.Success
+    val reorderState = rememberJournalReorderState(
+        listState = listState,
+        bottomClearanceDp = bottomContentClearance,
+        onCommitOrder = { isPinnedSection, orderedIds ->
+            viewModel.reorderEntriesInSection(isPinnedSection, orderedIds)
+        }
+    )
+    LaunchedEffect(canManualReorder) {
+        if (!canManualReorder) {
+            reorderState.cancelDrag()
+        }
+    }
+
     val isFilterCollapsible = !isCompactLandscape &&
         hasFilterBar &&
         isFilterBarVisible &&
@@ -335,7 +360,8 @@ fun JournalScreen(
         isEnabled = isFilterCollapsible,
         isReducedMotion = isReducedMotion,
         isAtTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
-        isPullToRefreshActive = { pullToRefreshState.distanceFraction > 0f || uiState.isRefreshing }
+        isPullToRefreshActive = { pullToRefreshState.distanceFraction > 0f || uiState.isRefreshing },
+        isPaused = { reorderState.isDragging }
     )
 
     LaunchedEffect(isFilterBarVisible) {
@@ -348,27 +374,6 @@ fun JournalScreen(
         if (reselectTrigger > 0) {
             filterScrollState.resetExpanded()
             listState.animateScrollToItem(0)
-        }
-    }
-
-    val hasActiveFiltersOrSearch =
-        uiState.searchQuery.isNotBlank() ||
-            (uiState.isTopicsEnabled && uiState.filterState.selectedTags.isNotEmpty()) ||
-            (uiState.isPeopleEnabled && uiState.filterState.selectedPeople.isNotEmpty()) ||
-            (uiState.isMoodEnabled && uiState.filterState.selectedMoods.isNotEmpty())
-    val canManualReorder = uiState.sortOption == SortOption.MANUAL &&
-        !hasActiveFiltersOrSearch &&
-        !selectionState.isSelectionMode &&
-        uiState.feedState is FeedState.Success
-    val reorderState = rememberJournalReorderState(
-        listState = listState,
-        onCommitOrder = { isPinnedSection, orderedIds ->
-            viewModel.reorderEntriesInSection(isPinnedSection, orderedIds)
-        }
-    )
-    LaunchedEffect(canManualReorder) {
-        if (!canManualReorder) {
-            reorderState.cancelDrag()
         }
     }
     val currentSourceEntries = (uiState.feedState as? FeedState.Success)?.entries ?: emptyList()
@@ -835,20 +840,25 @@ fun JournalScreen(
                     val feedItems = remember(displayedEntries) {
                         JournalTimelineGrouper.groupEntries(displayedEntries)
                     }
-                    LazyColumn(
-                        state = listState,
-                        userScrollEnabled = !reorderState.isDragging,
-                        overscrollEffect = null,
-                        contentPadding = PaddingValues(top = 0.dp, bottom = bottomContentClearance),
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .onGloballyPositioned { coordinates ->
-                                if (coordinates.isAttached) {
-                                    val bounds = coordinates.boundsInRoot()
-                                    reorderState.updateListViewportBounds(bounds.top, bounds.bottom)
-                                }
-                            }
+                            .clipToBounds()
                     ) {
+                        LazyColumn(
+                            state = listState,
+                            userScrollEnabled = !reorderState.isDragging,
+                            overscrollEffect = null,
+                            contentPadding = PaddingValues(top = 0.dp, bottom = bottomContentClearance),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .onGloballyPositioned { coordinates ->
+                                    if (coordinates.isAttached) {
+                                        val bounds = coordinates.boundsInRoot()
+                                        reorderState.updateListViewportBounds(bounds.top, bounds.bottom)
+                                    }
+                                }
+                        ) {
                         if (!uiState.permissionGranted) {
                             item(key = "permission_banner") {
                                 Surface(
@@ -1025,43 +1035,15 @@ fun JournalScreen(
                                     }
 
                                     val isDraggingThis = canManualReorder && reorderState.draggedEntryId == entry.id
-                                    val zOrderModifier = Modifier.zIndex(if (isDraggingThis) 10f else 0f)
-                                    val dragTransformModifier = Modifier.graphicsLayer {
-                                        if (isDraggingThis) {
-                                            translationY = reorderState.translationYFor(entry.id)
-                                            scaleX = 1.01f
-                                            scaleY = 1.01f
-                                        }
-                                    }
-                                    val dragSurfaceModifier = if (isDraggingThis && !isClassicStyle) {
-                                        Modifier
-                                            .padding(horizontal = Spacing.SpaceXs)
-                                            .clip(RoundedCornerShape(Radius.RadiusLg))
-                                            .background(
-                                                color = colors.surfaceVariant,
-                                                shape = RoundedCornerShape(Radius.RadiusLg)
-                                            )
-                                            .border(
-                                                width = 1.dp,
-                                                color = colors.primary.copy(alpha = 0.65f),
-                                                shape = RoundedCornerShape(Radius.RadiusLg)
-                                            )
+                                    val ghostModifier = if (isDraggingThis) {
+                                        Modifier.graphicsLayer { alpha = 0.28f }
                                     } else {
                                         Modifier
                                     }
-                                    val placementModifier = if (isDraggingThis) {
+                                    val placementModifier = if (reorderState.isDragging) {
                                         Modifier
                                     } else {
-                                        Modifier.animateItem(
-                                            placementSpec = if (canManualReorder) {
-                                                androidx.compose.animation.core.tween(
-                                                    durationMillis = 150,
-                                                    easing = androidx.compose.animation.core.FastOutSlowInEasing
-                                                )
-                                            } else {
-                                                null
-                                            }
-                                        )
+                                        Modifier.animateItem(placementSpec = null)
                                     }
                                     val reorderAccessibilityModifier = if (canManualReorder) {
                                         val sectionEntries = displayedEntries.filter { it.isPinned == entry.isPinned }
@@ -1099,6 +1081,7 @@ fun JournalScreen(
                                                 isPinned = entry.isPinned,
                                                 isDragging = isDraggingThis,
                                                 reorderState = reorderState,
+                                                registerBounds = !isDraggingThis,
                                                 modifier = handleModifier
                                             )
                                         }
@@ -1152,19 +1135,16 @@ fun JournalScreen(
                                             showDragHandle = canManualReorder,
                                             isDragging = isDraggingThis,
                                             dragHandle = dragHandleSlot,
-                                            modifier = zOrderModifier
-                                                .then(placementModifier)
-                                                .then(dragTransformModifier)
+                                            modifier = placementModifier
+                                                .then(ghostModifier)
                                                 .then(reorderAccessibilityModifier)
                                         )
                                     } else {
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .then(zOrderModifier)
                                                 .then(placementModifier)
-                                                .then(dragTransformModifier)
-                                                .then(dragSurfaceModifier)
+                                                .then(ghostModifier)
                                                 .then(reorderAccessibilityModifier)
                                         ) {
                                             EntryCard(
@@ -1222,6 +1202,130 @@ fun JournalScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+                        }
+
+                        // Crisp insertion drop indicator line showing exact landing position
+                        val dropY = if (canManualReorder) reorderState.dropIndicatorY else null
+                        if (dropY != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = Spacing.SpaceLg)
+                                    .graphicsLayer { translationY = dropY - 4.dp.toPx() }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .background(colors.primary, androidx.compose.foundation.shape.CircleShape)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(3.dp)
+                                        .background(colors.primary, RoundedCornerShape(Radius.RadiusPill))
+                                )
+                            }
+                        }
+
+                        // True floating overlay for the dragged note: guaranteed above all LazyColumn
+                        // items and drop indicator so nothing underneath can ever overlap or bleed through.
+                        val draggedEntry = if (canManualReorder) {
+                            reorderState.draggedEntryId?.let { activeId ->
+                                displayedEntries.firstOrNull { it.id == activeId }
+                            }
+                        } else {
+                            null
+                        }
+                        if (draggedEntry != null) {
+                            val feedStyle = uiState.journalFeedStyle
+                            val isSelected = draggedEntry.id in selectionState.selectedEntryIds
+                            val isPlayingOverlay = cardPlaybackState.activeEntryId == draggedEntry.id &&
+                                cardPlaybackState.status == PlaybackStatus.Playing
+                            val isBufferingOverlay = cardPlaybackState.activeEntryId == draggedEntry.id &&
+                                cardPlaybackState.status == PlaybackStatus.Buffering
+                            val isAudioErrorOverlay = cardPlaybackState.activeEntryId == draggedEntry.id &&
+                                cardPlaybackState.status == PlaybackStatus.Error
+                            val isActiveOverlay = cardPlaybackState.activeEntryId == draggedEntry.id &&
+                                (cardPlaybackState.status == PlaybackStatus.Playing ||
+                                    cardPlaybackState.status == PlaybackStatus.Buffering)
+                            val activeTrackOverlay = if (cardPlaybackState.activeEntryId == draggedEntry.id &&
+                                cardPlaybackState.status != PlaybackStatus.Idle &&
+                                cardPlaybackState.status != PlaybackStatus.Error
+                            ) {
+                                cardPlaybackState.activeTrackId
+                            } else {
+                                null
+                            }
+                            val currentPosOverlay = if (cardPlaybackState.activeEntryId == draggedEntry.id) {
+                                cardPlaybackState.currentPositionMs
+                            } else {
+                                0L
+                            }
+                            var overlayHeightPx by remember(draggedEntry.id) { mutableIntStateOf(0) }
+                            val overlayHandle: (@Composable (Modifier) -> Unit) = { handleMod ->
+                                NoteDragHandle(
+                                    entryId = draggedEntry.id,
+                                    isPinned = draggedEntry.isPinned,
+                                    isDragging = true,
+                                    reorderState = reorderState,
+                                    registerBounds = false,
+                                    modifier = handleMod
+                                )
+                            }
+                            val overlayContainerModifier = if (isClassicStyle) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .onSizeChanged { overlayHeightPx = it.height }
+                                    .graphicsLayer {
+                                        translationY = reorderState.overlayTranslationY(draggedEntry.id, overlayHeightPx)
+                                        scaleX = 1.015f
+                                        scaleY = 1.015f
+                                    }
+                            } else {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .onSizeChanged { overlayHeightPx = it.height }
+                                    .graphicsLayer {
+                                        translationY = reorderState.overlayTranslationY(draggedEntry.id, overlayHeightPx)
+                                        scaleX = 1.015f
+                                        scaleY = 1.015f
+                                    }
+                                    .padding(horizontal = Spacing.SpaceXs)
+                                    .clip(RoundedCornerShape(Radius.RadiusLg))
+                                    .background(
+                                        color = colors.surfaceVariant,
+                                        shape = RoundedCornerShape(Radius.RadiusLg)
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = colors.primary.copy(alpha = 0.65f),
+                                        shape = RoundedCornerShape(Radius.RadiusLg)
+                                    )
+                            }
+                            Box(modifier = overlayContainerModifier) {
+                                EntryCard(
+                                    entry = draggedEntry,
+                                    activeTrackId = activeTrackOverlay,
+                                    isPlaying = isPlayingOverlay,
+                                    isBuffering = isBufferingOverlay,
+                                    isAudioError = isAudioErrorOverlay,
+                                    currentPositionMs = currentPosOverlay,
+                                    timeFormat = uiState.timeFormat,
+                                    isMoodEnabled = uiState.isMoodEnabled,
+                                    isActiveEntry = isActiveOverlay,
+                                    isClassicCardStyle = isClassicStyle,
+                                    feedStyle = feedStyle,
+                                    onCardClick = {},
+                                    onImageClick = {},
+                                    isSelected = isSelected,
+                                    onLongClick = {},
+                                    showDragHandle = true,
+                                    isDragging = true,
+                                    dragHandle = overlayHandle
+                                )
                             }
                         }
                     }

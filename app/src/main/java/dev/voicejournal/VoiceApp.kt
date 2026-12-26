@@ -13,6 +13,7 @@ import dagger.hilt.android.HiltAndroidApp
 import dev.voicejournal.data.backup.auto.AutoBackupScheduler
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
 import dev.voicejournal.domain.repository.JournalRepository
+import dev.voicejournal.reminder.ReminderNotifier
 import dev.voicejournal.reminder.ReminderScheduler
 import dev.voicejournal.transcription.engine.SpeechToTextEngine
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +40,9 @@ class VoiceApp : Application(), SingletonImageLoader.Factory, Configuration.Prov
 
     @Inject
     lateinit var autoBackupScheduler: AutoBackupScheduler
+
+    @Inject
+    lateinit var reminderNotifier: ReminderNotifier
 
     @Inject
     lateinit var reminderScheduler: ReminderScheduler
@@ -69,7 +73,8 @@ class VoiceApp : Application(), SingletonImageLoader.Factory, Configuration.Prov
             try {
                 val reminderConfig = userPreferencesManager.reminderConfig.first()
                 if (reminderConfig.enabled) {
-                    reminderScheduler.scheduleNext(reminderConfig)
+                    reminderNotifier.ensureChannel()
+                    reminderScheduler.scheduleNext(reminderConfig, replaceExisting = false)
                 }
             } catch (_: Exception) {}
         }

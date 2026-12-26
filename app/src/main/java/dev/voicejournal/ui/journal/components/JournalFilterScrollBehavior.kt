@@ -47,7 +47,8 @@ class JournalFilterScrollState internal constructor(
     initialEnabled: Boolean,
     initialReducedMotion: Boolean,
     private val isAtTop: () -> Boolean,
-    private val isPullToRefreshActive: () -> Boolean = { false }
+    private val isPullToRefreshActive: () -> Boolean = { false },
+    private val isPaused: () -> Boolean = { false }
 ) {
     var isEnabled: Boolean by mutableFloatStateEnabledDelegate(initialEnabled)
     var isReducedMotion: Boolean = initialReducedMotion
@@ -63,7 +64,7 @@ class JournalFilterScrollState internal constructor(
 
     val nestedScrollConnection: NestedScrollConnection = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (!isEnabled || maxHeightPx <= 0f || isPullToRefreshActive()) return Offset.Zero
+            if (!isEnabled || maxHeightPx <= 0f || isPullToRefreshActive() || isPaused()) return Offset.Zero
             val dy = available.y
             if (dy == 0f) return Offset.Zero
 
@@ -88,7 +89,7 @@ class JournalFilterScrollState internal constructor(
         }
 
         override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-            if (!isEnabled || maxHeightPx <= 0f || isPullToRefreshActive()) return Velocity.Zero
+            if (!isEnabled || maxHeightPx <= 0f || isPullToRefreshActive() || isPaused()) return Velocity.Zero
             if (offsetPx >= 0f || offsetPx <= -maxHeightPx) return Velocity.Zero
             val effectiveVelocityY = if (available.y != 0f) available.y else consumed.y
             val target = computeFilterSnapTarget(offsetPx, maxHeightPx, effectiveVelocityY)
@@ -135,7 +136,8 @@ fun rememberJournalFilterScrollState(
     isEnabled: Boolean,
     isReducedMotion: Boolean,
     isAtTop: () -> Boolean,
-    isPullToRefreshActive: () -> Boolean = { false }
+    isPullToRefreshActive: () -> Boolean = { false },
+    isPaused: () -> Boolean = { false }
 ): JournalFilterScrollState {
     val scope = rememberCoroutineScope()
     val state = remember(scope) {
@@ -144,7 +146,8 @@ fun rememberJournalFilterScrollState(
             initialEnabled = isEnabled,
             initialReducedMotion = isReducedMotion,
             isAtTop = isAtTop,
-            isPullToRefreshActive = isPullToRefreshActive
+            isPullToRefreshActive = isPullToRefreshActive,
+            isPaused = isPaused
         )
     }
     state.isEnabled = isEnabled

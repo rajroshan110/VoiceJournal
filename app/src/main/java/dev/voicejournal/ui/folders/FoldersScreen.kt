@@ -26,17 +26,21 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import dev.voicejournal.ui.components.CollectionEmptyState
+import dev.voicejournal.ui.components.CollectionGridShimmer
+import dev.voicejournal.ui.components.CollectionSortMenuButton
 import dev.voicejournal.ui.components.getFolderIcon
 import dev.voicejournal.ui.components.getGridViewIcon
+import dev.voicejournal.ui.components.getListViewIcon
 import dev.voicejournal.ui.designsystem.components.SearchBar
 import dev.voicejournal.ui.designsystem.components.buttons.AppFab
 import dev.voicejournal.ui.designsystem.components.buttons.AppPrimaryButton
 import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
 import dev.voicejournal.ui.designsystem.tokens.ComponentDimens
+import dev.voicejournal.ui.designsystem.tokens.Spacing
 import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
 import dev.voicejournal.ui.folders.components.FolderCardGrid
 import dev.voicejournal.ui.folders.components.FolderCardList
-import dev.voicejournal.ui.components.getListViewIcon
 import dev.voicejournal.ui.navigation.Screen
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 
@@ -140,7 +144,7 @@ fun FoldersScreen(
                             Spacer(modifier = Modifier.width(4.dp))
 
                             Text(
-                                text = uiState.selectedFolder?.name ?: "Folder Manager",
+                                text = uiState.selectedFolder?.name ?: "Folders",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = colors.textPrimary,
@@ -152,6 +156,13 @@ fun FoldersScreen(
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (uiState.selectedFolder == null) {
+                                if (uiState.folders.isNotEmpty()) {
+                                    CollectionSortMenuButton(
+                                        currentSortOption = uiState.sortOption,
+                                        onSelectSortOption = viewModel::setSortOption
+                                    )
+                                }
+
                                 IconButton(
                                     onClick = { isSearchVisible = true },
                                     modifier = Modifier.physicalMinTouchTarget()
@@ -190,28 +201,19 @@ fun FoldersScreen(
                 val notes = uiState.notesInSelectedFolder
 
                 if (notes.isEmpty()) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize().padding(32.dp).padding(bottom = bottomContentClearance)
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("📁", style = MaterialTheme.typography.displayMedium.copy(fontSize = 48.sp, lineHeight = 56.sp))
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Text(
-                                text = "No notes in '${selectedFolder.name}'",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textPrimary
+                    CollectionEmptyState(
+                        title = "No notes in '${selectedFolder.name}'",
+                        subtitle = "Add this folder tag to your journal entries or tap '+' to create a new note here.",
+                        icon = {
+                            Icon(
+                                imageVector = getFolderIcon(colors.primary),
+                                contentDescription = null,
+                                tint = colors.primary,
+                                modifier = Modifier.size(32.dp)
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "Add this folder tag to your journal entries or tap '+' to create a new note here.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textSecondary,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
+                        },
+                        modifier = Modifier.padding(bottom = bottomContentClearance)
+                    )
                 } else {
                     LazyColumn(
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentClearance),
@@ -238,7 +240,9 @@ fun FoldersScreen(
                                         text = "${notes.size} ${if (notes.size == 1) "note" else "notes"} in ${selectedFolder.name}",
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Medium,
-                                        color = colors.textPrimary
+                                        color = colors.textPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -267,47 +271,41 @@ fun FoldersScreen(
                     }
                 }
 
-                if (filteredFolders.isEmpty()) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize().padding(32.dp).padding(bottom = bottomContentClearance)
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("📁", style = MaterialTheme.typography.displayMedium.copy(fontSize = 48.sp, lineHeight = 56.sp))
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Text(
-                                text = if (uiState.searchQuery.isBlank()) "No folders created yet" else "No matching folders",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textPrimary
+                if (uiState.isLoading && uiState.folders.isEmpty()) {
+                    CollectionGridShimmer(
+                        columns = if (isWideLayout) 3 else 2,
+                        bottomClearance = bottomContentClearance
+                    )
+                } else if (filteredFolders.isEmpty()) {
+                    CollectionEmptyState(
+                        title = if (uiState.searchQuery.isBlank()) "No folders created yet" else "No matching folders",
+                        subtitle = if (uiState.searchQuery.isBlank()) {
+                            "Tap '+' to create a new folder, or add folder tags to your journal notes!"
+                        } else {
+                            "Try a different search keyword."
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = getFolderIcon(colors.primary),
+                                contentDescription = null,
+                                tint = colors.primary,
+                                modifier = Modifier.size(32.dp)
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = if (uiState.searchQuery.isBlank())
-                                    "Tap '+' to create a new folder, or add folder tags to your journal notes!"
-                                else "Try a different search keyword.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textSecondary,
-                                textAlign = TextAlign.Center
-                            )
-                            if (uiState.searchQuery.isBlank()) {
-                                Spacer(modifier = Modifier.height(20.dp))
-                                AppPrimaryButton(
-                                    onClick = { viewModel.setCreateFolderDialogOpen(true) }
-                                ) {
-                                    Icon(imageVector = Icons.Default.Add, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Create New Folder")
-                                }
-                            }
-                        }
-                    }
+                        },
+                        ctaLabel = if (uiState.searchQuery.isBlank()) "Create New Folder" else null,
+                        onCtaClick = if (uiState.searchQuery.isBlank()) {
+                            { viewModel.setCreateFolderDialogOpen(true) }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.padding(bottom = bottomContentClearance)
+                    )
                 } else if (uiState.isGridView) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(if (isWideLayout) 3 else 2),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentClearance),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(start = Spacing.SpaceLg, end = Spacing.SpaceLg, top = Spacing.SpaceLg, bottom = bottomContentClearance),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceMd),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.SpaceMd),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(filteredFolders, key = { it.tag.id }) { item ->

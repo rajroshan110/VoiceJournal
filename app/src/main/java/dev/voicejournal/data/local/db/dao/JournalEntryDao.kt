@@ -56,7 +56,7 @@ interface JournalEntryDao {
     @Query("SELECT * FROM journal_entries WHERE uuid = :uuid LIMIT 1")
     suspend fun getEntryByUuidSync(uuid: String): EntryWithTagsAndImages?
 
-    @Query("SELECT COUNT(*) FROM journal_entries WHERE deletedAt IS NULL AND createdAt >= :startMs AND createdAt < :endMs")
+    @Query("SELECT COUNT(*) FROM journal_entries WHERE deletedAt IS NULL AND isDraft = 0 AND createdAt >= :startMs AND createdAt < :endMs")
     suspend fun countEntriesCreatedBetween(startMs: Long, endMs: Long): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

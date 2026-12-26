@@ -1,6 +1,7 @@
 package dev.voicejournal.reminder
 
 import android.content.Context
+import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
@@ -21,26 +22,35 @@ class ReminderWorker @AssistedInject constructor(
     private val reminderScheduler: ReminderScheduler
 ) : CoroutineWorker(appContext, workerParams) {
 
+    companion object {
+        private const val TAG = "ReminderWorker"
+    }
+
     override suspend fun doWork(): Result {
         val config = userPreferencesManager.reminderConfig.first()
         if (!config.enabled) {
+            Log.d(TAG, "Reminder disabled; skipping")
             return Result.success()
         }
 
-        val shouldSkip = if (config.smartSkipIfJournaledToday) {
-            val startOfDay = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }.timeInMillis
-            val endOfDay = startOfDay + 24L * 60L * 60L * 1000L
-            journalEntryDao.countEntriesCreatedBetween(startOfDay, endOfDay) > 0
+        val today = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
+        val isAllowedDay = today in config.activeDays
+        val shouldSkip = if (!isAllowedDay) {
+            Log.d(TAG, "Today (dayOfWeek=$today) is not an active reminder day; skipping")
+            true
+        } else if (config.smartSkipIfJournaledToday) {
+            val (startOfDay, endOfDay) = computeTodayBoundsMillis()
+            val countToday = journalEntryDao.countEntriesCreatedBetween(startOfDay, endOfDay)
+            if (countToday > 0) {
+                Log.d(TAG, "Found $countToday published entry(s) today; smart-skipping reminder")
+            }
+            countToday > 0
         } else {
             false
         }
 
         if (!shouldSkip) {
+            Log.d(TAG, "Posting daily reminder notification")
             reminderNotifier.showReminder(config.hour)
         }
 
