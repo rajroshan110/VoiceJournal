@@ -20,7 +20,7 @@ class ReminderScheduler @Inject constructor(
     private val workManager: WorkManager
         get() = WorkManager.getInstance(context)
 
-    fun scheduleNext(config: ReminderConfig) {
+    fun scheduleNext(config: ReminderConfig, replaceExisting: Boolean = true) {
         val delayMs = computeNextReminderDelayMs(config)
         if (delayMs == null) {
             cancel()
@@ -29,7 +29,8 @@ class ReminderScheduler @Inject constructor(
         val request = OneTimeWorkRequestBuilder<ReminderWorker>()
             .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
             .build()
-        workManager.enqueueUniqueWork(UNIQUE_REMINDER_WORK, ExistingWorkPolicy.REPLACE, request)
+        val policy = if (replaceExisting) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+        workManager.enqueueUniqueWork(UNIQUE_REMINDER_WORK, policy, request)
     }
 
     fun cancel() {

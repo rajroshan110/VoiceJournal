@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -22,6 +23,10 @@ import javax.inject.Singleton
 class ReminderNotifier @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
+    companion object {
+        private const val TAG = "ReminderNotifier"
+    }
+
     fun ensureChannel() {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (manager.getNotificationChannel(ReminderConfig.CHANNEL_ID) != null) return
@@ -36,15 +41,28 @@ class ReminderNotifier @Inject constructor(
     }
 
     fun showReminder(hourOfDay: Int) {
+        ensureChannel()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
+            if (!granted) {
+                Log.w(TAG, "Skipping reminder: POST_NOTIFICATIONS not granted")
+                return
+            }
+        }
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            Log.w(TAG, "Skipping reminder: app notifications are disabled")
+            return
+        }
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = manager.getNotificationChannel(ReminderConfig.CHANNEL_ID)
+        if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) {
+            Log.w(TAG, "Skipping reminder: reminder channel is blocked")
+            return
         }
 
-        ensureChannel()
         val daySeed = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
         val (title, body) = ReminderPromptPicker.pick(hourOfDay, daySeed)
 

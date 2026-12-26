@@ -1,9 +1,14 @@
 package dev.voicejournal.ui.settings.screens
 
 import android.Manifest
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import android.text.format.DateFormat
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -44,8 +49,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,7 +62,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.voicejournal.reminder.ReminderConfig
 import dev.voicejournal.reminder.formatReminderTime
 import dev.voicejournal.ui.notedetail.components.AppTimePickerDialog
@@ -379,7 +390,37 @@ fun GeneralSettingsScreen(
         ) { granted ->
             if (granted) {
                 viewModel.setReminderEnabled(true)
+            } else {
+                Toast.makeText(
+                    context,
+                    "Notification permission is required for daily reminders. Enable it in App Settings.",
+                    Toast.LENGTH_LONG
+                ).show()
             }
+        }
+        fun areReminderNotificationsAllowed(): Boolean {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val hasPerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!hasPerm) return false
+            }
+            if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val channel = nm.getNotificationChannel(ReminderConfig.CHANNEL_ID)
+            return channel == null || channel.importance != NotificationManager.IMPORTANCE_NONE
+        }
+        var notificationsAllowed by remember { mutableStateOf(areReminderNotificationsAllowed()) }
+        val lifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(lifecycleOwner, context) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    notificationsAllowed = areReminderNotificationsAllowed()
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
         val formattedReminderTime = formatReminderTime(reminder.hour, reminder.minute, use24Hour)
         val reminderSubtitle = if (reminder.enabled) {
@@ -467,6 +508,38 @@ fun GeneralSettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         HorizontalDivider(color = colors.border.copy(alpha = 0.5f))
+
+                        if (!notificationsAllowed) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.error.copy(alpha = 0.10f))
+                                    .clickable {
+                                        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        }
+                                        runCatching { context.startActivity(intent) }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Notifications are blocked in system settings",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.error,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Enable",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.error
+                                )
+                            }
+                        }
 
                         // Time picker row (opens VoiceJournal's themed AppTimePickerDialog)
                         Row(

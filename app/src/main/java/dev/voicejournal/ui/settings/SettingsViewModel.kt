@@ -16,6 +16,7 @@ import dev.voicejournal.data.backup.auto.AutoBackupScheduler
 import dev.voicejournal.data.backup.auto.AutoBackupSecretStore
 import dev.voicejournal.data.backup.auto.AutoBackupStatus
 import dev.voicejournal.reminder.ReminderConfig
+import dev.voicejournal.reminder.ReminderNotifier
 import dev.voicejournal.reminder.ReminderScheduler
 import dev.voicejournal.data.backup.crypto.BackupCrypto
 import dev.voicejournal.data.backup.v1.dto.BackupErrorType
@@ -128,6 +129,7 @@ class SettingsViewModel @Inject constructor(
     private val autoBackupFolderStorage: AutoBackupFolderStorage,
     private val autoBackupScheduler: AutoBackupScheduler,
     private val autoBackupNotifier: AutoBackupNotifier,
+    private val reminderNotifier: ReminderNotifier,
     private val reminderScheduler: ReminderScheduler
 ) : ViewModel() {
 
@@ -1372,6 +1374,7 @@ class SettingsViewModel @Inject constructor(
             userPreferencesManager.setReminderEnabled(enabled)
             val updated = _uiState.value.reminderConfig.copy(enabled = enabled)
             if (enabled) {
+                reminderNotifier.ensureChannel()
                 reminderScheduler.scheduleNext(updated)
             } else {
                 reminderScheduler.cancel()
