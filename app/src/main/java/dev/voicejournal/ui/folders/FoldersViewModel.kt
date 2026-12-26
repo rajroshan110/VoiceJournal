@@ -12,13 +12,14 @@ import dev.voicejournal.domain.repository.JournalRepository
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import dev.voicejournal.data.local.datastore.UserPreferencesManager
+import dev.voicejournal.ui.components.CollectionSortOption
+import dev.voicejournal.ui.components.sortCollectionItems
 import javax.inject.Inject
 
 data class FolderItem(
     val tag: Tag,
     val noteCount: Int,
-    val latestNoteDateMillis: Long = 0L,
-    val previewNoteTitle: String? = null
+    val latestNoteDateMillis: Long = 0L
 )
 
 data class FoldersUiState(
@@ -28,6 +29,7 @@ data class FoldersUiState(
     val notesInSelectedFolder: List<JournalEntry> = emptyList(),
     val searchQuery: String = "",
     val isGridView: Boolean = true,
+    val sortOption: CollectionSortOption = CollectionSortOption.NAME_ASC,
     val isCreateFolderDialogOpen: Boolean = false,
     val folderToRename: Tag? = null,
     val folderToMerge: Tag? = null,
@@ -97,25 +99,20 @@ class FoldersViewModel @Inject constructor(
             }
             val noteCount = matchingEntries.size
             val latestDate = matchingEntries.maxOfOrNull { it.createdAt } ?: 0L
-            
-            val noteWithText = matchingEntries.sortedByDescending { it.createdAt }.firstOrNull { 
-                !it.title.isNullOrBlank() || !it.plainUserText.isNullOrBlank() 
-            }
-            val previewTitle = if (matchingEntries.isEmpty()) {
-                "Empty folder"
-            } else if (noteWithText != null) {
-                noteWithText.title?.takeIf { it.isNotBlank() } ?: noteWithText.plainUserText?.takeIf { it.isNotBlank() }?.take(30)
-            } else {
-                "Audio Tracks"
-            }
 
             FolderItem(
                 tag = folderTag,
                 noteCount = noteCount,
-                latestNoteDateMillis = latestDate,
-                previewNoteTitle = previewTitle
+                latestNoteDateMillis = latestDate
             )
         }
+        val sortedFolders = sortCollectionItems(
+            items = folderItems,
+            sortOption = _uiState.value.sortOption,
+            nameSelector = { it.tag.name },
+            countSelector = { it.noteCount },
+            latestDateSelector = { it.latestNoteDateMillis }
+        )
 
         val currentSelected = _uiState.value.selectedFolder
         val updatedNotesInSelected = if (currentSelected != null) {
@@ -132,7 +129,7 @@ class FoldersViewModel @Inject constructor(
         _uiState.update { current ->
             current.copy(
                 isLoading = false,
-                folders = folderItems,
+                folders = sortedFolders,
                 notesInSelectedFolder = updatedNotesInSelected
             )
         }
@@ -165,6 +162,21 @@ class FoldersViewModel @Inject constructor(
 
     fun setSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun setSortOption(option: CollectionSortOption) {
+        _uiState.update { current ->
+            current.copy(
+                sortOption = option,
+                folders = sortCollectionItems(
+                    items = current.folders,
+                    sortOption = option,
+                    nameSelector = { it.tag.name },
+                    countSelector = { it.noteCount },
+                    latestDateSelector = { it.latestNoteDateMillis }
+                )
+            )
+        }
     }
 
     fun toggleViewMode() {

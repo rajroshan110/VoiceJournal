@@ -10,19 +10,22 @@ import dev.voicejournal.domain.model.Tag
 import dev.voicejournal.domain.model.TagType
 import dev.voicejournal.domain.model.TimeFormat
 import dev.voicejournal.domain.repository.JournalRepository
+import dev.voicejournal.ui.components.CollectionSortOption
+import dev.voicejournal.ui.components.sortCollectionItems
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class TagsUiState(
     val isLoading: Boolean = false,
-    val selectedCategory: TagType? = null,
+    val selectedCategory: TagType? = TagType.TOPIC,
     val selectedTag: Tag? = null,
     val topicTags: List<TagItem> = emptyList(),
     val personTags: List<TagItem> = emptyList(),
     val notesInSelectedTag: List<JournalEntry> = emptyList(),
     val searchQuery: String = "",
     val isGridView: Boolean = true,
+    val sortOption: CollectionSortOption = CollectionSortOption.NAME_ASC,
     val isCreateTagDialogOpen: Boolean = false,
     val tagToRename: Tag? = null,
     val tagToMerge: Tag? = null,
@@ -63,25 +66,26 @@ class TagsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            userPreferencesManager.isTopicsEnabled.collect { enabled ->
+            combine(
+                userPreferencesManager.isTopicsEnabled,
+                userPreferencesManager.isPeopleEnabled
+            ) { topicsEnabled, peopleEnabled ->
+                topicsEnabled to peopleEnabled
+            }.collect { (topicsEnabled, peopleEnabled) ->
                 _uiState.update { state ->
-                    val shouldResetCategory = !enabled && state.selectedCategory == TagType.TOPIC
+                    val resolvedCategory = when {
+                        state.selectedCategory == TagType.TOPIC && topicsEnabled -> TagType.TOPIC
+                        state.selectedCategory == TagType.PERSON && peopleEnabled -> TagType.PERSON
+                        topicsEnabled -> TagType.TOPIC
+                        peopleEnabled -> TagType.PERSON
+                        else -> null
+                    }
+                    val keepSelectedTag = state.selectedTag != null && resolvedCategory == state.selectedCategory
                     state.copy(
-                        isTopicsEnabled = enabled,
-                        selectedCategory = if (shouldResetCategory) null else state.selectedCategory,
-                        selectedTag = if (shouldResetCategory) null else state.selectedTag
-                    )
-                }
-            }
-        }
-        viewModelScope.launch {
-            userPreferencesManager.isPeopleEnabled.collect { enabled ->
-                _uiState.update { state ->
-                    val shouldResetCategory = !enabled && state.selectedCategory == TagType.PERSON
-                    state.copy(
-                        isPeopleEnabled = enabled,
-                        selectedCategory = if (shouldResetCategory) null else state.selectedCategory,
-                        selectedTag = if (shouldResetCategory) null else state.selectedTag
+                        isTopicsEnabled = topicsEnabled,
+                        isPeopleEnabled = peopleEnabled,
+                        selectedCategory = resolvedCategory,
+                        selectedTag = if (keepSelectedTag) state.selectedTag else null
                     )
                 }
             }
@@ -116,25 +120,10 @@ class TagsViewModel @Inject constructor(
             val matchingEntries = allEntries.filter { entry ->
                 entry.tags.any { it.type == TagType.TOPIC && it.name.trim().trimStart('#', '@').trim().equals(cleanTagName, ignoreCase = true) }
             }
-            val noteCount = matchingEntries.size
-            val latestDate = matchingEntries.maxOfOrNull { it.createdAt } ?: 0L
-            
-            val noteWithText = matchingEntries.sortedByDescending { it.createdAt }.firstOrNull { 
-                !it.title.isNullOrBlank() || !it.plainUserText.isNullOrBlank() 
-            }
-            val previewTitle = if (matchingEntries.isEmpty()) {
-                "Empty tag"
-            } else if (noteWithText != null) {
-                noteWithText.title?.takeIf { it.isNotBlank() } ?: noteWithText.plainUserText?.takeIf { it.isNotBlank() }?.take(30)
-            } else {
-                "Audio Tracks"
-            }
-
             TagItem(
                 tag = tag,
-                noteCount = noteCount,
-                latestNoteDateMillis = latestDate,
-                previewNoteTitle = previewTitle
+                noteCount = matchingEntries.size,
+                latestNoteDateMillis = matchingEntries.maxOfOrNull { it.createdAt } ?: 0L
             )
         }
 
@@ -147,27 +136,28 @@ class TagsViewModel @Inject constructor(
                 entry.tags.any { it.type == TagType.PERSON && it.name.trim().trimStart('#', '@').trim().equals(cleanTagName, ignoreCase = true) } ||
                 entry.people.any { it.trim().trimStart('#', '@').trim().equals(cleanTagName, ignoreCase = true) }
             }
-            val noteCount = matchingEntries.size
-            val latestDate = matchingEntries.maxOfOrNull { it.createdAt } ?: 0L
-            
-            val noteWithText = matchingEntries.sortedByDescending { it.createdAt }.firstOrNull { 
-                !it.title.isNullOrBlank() || !it.plainUserText.isNullOrBlank() 
-            }
-            val previewTitle = if (matchingEntries.isEmpty()) {
-                "Empty tag"
-            } else if (noteWithText != null) {
-                noteWithText.title?.takeIf { it.isNotBlank() } ?: noteWithText.plainUserText?.takeIf { it.isNotBlank() }?.take(30)
-            } else {
-                "Audio Tracks"
-            }
-
             TagItem(
                 tag = tag,
-                noteCount = noteCount,
-                latestNoteDateMillis = latestDate,
-                previewNoteTitle = previewTitle
+                noteCount = matchingEntries.size,
+                latestNoteDateMillis = matchingEntries.maxOfOrNull { it.createdAt } ?: 0L
             )
         }
+
+        val currentSort = _uiState.value.sortOption
+        val sortedTopics = sortCollectionItems(
+            items = topicItems,
+            sortOption = currentSort,
+            nameSelector = { it.tag.name.trim().trimStart('#', '@').trim() },
+            countSelector = { it.noteCount },
+            latestDateSelector = { it.latestNoteDateMillis }
+        )
+        val sortedPeople = sortCollectionItems(
+            items = personItems,
+            sortOption = currentSort,
+            nameSelector = { it.tag.name.trim().trimStart('#', '@').trim() },
+            countSelector = { it.noteCount },
+            latestDateSelector = { it.latestNoteDateMillis }
+        )
 
         val currentSelected = _uiState.value.selectedTag
         val updatedNotesInSelected = if (currentSelected != null) {
@@ -187,15 +177,21 @@ class TagsViewModel @Inject constructor(
         _uiState.update { current ->
             current.copy(
                 isLoading = false,
-                topicTags = topicItems,
-                personTags = personItems,
+                topicTags = sortedTopics,
+                personTags = sortedPeople,
                 notesInSelectedTag = updatedNotesInSelected
             )
         }
     }
 
-    fun selectCategory(category: TagType?) {
-        _uiState.update { it.copy(selectedCategory = category, selectedTag = null, searchQuery = "") }
+    fun selectCategory(category: TagType?, clearSearch: Boolean = true) {
+        _uiState.update {
+            it.copy(
+                selectedCategory = category,
+                selectedTag = null,
+                searchQuery = if (clearSearch) "" else it.searchQuery
+            )
+        }
     }
 
     fun selectTag(tag: Tag?) {
@@ -228,6 +224,28 @@ class TagsViewModel @Inject constructor(
 
     fun setSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun setSortOption(option: CollectionSortOption) {
+        _uiState.update { current ->
+            current.copy(
+                sortOption = option,
+                topicTags = sortCollectionItems(
+                    items = current.topicTags,
+                    sortOption = option,
+                    nameSelector = { it.tag.name.trim().trimStart('#', '@').trim() },
+                    countSelector = { it.noteCount },
+                    latestDateSelector = { it.latestNoteDateMillis }
+                ),
+                personTags = sortCollectionItems(
+                    items = current.personTags,
+                    sortOption = option,
+                    nameSelector = { it.tag.name.trim().trimStart('#', '@').trim() },
+                    countSelector = { it.noteCount },
+                    latestDateSelector = { it.latestNoteDateMillis }
+                )
+            )
+        }
     }
 
     fun toggleViewMode() {

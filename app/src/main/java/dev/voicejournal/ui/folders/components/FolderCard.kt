@@ -1,18 +1,12 @@
 package dev.voicejournal.ui.folders.components
 
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.voicejournal.ui.components.CardOverflowMenu
+import dev.voicejournal.ui.components.CollectionCardGrid
+import dev.voicejournal.ui.components.CollectionCardList
 import dev.voicejournal.ui.components.getFolderIcon
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.folders.FolderItem
@@ -28,89 +22,24 @@ fun FolderCardGrid(
 ) {
     val colors = AppTheme.colors
 
-    Surface(
-        color = colors.surface,
-        shape = RoundedCornerShape(16.dp),
-        shadowElevation = 2.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .border(1.dp, colors.border.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
-            .clickable { onClick() }
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                // Folder Icon Box
-                Surface(
-                    color = colors.primary.copy(alpha = 0.15f),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = getFolderIcon(colors.primary),
-                            contentDescription = folderItem.tag.name,
-                            tint = colors.primary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Note count badge
-                    Surface(
-                        color = colors.surfaceVariant,
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text(
-                            text = "${folderItem.noteCount} ${if (folderItem.noteCount == 1) "note" else "notes"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.textSecondary,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-
-                    CardOverflowMenu(
-                        itemLabel = "Folder",
-                        onRename = onRename,
-                        onMerge = onMerge,
-                        onDelete = onDelete
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Text(
-                text = folderItem.tag.name,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+    CollectionCardGrid(
+        title = folderItem.tag.name,
+        noteCount = folderItem.noteCount,
+        itemLabel = "Folder",
+        onClick = onClick,
+        icon = {
+            Icon(
+                imageVector = getFolderIcon(colors.primary),
+                contentDescription = folderItem.tag.name,
+                tint = colors.primary,
+                modifier = Modifier.size(24.dp)
             )
-
-            if (!folderItem.previewNoteTitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = folderItem.previewNoteTitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
+        },
+        modifier = modifier,
+        onRename = onRename,
+        onMerge = onMerge,
+        onDelete = onDelete
+    )
 }
 
 @Composable
@@ -124,80 +53,22 @@ fun FolderCardList(
 ) {
     val colors = AppTheme.colors
 
-    Surface(
-        color = colors.surface,
-        shape = RoundedCornerShape(14.dp),
-        shadowElevation = 1.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .border(1.dp, colors.border.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-            .clickable { onClick() }
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp)
-        ) {
-            Surface(
-                color = colors.primary.copy(alpha = 0.15f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.size(40.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = getFolderIcon(colors.primary),
-                        contentDescription = folderItem.tag.name,
-                        tint = colors.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(14.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = folderItem.tag.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!folderItem.previewNoteTitle.isNullOrBlank()) {
-                    Text(
-                        text = folderItem.previewNoteTitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    color = colors.surfaceVariant,
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        text = "${folderItem.noteCount}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.primary,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-
-                CardOverflowMenu(
-                    itemLabel = "Folder",
-                    onRename = onRename,
-                    onMerge = onMerge,
-                    onDelete = onDelete
-                )
-            }
-        }
-    }
+    CollectionCardList(
+        title = folderItem.tag.name,
+        noteCount = folderItem.noteCount,
+        itemLabel = "Folder",
+        onClick = onClick,
+        icon = {
+            Icon(
+                imageVector = getFolderIcon(colors.primary),
+                contentDescription = folderItem.tag.name,
+                tint = colors.primary,
+                modifier = Modifier.size(22.dp)
+            )
+        },
+        modifier = modifier,
+        onRename = onRename,
+        onMerge = onMerge,
+        onDelete = onDelete
+    )
 }
