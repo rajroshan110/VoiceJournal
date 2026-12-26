@@ -1,7 +1,6 @@
 package dev.voicejournal.ui.journal.components
 
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
@@ -19,6 +18,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.voicejournal.domain.model.JournalEntry
 import kotlinx.coroutines.delay
@@ -46,19 +46,80 @@ internal fun moveEntryWithinSection(
     }
 }
 
+/**
+ * Pure helper returning the final section index after moving an item at [originalIndex]
+ * to sit before [insertBeforeIndex] within a section of size [sectionSize].
+ */
+internal fun resolveFinalSectionIndex(
+    originalIndex: Int,
+    insertBeforeIndex: Int,
+    sectionSize: Int
+): Int {
+    if (sectionSize <= 1) return 0
+    val adjusted = if (insertBeforeIndex > originalIndex) {
+        insertBeforeIndex - 1
+    } else {
+        insertBeforeIndex
+    }
+    return adjusted.coerceIn(0, sectionSize - 1)
+}
+
+/**
+ * Pure helper clamping the active section pixel bounds safely inside [viewportStart, viewportEnd].
+ */
+internal fun clampSectionBounds(
+    minTop: Float,
+    maxBottom: Float,
+    viewportStart: Float,
+    viewportEnd: Float
+): Pair<Float, Float> {
+    val safeMin = minTop.coerceIn(viewportStart, viewportEnd)
+    val safeMax = maxBottom.coerceIn(safeMin, viewportEnd)
+    return safeMin to safeMax
+}
+
+/**
+ * Smooth linear edge ramp so auto-scroll engages immediately and stays identical in both
+ * directions, capping at [maxSpeedPxPerSec] regardless of display refresh rate.
+ */
+internal fun computeEdgeScrollSpeed(
+    normalizedDepth: Float,
+    baseSpeedPxPerSec: Float,
+    maxSpeedPxPerSec: Float
+): Float {
+    val d = normalizedDepth.coerceIn(0f, 1.5f)
+    if (d <= 0f) return 0f
+    return if (d <= 1f) {
+        baseSpeedPxPerSec * d
+    } else {
+        val extra = (d - 1f) / 0.5f
+        baseSpeedPxPerSec + (maxSpeedPxPerSec - baseSpeedPxPerSec) * extra
+    }
+}
+
 data class HandleHitTarget(
     val entryId: Long,
     val isPinned: Boolean,
     val boundsInRoot: Rect
 )
 
+/**
+ * Symmetrical, jitter-free reorder state for variable-height LazyColumn items.
+ *
+ * The LazyColumn list order never mutates while dragging — eliminating white holes,
+ * firstVisibleItemIndex jumps, requestScrollToItem fights, and animateItem collisions.
+ * A floating overlay card tracks the fingertip, a crisp insertion line shows the exact
+ * drop slot within the active Pinned/All section, and the single reorder commits on release.
+ */
 @Stable
 class JournalReorderState(
     private val listState: LazyListState,
     private val hapticFeedback: HapticFeedback,
     private val edgeThresholdPx: Float,
-    private val maxScrollPerFramePx: Float,
+    private val baseScrollSpeedPxPerSec: Float,
+    private val maxScrollSpeedPxPerSec: Float,
     private val handleHitSlopPx: Float,
+    private val bottomClearancePx: Float = 0f,
     private val onCommitOrder: (isPinnedSection: Boolean, orderedEntryIds: List<Long>) -> Unit
 ) {
     var draggedEntryId by mutableStateOf<Long?>(null)
@@ -67,25 +128,33 @@ class JournalReorderState(
     var draggedSectionPinned by mutableStateOf<Boolean?>(null)
         private set
 
-    /** True while the user is holding down on a drag handle before drag activates. */
+    /** True while holding down on a drag handle before drag activates. */
     var isPendingHandleHold by mutableStateOf(false)
 
-    var autoScrollVelocityPx by mutableFloatStateOf(0f)
+    /** Live Y coordinate (in list viewport coords) where the insertion line renders, or null if unchanged. */
+    var dropIndicatorY by mutableStateOf<Float?>(null)
+        private set
+
+    /** Signed auto-scroll speed in px/sec (negative = up, positive = down). */
+    var autoScrollVelocityPxPerSec by mutableFloatStateOf(0f)
         private set
 
     private var lastPointerRootY by mutableFloatStateOf(0f)
     private var grabOffsetInItemPx by mutableFloatStateOf(0f)
+    private var draggedItemHeightPx by mutableFloatStateOf(0f)
     private var listViewportRootTop by mutableFloatStateOf(0f)
     private var listViewportRootBottom by mutableFloatStateOf(0f)
 
-    private var workingEntries by mutableStateOf<List<JournalEntry>?>(null)
-    private var initialSectionIds: List<Long> = emptyList()
+    private var frozenEntries by mutableStateOf<List<JournalEntry>?>(null)
+    private var targetSectionIndex: Int? = null
+    private var lastHapticTargetIndex: Int? = null
+    private var consecutiveZeroScrollFrames: Int = 0
+
     internal var pendingCommit by mutableStateOf<Pair<Boolean, List<Long>>?>(null)
         private set
+    private var pendingPreviewEntries by mutableStateOf<List<JournalEntry>?>(null)
 
     private val handleBounds = HashMap<Long, HandleHitTarget>()
-    private var lastSwapTargetId: Long? = null
-    private var lastSwapTimestampNanos: Long = 0L
 
     val isDragging: Boolean
         get() = draggedEntryId != null
@@ -125,24 +194,24 @@ class JournalReorderState(
             val membershipChanged = sourceSectionIds.toSet() != pending.second.toSet()
             if (sourceSectionIds == pending.second || membershipChanged) {
                 pendingCommit = null
-                workingEntries = null
+                pendingPreviewEntries = null
                 return sourceEntries
             }
+            return pendingPreviewEntries ?: sourceEntries
         }
-        return workingEntries ?: sourceEntries
+        return frozenEntries ?: sourceEntries
     }
 
     internal fun clearPendingCommit() {
         if (!isDragging && pendingCommit != null) {
             pendingCommit = null
-            workingEntries = null
+            pendingPreviewEntries = null
         }
     }
 
     fun startDrag(entryId: Long, isPinned: Boolean, currentEntries: List<JournalEntry>, pointerRootY: Float) {
         if (currentEntries.none { it.id == entryId }) return
-        val activeKey = "entry_$entryId"
-        val draggedInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeKey }
+        val draggedInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "entry_$entryId" }
         val pointerInList = if (listViewportRootBottom > listViewportRootTop) {
             pointerRootY - listViewportRootTop
         } else {
@@ -153,48 +222,35 @@ class JournalReorderState(
         } else {
             0f
         }
+        draggedItemHeightPx = draggedInfo?.size?.toFloat() ?: 0f
 
-        workingEntries = currentEntries.toList()
-        initialSectionIds = currentEntries.filter { it.isPinned == isPinned }.map { it.id }
+        frozenEntries = currentEntries.toList()
         draggedEntryId = entryId
         draggedSectionPinned = isPinned
         isPendingHandleHold = false
         lastPointerRootY = pointerRootY
-        autoScrollVelocityPx = 0f
-        lastSwapTargetId = null
-        lastSwapTimestampNanos = 0L
+        dropIndicatorY = null
+        targetSectionIndex = null
+        lastHapticTargetIndex = null
+        autoScrollVelocityPxPerSec = 0f
+        consecutiveZeroScrollFrames = 0
         hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
     }
 
     fun updatePointerPosition(pointerRootY: Float) {
-        val activeId = draggedEntryId ?: return
-        val sectionPinned = draggedSectionPinned ?: return
-        val entries = workingEntries ?: return
-
+        if (!isDragging) return
         lastPointerRootY = pointerRootY
-        trySwapAndUpdateAutoScroll(activeId, sectionPinned, entries)
+        updateDropTargetAndAutoScroll()
     }
 
     /**
-     * Computes exact vertical translation anchored directly to the live fingertip position.
-     * Read inside `graphicsLayer { ... }` so it stays locked to the finger even across
-     * variable-height swaps, LazyColumn anchor shifts, and auto-scrolling with zero drift.
+     * Exact Y translation for the floating overlay card above LazyColumn,
+     * clamped strictly within the active Pinned / All section bounds.
      */
-    fun translationYFor(entryId: Long): Float {
+    fun overlayTranslationY(entryId: Long, measuredHeightPx: Int): Float {
         if (draggedEntryId != entryId) return 0f
         val layoutInfo = listState.layoutInfo
-        val draggedInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == "entry_$entryId" }
-            ?: return 0f
-        val desiredTop = desiredVisualTop(layoutInfo, draggedInfo.size)
-        return desiredTop - draggedInfo.offset.toFloat()
-    }
-
-    private fun desiredVisualTop(
-        layoutInfo: LazyListLayoutInfo,
-        itemSize: Int,
-        sectionPinned: Boolean? = draggedSectionPinned,
-        entries: List<JournalEntry>? = workingEntries
-    ): Float {
+        val itemSize = if (measuredHeightPx > 0) measuredHeightPx else draggedItemHeightPx.toInt()
         val pointerInList = if (listViewportRootBottom > listViewportRootTop) {
             lastPointerRootY - listViewportRootTop
         } else {
@@ -203,12 +259,122 @@ class JournalReorderState(
         val rawTop = pointerInList - grabOffsetInItemPx
         val (sectionMinTop, sectionMaxBottom) = computeSectionPixelBounds(
             layoutInfo = layoutInfo,
-            sectionPinned = sectionPinned,
-            entries = entries
+            sectionPinned = draggedSectionPinned,
+            entries = frozenEntries
         )
+        val effectiveVpEnd = (layoutInfo.viewportEndOffset.toFloat() - bottomClearancePx)
+            .coerceAtLeast(sectionMinTop)
         val minTop = sectionMinTop.coerceAtLeast(layoutInfo.viewportStartOffset.toFloat())
-        val maxTop = (sectionMaxBottom.coerceAtMost(layoutInfo.viewportEndOffset.toFloat()) - itemSize).coerceAtLeast(minTop)
+        val maxTop = (sectionMaxBottom.coerceAtMost(effectiveVpEnd) - itemSize).coerceAtLeast(minTop)
         return rawTop.coerceIn(minTop, maxTop)
+    }
+
+    fun endDrag() {
+        val activeId = draggedEntryId
+        val sectionPinned = draggedSectionPinned
+        val entries = frozenEntries
+        val finalIdx = targetSectionIndex
+
+        if (activeId != null && sectionPinned != null && entries != null && finalIdx != null) {
+            val sectionEntries = entries.filter { it.isPinned == sectionPinned }
+            val originalIdx = sectionEntries.indexOfFirst { it.id == activeId }
+            if (originalIdx != -1 && finalIdx != originalIdx && sectionEntries.size >= 2) {
+                val reorderedSection = sectionEntries.toMutableList().apply {
+                    val moved = removeAt(originalIdx)
+                    add(finalIdx.coerceIn(0, lastIndex), moved)
+                }
+                val newOrderIds = reorderedSection.map { it.id }
+                val pinnedList = if (sectionPinned) reorderedSection else entries.filter { it.isPinned }
+                val allList = if (!sectionPinned) reorderedSection else entries.filterNot { it.isPinned }
+                pendingPreviewEntries = pinnedList + allList
+                pendingCommit = sectionPinned to newOrderIds
+                clearActiveDragFields()
+                onCommitOrder(sectionPinned, newOrderIds)
+                return
+            }
+        }
+        reset()
+    }
+
+    fun cancelDrag() {
+        reset()
+    }
+
+    internal suspend fun performAutoScrollStep(dtSeconds: Float) {
+        val velocityPxPerSec = autoScrollVelocityPxPerSec
+        if (velocityPxPerSec == 0f || dtSeconds <= 0f || !isDragging) return
+        val consumed = listState.scrollBy(velocityPxPerSec * dtSeconds)
+        if (consumed == 0f) {
+            consecutiveZeroScrollFrames++
+            if (consecutiveZeroScrollFrames >= 3) {
+                autoScrollVelocityPxPerSec = 0f
+                consecutiveZeroScrollFrames = 0
+                return
+            }
+        } else {
+            consecutiveZeroScrollFrames = 0
+        }
+        updateDropTargetAndAutoScroll()
+    }
+
+    private fun updateDropTargetAndAutoScroll() {
+        val activeId = draggedEntryId ?: return
+        val sectionPinned = draggedSectionPinned ?: return
+        val entries = frozenEntries ?: return
+        val layoutInfo = listState.layoutInfo
+
+        val sectionEntries = entries.filter { it.isPinned == sectionPinned }
+        val sectionIndexById = sectionEntries.withIndex().associate { (idx, entry) -> entry.id to idx }
+        val originalIdx = sectionIndexById[activeId]
+
+        if (originalIdx != null && sectionEntries.size >= 2) {
+            val (sectionMinTop, sectionMaxBottom) = computeSectionPixelBounds(layoutInfo, sectionPinned, entries)
+            val pointerInList = if (listViewportRootBottom > listViewportRootTop) {
+                lastPointerRootY - listViewportRootTop
+            } else {
+                lastPointerRootY
+            }
+            val cursorY = pointerInList.coerceIn(sectionMinTop, sectionMaxBottom)
+
+            val visibleSectionItems = layoutInfo.visibleItemsInfo.mapNotNull { info ->
+                val key = info.key as? String ?: return@mapNotNull null
+                if (!key.startsWith("entry_")) return@mapNotNull null
+                val id = key.removePrefix("entry_").toLongOrNull() ?: return@mapNotNull null
+                val secIdx = sectionIndexById[id] ?: return@mapNotNull null
+                Triple(secIdx, info.offset.toFloat(), info.size.toFloat())
+            }.sortedBy { it.first }
+
+            if (visibleSectionItems.isNotEmpty()) {
+                val chosenBefore = visibleSectionItems.firstOrNull { (_, top, size) ->
+                    cursorY < (top + size / 2f)
+                }
+                val insertBeforeIdx: Int
+                val lineY: Float
+                if (chosenBefore != null) {
+                    insertBeforeIdx = chosenBefore.first
+                    lineY = chosenBefore.second
+                } else {
+                    val last = visibleSectionItems.last()
+                    insertBeforeIdx = last.first + 1
+                    lineY = last.second + last.third
+                }
+
+                val finalIdx = resolveFinalSectionIndex(originalIdx, insertBeforeIdx, sectionEntries.size)
+                if (finalIdx == originalIdx) {
+                    targetSectionIndex = null
+                    dropIndicatorY = null
+                } else {
+                    targetSectionIndex = finalIdx
+                    dropIndicatorY = lineY.coerceIn(sectionMinTop, sectionMaxBottom)
+                    if (lastHapticTargetIndex != finalIdx) {
+                        lastHapticTargetIndex = finalIdx
+                        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                }
+            }
+        }
+
+        autoScrollVelocityPxPerSec = computeAutoScrollVelocity(layoutInfo, sectionPinned, entries)
     }
 
     private fun computeSectionPixelBounds(
@@ -217,7 +383,7 @@ class JournalReorderState(
         entries: List<JournalEntry>?
     ): Pair<Float, Float> {
         val vpStart = layoutInfo.viewportStartOffset.toFloat()
-        val vpEnd = layoutInfo.viewportEndOffset.toFloat()
+        val vpEnd = (layoutInfo.viewportEndOffset.toFloat() - bottomClearancePx).coerceAtLeast(vpStart)
         if (sectionPinned == null) return vpStart to vpEnd
 
         val visible = layoutInfo.visibleItemsInfo
@@ -255,130 +421,6 @@ class JournalReorderState(
         return clampSectionBounds(minTop, maxBottom, vpStart, vpEnd)
     }
 
-    fun endDrag() {
-        val sectionPinned = draggedSectionPinned
-        val finalEntries = workingEntries
-        if (sectionPinned != null && finalEntries != null) {
-            val finalSectionIds = finalEntries.filter { it.isPinned == sectionPinned }.map { it.id }
-            if (finalSectionIds.size >= 2 && finalSectionIds != initialSectionIds) {
-                pendingCommit = sectionPinned to finalSectionIds
-                draggedEntryId = null
-                draggedSectionPinned = null
-                isPendingHandleHold = false
-                autoScrollVelocityPx = 0f
-                initialSectionIds = emptyList()
-                lastSwapTargetId = null
-                lastSwapTimestampNanos = 0L
-                onCommitOrder(sectionPinned, finalSectionIds)
-                return
-            }
-        }
-        reset()
-    }
-
-    fun cancelDrag() {
-        reset()
-    }
-
-    internal suspend fun performAutoScrollStep() {
-        val velocity = autoScrollVelocityPx
-        if (velocity == 0f || !isDragging) return
-        val consumed = listState.scrollBy(velocity)
-        if (consumed != 0f) {
-            val activeId = draggedEntryId ?: return
-            val sectionPinned = draggedSectionPinned ?: return
-            val entries = workingEntries ?: return
-            trySwapAndUpdateAutoScroll(activeId, sectionPinned, entries)
-        } else {
-            autoScrollVelocityPx = 0f
-        }
-    }
-
-    private fun trySwapAndUpdateAutoScroll(
-        activeId: Long,
-        sectionPinned: Boolean,
-        entries: List<JournalEntry>
-    ) {
-        val layoutInfo = listState.layoutInfo
-        val entriesById = entries.associateBy { it.id }
-        val activeKey = "entry_$activeId"
-        val draggedInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeKey }
-        val hasViewportBounds = listViewportRootBottom > listViewportRootTop
-        val pointerYInList = if (hasViewportBounds) {
-            (lastPointerRootY - listViewportRootTop).coerceIn(
-                layoutInfo.viewportStartOffset.toFloat(),
-                layoutInfo.viewportEndOffset.toFloat()
-            )
-        } else {
-            null
-        }
-
-        if (draggedInfo != null) {
-            val desiredTop = desiredVisualTop(layoutInfo, draggedInfo.size)
-            val desiredCenter = desiredTop + draggedInfo.size / 2f
-            val targetInfo = findSwapTarget(
-                visibleItems = layoutInfo.visibleItemsInfo,
-                draggedInfo = draggedInfo,
-                desiredCenter = desiredCenter,
-                sectionPinned = sectionPinned,
-                entriesById = entriesById
-            )
-
-            if (targetInfo != null) {
-                val targetId = (targetInfo.key as String).removePrefix("entry_").toLongOrNull()
-                val nowNanos = System.nanoTime()
-                val isImmediateReverse = targetId == lastSwapTargetId && (nowNanos - lastSwapTimestampNanos) < 200_000_000L
-                if (targetId != null && !isImmediateReverse) {
-                    val fromIdx = entries.indexOfFirst { it.id == activeId }
-                    val toIdx = entries.indexOfFirst { it.id == targetId }
-                    val movingDown = targetInfo.index > draggedInfo.index
-                    val orderConsistent = fromIdx != -1 && toIdx != -1 &&
-                        ((movingDown && toIdx > fromIdx) || (!movingDown && toIdx < fromIdx))
-                    if (orderConsistent) {
-                        val updated = moveEntryWithinSection(
-                            entries = entries,
-                            fromEntryId = activeId,
-                            toEntryId = targetId,
-                            sectionIsPinned = sectionPinned
-                        )
-                        if (updated !== entries) {
-                            workingEntries = updated
-                            lastSwapTargetId = targetId
-                            lastSwapTimestampNanos = nowNanos
-                            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        }
-                    }
-                }
-            }
-        } else if (pointerYInList != null) {
-            val fallbackTarget = findOffscreenSwapTarget(
-                visibleItems = layoutInfo.visibleItemsInfo,
-                sectionPinned = sectionPinned,
-                entriesById = entriesById,
-                scrollingUp = autoScrollVelocityPx < 0f || pointerYInList < (layoutInfo.viewportEndOffset / 2f)
-            )
-            if (fallbackTarget != null) {
-                val targetId = (fallbackTarget.key as String).removePrefix("entry_").toLongOrNull()
-                if (targetId != null && targetId != activeId) {
-                    val updated = moveEntryWithinSection(
-                        entries = entries,
-                        fromEntryId = activeId,
-                        toEntryId = targetId,
-                        sectionIsPinned = sectionPinned
-                    )
-                    if (updated !== entries) {
-                        workingEntries = updated
-                        lastSwapTargetId = targetId
-                        lastSwapTimestampNanos = System.nanoTime()
-                        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
-                }
-            }
-        }
-
-        autoScrollVelocityPx = computeAutoScrollVelocity(layoutInfo, draggedInfo, hasViewportBounds, sectionPinned, entries)
-    }
-
     private fun isAtSectionTopBoundary(
         layoutInfo: LazyListLayoutInfo,
         sectionPinned: Boolean,
@@ -401,57 +443,40 @@ class JournalReorderState(
         sectionPinned: Boolean,
         entries: List<JournalEntry>
     ): Boolean {
-        val vpEnd = layoutInfo.viewportEndOffset
+        val effectiveVpEnd = (layoutInfo.viewportEndOffset - bottomClearancePx.toInt())
+            .coerceAtLeast(layoutInfo.viewportStartOffset)
         val visible = layoutInfo.visibleItemsInfo
         if (sectionPinned) {
             val allHeader = visible.firstOrNull { it.key == "hdr_All" }
-            if (allHeader != null && allHeader.offset <= vpEnd) {
+            if (allHeader != null && allHeader.offset <= effectiveVpEnd) {
                 return true
             }
         }
         val lastSectionId = entries.lastOrNull { it.isPinned == sectionPinned }?.id ?: return true
         val lastInfo = visible.firstOrNull { it.key == "entry_$lastSectionId" } ?: return false
-        return (lastInfo.offset + lastInfo.size) <= vpEnd
+        return (lastInfo.offset + lastInfo.size) <= effectiveVpEnd
     }
 
     private fun computeAutoScrollVelocity(
         layoutInfo: LazyListLayoutInfo,
-        draggedInfo: LazyListItemInfo?,
-        hasViewportBounds: Boolean,
         sectionPinned: Boolean,
         entries: List<JournalEntry>
     ): Float {
-        val rawVelocity = if (hasViewportBounds) {
-            val topEdge = listViewportRootTop + edgeThresholdPx
-            val bottomEdge = listViewportRootBottom - edgeThresholdPx
-            when {
-                lastPointerRootY < topEdge -> {
-                    val ratio = ((topEdge - lastPointerRootY) / edgeThresholdPx).coerceIn(0f, 1.5f)
-                    -maxScrollPerFramePx * ratio
-                }
-                lastPointerRootY > bottomEdge -> {
-                    val ratio = ((lastPointerRootY - bottomEdge) / edgeThresholdPx).coerceIn(0f, 1.5f)
-                    maxScrollPerFramePx * ratio
-                }
-                else -> 0f
+        if (listViewportRootBottom <= listViewportRootTop) return 0f
+        val topEdge = listViewportRootTop + edgeThresholdPx
+        val effectiveRootBottom = (listViewportRootBottom - bottomClearancePx).coerceAtLeast(listViewportRootTop)
+        val bottomEdge = (effectiveRootBottom - edgeThresholdPx).coerceAtLeast(topEdge)
+
+        val rawVelocity = when {
+            lastPointerRootY < topEdge -> {
+                val depth = ((topEdge - lastPointerRootY) / edgeThresholdPx).coerceIn(0f, 1.5f)
+                -computeEdgeScrollSpeed(depth, baseScrollSpeedPxPerSec, maxScrollSpeedPxPerSec)
             }
-        } else {
-            val info = draggedInfo ?: return 0f
-            val desiredTop = desiredVisualTop(layoutInfo, info.size, sectionPinned, entries)
-            val desiredBottom = desiredTop + info.size
-            val viewportStart = layoutInfo.viewportStartOffset.toFloat()
-            val viewportEnd = layoutInfo.viewportEndOffset.toFloat()
-            when {
-                desiredTop < viewportStart + edgeThresholdPx -> {
-                    val ratio = ((viewportStart + edgeThresholdPx - desiredTop) / edgeThresholdPx).coerceIn(0f, 1f)
-                    -maxScrollPerFramePx * ratio
-                }
-                desiredBottom > viewportEnd - edgeThresholdPx -> {
-                    val ratio = ((desiredBottom - (viewportEnd - edgeThresholdPx)) / edgeThresholdPx).coerceIn(0f, 1f)
-                    maxScrollPerFramePx * ratio
-                }
-                else -> 0f
+            lastPointerRootY > bottomEdge -> {
+                val depth = ((lastPointerRootY - bottomEdge) / edgeThresholdPx).coerceIn(0f, 1.5f)
+                computeEdgeScrollSpeed(depth, baseScrollSpeedPxPerSec, maxScrollSpeedPxPerSec)
             }
+            else -> 0f
         }
 
         if (rawVelocity < 0f && isAtSectionTopBoundary(layoutInfo, sectionPinned, entries)) {
@@ -463,104 +488,75 @@ class JournalReorderState(
         return rawVelocity
     }
 
-    private fun findOffscreenSwapTarget(
-        visibleItems: List<LazyListItemInfo>,
-        sectionPinned: Boolean,
-        entriesById: Map<Long, JournalEntry>,
-        scrollingUp: Boolean
-    ): LazyListItemInfo? {
-        val candidates = visibleItems.filter { info ->
-            val key = info.key as? String ?: return@filter false
-            if (!key.startsWith("entry_")) return@filter false
-            val candidateId = key.removePrefix("entry_").toLongOrNull() ?: return@filter false
-            val candidate = entriesById[candidateId] ?: return@filter false
-            candidate.isPinned == sectionPinned
-        }
-        return if (scrollingUp) candidates.firstOrNull() else candidates.lastOrNull()
-    }
-
-    private fun findSwapTarget(
-        visibleItems: List<LazyListItemInfo>,
-        draggedInfo: LazyListItemInfo,
-        desiredCenter: Float,
-        sectionPinned: Boolean,
-        entriesById: Map<Long, JournalEntry>
-    ): LazyListItemInfo? {
-        // Check closest neighbor below first
-        val belowTarget = visibleItems.firstOrNull { info ->
-            if (info.index <= draggedInfo.index) return@firstOrNull false
-            val key = info.key as? String ?: return@firstOrNull false
-            if (!key.startsWith("entry_")) return@firstOrNull false
-            val candidateId = key.removePrefix("entry_").toLongOrNull() ?: return@firstOrNull false
-            val candidate = entriesById[candidateId] ?: return@firstOrNull false
-            candidate.isPinned == sectionPinned && desiredCenter > (info.offset + info.size / 2f)
-        }
-        if (belowTarget != null) return belowTarget
-
-        // Check closest neighbor above (lastOrNull so fast drags swap smoothly step-by-step)
-        return visibleItems.lastOrNull { info ->
-            if (info.index >= draggedInfo.index) return@lastOrNull false
-            val key = info.key as? String ?: return@lastOrNull false
-            if (!key.startsWith("entry_")) return@lastOrNull false
-            val candidateId = key.removePrefix("entry_").toLongOrNull() ?: return@lastOrNull false
-            val candidate = entriesById[candidateId] ?: return@lastOrNull false
-            candidate.isPinned == sectionPinned && desiredCenter < (info.offset + info.size / 2f)
-        }
-    }
-
-    private fun reset() {
+    private fun clearActiveDragFields() {
         draggedEntryId = null
         draggedSectionPinned = null
         isPendingHandleHold = false
-        autoScrollVelocityPx = 0f
+        dropIndicatorY = null
+        targetSectionIndex = null
+        lastHapticTargetIndex = null
+        autoScrollVelocityPxPerSec = 0f
         grabOffsetInItemPx = 0f
-        workingEntries = null
-        initialSectionIds = emptyList()
-        pendingCommit = null
-        lastSwapTargetId = null
-        lastSwapTimestampNanos = 0L
+        draggedItemHeightPx = 0f
+        frozenEntries = null
+        consecutiveZeroScrollFrames = 0
     }
-}
 
-internal fun clampSectionBounds(
-    minTop: Float,
-    maxBottom: Float,
-    viewportStart: Float,
-    viewportEnd: Float
-): Pair<Float, Float> {
-    val safeMin = minTop.coerceIn(viewportStart, viewportEnd)
-    val safeMax = maxBottom.coerceIn(safeMin, viewportEnd)
-    return safeMin to safeMax
+    private fun reset() {
+        clearActiveDragFields()
+        pendingCommit = null
+        pendingPreviewEntries = null
+    }
 }
 
 @Composable
 fun rememberJournalReorderState(
     listState: LazyListState,
+    bottomClearanceDp: Dp = 0.dp,
     onCommitOrder: (isPinnedSection: Boolean, orderedEntryIds: List<Long>) -> Unit
 ): JournalReorderState {
     val hapticFeedback = LocalHapticFeedback.current
     val density = LocalDensity.current
     val latestCommit by rememberUpdatedState(onCommitOrder)
-    val edgeThresholdPx = with(density) { 80.dp.toPx() }
-    val maxScrollPerFramePx = with(density) { 18.dp.toPx() }
+    val edgeThresholdPx = with(density) { 88.dp.toPx() }
+    val baseScrollSpeedPxPerSec = with(density) { 680.dp.toPx() }
+    val maxScrollSpeedPxPerSec = with(density) { 1150.dp.toPx() }
     val handleHitSlopPx = with(density) { 6.dp.toPx() }
+    val bottomClearancePx = with(density) { bottomClearanceDp.toPx() }
 
-    val state = remember(listState, hapticFeedback, edgeThresholdPx, maxScrollPerFramePx, handleHitSlopPx) {
+    val state = remember(
+        listState,
+        hapticFeedback,
+        edgeThresholdPx,
+        baseScrollSpeedPxPerSec,
+        maxScrollSpeedPxPerSec,
+        handleHitSlopPx,
+        bottomClearancePx
+    ) {
         JournalReorderState(
             listState = listState,
             hapticFeedback = hapticFeedback,
             edgeThresholdPx = edgeThresholdPx,
-            maxScrollPerFramePx = maxScrollPerFramePx,
+            baseScrollSpeedPxPerSec = baseScrollSpeedPxPerSec,
+            maxScrollSpeedPxPerSec = maxScrollSpeedPxPerSec,
             handleHitSlopPx = handleHitSlopPx,
+            bottomClearancePx = bottomClearancePx,
             onCommitOrder = { isPinned, ids -> latestCommit(isPinned, ids) }
         )
     }
 
-    val isAutoScrolling = state.isDragging && state.autoScrollVelocityPx != 0f
+    val isAutoScrolling = state.isDragging && state.autoScrollVelocityPxPerSec != 0f
     LaunchedEffect(isAutoScrolling) {
-        while (state.isDragging && state.autoScrollVelocityPx != 0f) {
-            withFrameNanos { }
-            state.performAutoScrollStep()
+        var lastFrameNanos = 0L
+        while (state.isDragging && state.autoScrollVelocityPxPerSec != 0f) {
+            val frameNanos = withFrameNanos { it }
+            val dtSeconds = if (lastFrameNanos == 0L) {
+                1f / 60f
+            } else {
+                ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+            }
+            lastFrameNanos = frameNanos
+            state.performAutoScrollStep(dtSeconds)
         }
     }
 

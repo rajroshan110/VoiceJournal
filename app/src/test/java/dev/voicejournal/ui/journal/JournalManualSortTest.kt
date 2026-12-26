@@ -21,7 +21,9 @@ import dev.voicejournal.domain.usecase.GetAllTagsUseCase
 import dev.voicejournal.ui.journal.components.JournalReorderState
 import dev.voicejournal.ui.journal.components.SortOption
 import dev.voicejournal.ui.journal.components.clampSectionBounds
+import dev.voicejournal.ui.journal.components.computeEdgeScrollSpeed
 import dev.voicejournal.ui.journal.components.moveEntryWithinSection
+import dev.voicejournal.ui.journal.components.resolveFinalSectionIndex
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import org.junit.Assert.assertNull
@@ -31,6 +33,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -303,8 +306,9 @@ class JournalManualSortTest {
             listState = LazyListState(),
             hapticFeedback = mockk<HapticFeedback>(relaxed = true),
             edgeThresholdPx = 100f,
-            maxScrollPerFramePx = 20f,
-            handleHitSlopPx = 12f,
+            baseScrollSpeedPxPerSec = 420f,
+            maxScrollSpeedPxPerSec = 680f,
+            handleHitSlopPx = 6f,
             onCommitOrder = { _, _ -> }
         )
         val initial = listOf(entry(id = 1), entry(id = 2), entry(id = 3))
@@ -327,5 +331,92 @@ class JournalManualSortTest {
         assertEquals(500f to 500f, clampSectionBounds(minTop = 500f, maxBottom = 300f, viewportStart = 0f, viewportEnd = 1000f))
         // Out-of-viewport values clamp into [viewportStart, viewportEnd]
         assertEquals(0f to 1000f, clampSectionBounds(minTop = -50f, maxBottom = 1400f, viewportStart = 0f, viewportEnd = 1000f))
+    }
+
+    @Test
+    fun resolveFinalSectionIndex_movesAccuratelyInBothDirections() {
+        // Section size 5: indices 0..4
+        // Moving index 4 (bottom) before index 0 (top) -> lands at 0
+        assertEquals(0, resolveFinalSectionIndex(originalIndex = 4, insertBeforeIndex = 0, sectionSize = 5))
+        // Moving index 0 (top) before index 5 (past bottom) -> lands at 4
+        assertEquals(4, resolveFinalSectionIndex(originalIndex = 0, insertBeforeIndex = 5, sectionSize = 5))
+        // Moving index 1 before index 3 -> lands at 2
+        assertEquals(2, resolveFinalSectionIndex(originalIndex = 1, insertBeforeIndex = 3, sectionSize = 5))
+        // Moving index 3 before index 1 -> lands at 1
+        assertEquals(1, resolveFinalSectionIndex(originalIndex = 3, insertBeforeIndex = 1, sectionSize = 5))
+        // Dropping before self or right after self -> unchanged
+        assertEquals(2, resolveFinalSectionIndex(originalIndex = 2, insertBeforeIndex = 2, sectionSize = 5))
+        assertEquals(2, resolveFinalSectionIndex(originalIndex = 2, insertBeforeIndex = 3, sectionSize = 5))
+    }
+
+    @Test
+    fun coldStart_waitsForPersistedSortOptionBeforeEmittingFeed() {
+        val sortFlow = MutableStateFlow<SortOption?>(null)
+        val localEntriesFlow = MutableStateFlow(
+            listOf(
+                entry(id = 1, updatedAt = 100L, manualOrder = 0L),
+                entry(id = 2, updatedAt = 500L, manualOrder = 1L)
+            )
+        )
+        val localPrefs = mockk<UserPreferencesManager>(relaxed = true) {
+            every { timeFormat } returns flowOf(TimeFormat.SYSTEM_DEFAULT)
+            every { isFolderEnabledState } returns MutableStateFlow(true)
+            every { isNotesOrganisationEnabledState } returns MutableStateFlow(true)
+            every { isTopicsEnabledState } returns MutableStateFlow(true)
+            every { isPeopleEnabledState } returns MutableStateFlow(true)
+            every { isMoodEnabledState } returns MutableStateFlow(true)
+            every { isFolderEnabled } returns flowOf(true)
+            every { isNotesOrganisationEnabled } returns flowOf(true)
+            every { isTopicsEnabled } returns flowOf(true)
+            every { isPeopleEnabled } returns flowOf(true)
+            every { isMoodEnabled } returns flowOf(true)
+            every { journalFeedStyle } returns flowOf(JournalFeedStyle.EDITORIAL)
+            every { sortOption } returns kotlinx.coroutines.flow.flow {
+                val value = sortFlow.first { it != null }!!
+                emit(value)
+            }
+        }
+        val localVm = JournalViewModel(
+            context = mockk(relaxed = true) {
+                every { filesDir } returns File("/tmp/mock_files_dir")
+                every { cacheDir } returns File("/tmp/mock_cache_dir")
+            },
+            savedStateHandle = SavedStateHandle(),
+            getAllEntriesUseCase = mockk(relaxed = true) { every { this@mockk.invoke() } returns localEntriesFlow },
+            getAllTagsUseCase = mockk(relaxed = true) { every { this@mockk.invoke() } returns flowOf(emptyList()) },
+            deleteEntryUseCase = mockk(relaxed = true),
+            extractUnifiedTagsUseCase = ExtractUnifiedTagsUseCase(),
+            journalRepository = mockk(relaxed = true),
+            audioPlayerManager = mockk(relaxed = true) {
+                every { playbackState } returns MutableStateFlow<PlayerState>(PlayerState.Idle)
+            },
+            userPreferencesManager = localPrefs,
+            importManager = mockk(relaxed = true),
+            defaultDispatcher = testDispatcher
+        )
+
+        // Room already emitted entries, but DataStore has NOT emitted yet -> must stay Loading (not MODIFIED_DESC!)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(FeedState.Loading, localVm.uiState.value.feedState)
+
+        // Now DataStore emits MANUAL -> renders directly in MANUAL order ([1, 2], NOT [2, 1])
+        sortFlow.value = SortOption.MANUAL
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(SortOption.MANUAL, localVm.uiState.value.sortOption)
+        assertEquals(listOf(1L, 2L), localVm.uiState.value.entries.map { it.id })
+    }
+
+    @Test
+    fun computeEdgeScrollSpeed_rampsSmoothlyAndCapsAtMaxSpeed() {
+        val base = 680f
+        val max = 1150f
+        assertEquals(0f, computeEdgeScrollSpeed(0f, base, max), 0.01f)
+        // Halfway into edge zone: linear ease = 0.5 * 680 = 340
+        assertEquals(340f, computeEdgeScrollSpeed(0.5f, base, max), 0.01f)
+        // Right at viewport edge: base speed
+        assertEquals(base, computeEdgeScrollSpeed(1f, base, max), 0.01f)
+        // Over header/bottom bar: capped at maxSpeed
+        assertEquals(max, computeEdgeScrollSpeed(1.5f, base, max), 0.01f)
+        assertEquals(max, computeEdgeScrollSpeed(3.0f, base, max), 0.01f)
     }
 }

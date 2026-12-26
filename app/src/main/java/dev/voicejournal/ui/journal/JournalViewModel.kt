@@ -179,7 +179,7 @@ class JournalViewModel internal constructor(
     )
 
     private val _filterState = MutableStateFlow(FilterState())
-    private val _sortOption = MutableStateFlow(SortOption.MODIFIED_DESC)
+    private val _sortOption = MutableStateFlow<SortOption?>(null)
     private val _searchQuery = MutableStateFlow(savedStateHandle.get<String>("search_query") ?: "")
     private val _isSearchActive = MutableStateFlow(false)
     private val _permissionGranted = MutableStateFlow(true)
@@ -267,9 +267,11 @@ class JournalViewModel internal constructor(
         }
 
         viewModelScope.launch {
-            userPreferencesManager.sortOption.catch { }.collect { opt ->
-                _sortOption.value = opt
-            }
+            userPreferencesManager.sortOption
+                .catch { emit(SortOption.MODIFIED_DESC) }
+                .collect { opt ->
+                    _sortOption.value = opt
+                }
         }
 
         viewModelScope.launch {
@@ -310,7 +312,7 @@ class JournalViewModel internal constructor(
             val filteredDataFlow = combine(
                 extractedDataFlow,
                 _filterState,
-                _sortOption,
+                _sortOption.filterNotNull(),
                 _searchQuery,
                 prefConfigFlow
             ) { data, filters, sort, query, prefs ->
@@ -620,7 +622,7 @@ class JournalViewModel internal constructor(
     }
 
     fun setSortOption(option: SortOption) {
-        val previousSort = _sortOption.value
+        val previousSort = _sortOption.value ?: SortOption.MODIFIED_DESC
         val entriesSnapshot = latestUnfilteredEntries
         val shouldSeedManualOrder = option == SortOption.MANUAL &&
             entriesSnapshot.isNotEmpty() &&

@@ -55,15 +55,18 @@ fun NoteDragHandle(
     isPinned: Boolean,
     isDragging: Boolean,
     reorderState: JournalReorderState,
+    registerBounds: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val colors = AppTheme.colors
     val tint = if (isDragging) colors.primary else colors.textSecondary.copy(alpha = 0.72f)
     val icon = remember(tint) { createDragHandleIcon(tint) }
 
-    DisposableEffect(entryId, reorderState) {
-        onDispose {
-            reorderState.unregisterHandleBounds(entryId)
+    if (registerBounds) {
+        DisposableEffect(entryId, reorderState) {
+            onDispose {
+                reorderState.unregisterHandleBounds(entryId)
+            }
         }
     }
 
@@ -72,15 +75,21 @@ fun NoteDragHandle(
         modifier = modifier
             .size(width = 28.dp, height = 24.dp)
             .semantics { contentDescription = "Drag to reorder note" }
-            .onGloballyPositioned { coordinates ->
-                if (coordinates.isAttached) {
-                    reorderState.registerHandleBounds(
-                        entryId = entryId,
-                        isPinned = isPinned,
-                        boundsInRoot = coordinates.boundsInRoot()
-                    )
+            .then(
+                if (registerBounds) {
+                    Modifier.onGloballyPositioned { coordinates ->
+                        if (coordinates.isAttached) {
+                            reorderState.registerHandleBounds(
+                                entryId = entryId,
+                                isPinned = isPinned,
+                                boundsInRoot = coordinates.boundsInRoot()
+                            )
+                        }
+                    }
+                } else {
+                    Modifier
                 }
-            }
+            )
     ) {
         Icon(
             imageVector = icon,
