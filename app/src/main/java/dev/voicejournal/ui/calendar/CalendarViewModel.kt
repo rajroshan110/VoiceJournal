@@ -132,8 +132,6 @@ class CalendarViewModel internal constructor(
                 val extractedPeople = data.third
 
                 val filteredEntries = rawEntries.filter { entry ->
-                    val textContent = "${entry.title ?: ""} ${entry.userText ?: ""} ${entry.transcript ?: ""}"
-
                     val matchesTags = !prefs.isTopicsEnabled || filters.selectedTags.isEmpty() ||
                             entry.tags.any { tag ->
                                 tag.type == TagType.TOPIC &&

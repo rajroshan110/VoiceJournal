@@ -34,7 +34,7 @@ data class JournalEntry(
     val uuid: String = UUID.randomUUID().toString()
 ) {
     val isDeleted: Boolean get() = deletedAt != null
-    val isEmpty: Boolean get() = title.isNullOrBlank() && userText.isNullOrBlank() && transcript.isNullOrBlank() && audioTracks.isEmpty() && images.isEmpty() && audioPath.isEmpty()
+    val isEmpty: Boolean get() = title.isNullOrBlank() && plainUserText.isNullOrBlank() && transcript.isNullOrBlank() && audioTracks.isEmpty() && images.isEmpty() && audioPath.isEmpty()
 
     val daysUntilPermanentDeletion: Int get() {
         val delAt = deletedAt ?: return 7
