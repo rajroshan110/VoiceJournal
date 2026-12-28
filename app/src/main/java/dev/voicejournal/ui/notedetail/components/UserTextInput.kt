@@ -1,10 +1,11 @@
 package dev.voicejournal.ui.notedetail.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -20,8 +21,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -32,21 +32,59 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.unit.dp
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.tokens.Spacing
 import dev.voicejournal.ui.notedetail.editor.engine.RichTextState
+import dev.voicejournal.ui.notedetail.editor.model.ParagraphType
+import dev.voicejournal.ui.notedetail.editor.model.RichTextDocument
 import dev.voicejournal.ui.notedetail.editor.model.SpanType
 import dev.voicejournal.ui.notedetail.editor.renderer.RichTextVisualTransformation
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+
+/**
+ * Returns the raw start offset of a Checklist paragraph if [position] lands on its
+ * `☐ ` / `☑ ` prefix bounds (with left-side slop so tapping the text starts editing),
+ * or null otherwise.
+ */
+internal fun findChecklistPrefixAtPosition(
+    document: RichTextDocument,
+    layout: TextLayoutResult,
+    transformed: TransformedText,
+    position: Offset,
+    leftPaddingPx: Float
+): Int? {
+    val checklists = document.paragraphs.filter { it.type is ParagraphType.Checklist }
+    if (checklists.isEmpty()) return null
+    val textLen = layout.layoutInput.text.length
+    if (textLen < 2) return null
+
+    for (para in checklists) {
+        val rawStart = para.start.coerceIn(0, document.length)
+        val tLineStart = transformed.offsetMapping.originalToTransformed(rawStart) - 2
+        if (tLineStart < 0 || tLineStart >= textLen) continue
+        val boxStart = layout.getBoundingBox(tLineStart)
+        val boxEnd = layout.getBoundingBox((tLineStart + 1).coerceAtMost(textLen - 1))
+        val top = minOf(boxStart.top, boxEnd.top) - 4f
+        val bottom = maxOf(boxStart.bottom, boxEnd.bottom) + 4f
+        val left = minOf(boxStart.left, boxEnd.left) - leftPaddingPx
+        val right = maxOf(boxStart.right, boxEnd.right)
+        if (position.x in left..right && position.y in top..bottom) {
+            return rawStart
+        }
+    }
+    return null
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -59,7 +97,6 @@ fun UserTextInput(
 ) {
     val colors = AppTheme.colors
     val density = LocalDensity.current
-    val keyboardController = LocalSoftwareKeyboardController.current
 
     val visualTransformation = remember(richTextState.document, colors) {
         RichTextVisualTransformation(
@@ -84,7 +121,9 @@ fun UserTextInput(
     val currentTextLayoutResult by rememberUpdatedState(textLayoutResult)
     val currentSelection by rememberUpdatedState(richTextState.textFieldValue.selection)
     val currentText by rememberUpdatedState(richTextState.textFieldValue.text)
+    val currentDocument by rememberUpdatedState(richTextState.document)
     val currentVisualTransformation by rememberUpdatedState(visualTransformation)
+    val checkboxLeftSlopPx = with(density) { 12.dp.toPx() }
 
     val imeInsets = WindowInsets.ime
     val imeBottom = imeInsets.getBottom(density)
@@ -175,6 +214,30 @@ fun UserTextInput(
                     .defaultMinSize(minHeight = responsiveMinHeight)
                     .bringIntoViewRequester(cursorBringIntoViewRequester)
                     .focusRequester(focusRequester)
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            val layout = currentTextLayoutResult ?: return@awaitEachGesture
+                            val doc = currentDocument
+                            if (doc.paragraphs.none { it.type is ParagraphType.Checklist }) return@awaitEachGesture
+                            val transformed = currentVisualTransformation.filter(AnnotatedString(doc.text))
+                            val targetLineStart = findChecklistPrefixAtPosition(
+                                document = doc,
+                                layout = layout,
+                                transformed = transformed,
+                                position = down.position,
+                                leftPaddingPx = checkboxLeftSlopPx
+                            ) ?: return@awaitEachGesture
+
+                            val up = waitForUpOrCancellation(pass = PointerEventPass.Initial) ?: return@awaitEachGesture
+                            val movedX = abs(up.position.x - down.position.x)
+                            val movedY = abs(up.position.y - down.position.y)
+                            if (movedX < viewConfiguration.touchSlop && movedY < viewConfiguration.touchSlop) {
+                                up.consume()
+                                richTextState.toggleChecklistItemAt(targetLineStart)
+                            }
+                        }
+                    }
                     .onPreviewKeyEvent { keyEvent ->
                         if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         val isPrimaryShortcut = (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) && !keyEvent.isAltPressed

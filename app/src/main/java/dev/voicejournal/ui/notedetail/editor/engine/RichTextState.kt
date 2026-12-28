@@ -168,6 +168,8 @@ class RichTextState(
                 it.type.level == paragraphType.level && it.start <= pStart && it.end >= pEnd
             } else if (it.type is ParagraphType.NumberedList && paragraphType is ParagraphType.NumberedList) {
                 it.start <= pStart && it.end >= pEnd
+            } else if (it.type is ParagraphType.Checklist && paragraphType is ParagraphType.Checklist) {
+                it.start <= pStart && it.end >= pEnd
             } else {
                 it.type == paragraphType && it.start <= pStart && it.end >= pEnd
             }
@@ -345,6 +347,7 @@ class RichTextState(
             it.start <= pStart && it.end >= pEnd &&
                 (it.type is ParagraphType.BulletList ||
                     it.type is ParagraphType.NumberedList ||
+                    it.type is ParagraphType.Checklist ||
                     it.type is ParagraphType.Quote)
         } ?: return false
 
@@ -356,6 +359,92 @@ class RichTextState(
         val updated = document.copy(paragraphs = document.paragraphs.filterNot { it == activePara })
         commitMutation(updated, selection)
         return true
+    }
+
+    /**
+     * Toggles the checked state of a Checklist item starting at [lineStartOffset]
+     * without disturbing the current selection/caret.
+     */
+    fun toggleChecklistItemAt(lineStartOffset: Int): Boolean {
+        val target = document.paragraphs.firstOrNull {
+            it.start == lineStartOffset && it.type is ParagraphType.Checklist
+        } ?: return false
+        val currentType = target.type as ParagraphType.Checklist
+        undoRedoManager.pushState(document, selection, MutationKind.STRUCTURAL, title = titleText)
+        val updatedParagraphs = document.paragraphs.map { para ->
+            if (para == target) para.copy(type = currentType.copy(checked = !currentType.checked)) else para
+        }
+        commitMutation(document.copy(paragraphs = updatedParagraphs), selection)
+        return true
+    }
+
+    /**
+     * Returns the active Highlight ARGB color at the cursor or when the entire selection
+     * shares the same highlight color; returns null if unhighlighted or mixed.
+     */
+    fun getActiveHighlightColor(): Long? {
+        val start = minOf(selection.start, selection.end)
+        val end = maxOf(selection.start, selection.end)
+        return if (start == end) {
+            (pendingActiveStyles.firstOrNull { it is SpanType.Highlight } as? SpanType.Highlight)?.colorArgb
+        } else {
+            val matching = document.spans
+                .filter { it.type is SpanType.Highlight && it.intersects(start, end) }
+                .sortedBy { it.start }
+            if (matching.isEmpty()) return null
+            val targetColor = (matching.first().type as SpanType.Highlight).colorArgb
+            var coveredUntil = start
+            for (span in matching) {
+                val color = (span.type as SpanType.Highlight).colorArgb
+                if (color != targetColor || span.start > coveredUntil) return null
+                coveredUntil = maxOf(coveredUntil, span.end)
+                if (coveredUntil >= end) return targetColor
+            }
+            null
+        }
+    }
+
+    /**
+     * Applies [colorArgb] highlight to the selection (or pending styles when collapsed),
+     * replacing any existing highlight color. Pass null to remove highlight.
+     */
+    fun applyHighlightColor(colorArgb: Long?) {
+        val start = minOf(selection.start, selection.end)
+        val end = maxOf(selection.start, selection.end)
+        if (start == end) {
+            val withoutHighlight = pendingActiveStyles.filterNot { it is SpanType.Highlight }.toSet()
+            pendingActiveStyles = if (colorArgb != null) {
+                withoutHighlight + SpanType.Highlight(colorArgb)
+            } else {
+                withoutHighlight
+            }
+            hasManualPendingStyles = true
+        } else {
+            undoRedoManager.pushState(document, selection, MutationKind.STRUCTURAL, title = titleText)
+            var updated = FormattingEngine.removeSpan(document, SpanType.Highlight(), start, end)
+            if (colorArgb != null) {
+                updated = FormattingEngine.applySpan(updated, SpanType.Highlight(colorArgb), start, end)
+            }
+            commitMutation(updated, selection)
+        }
+    }
+
+    /**
+     * Clears inline formatting (Bold, Italic, Underline, Strikethrough, Code, Highlight)
+     * on the selection while preserving Links, block styles, and alignments.
+     * When collapsed, resets pending inline typing styles.
+     */
+    fun clearInlineFormatting() {
+        val start = minOf(selection.start, selection.end)
+        val end = maxOf(selection.start, selection.end)
+        if (start == end) {
+            pendingActiveStyles = emptySet()
+            hasManualPendingStyles = true
+        } else {
+            undoRedoManager.pushState(document, selection, MutationKind.STRUCTURAL, title = titleText)
+            val updated = FormattingEngine.clearInlineFormatting(document, start, end)
+            commitMutation(updated, selection)
+        }
     }
 
     fun toggleSpan(spanType: SpanType) {

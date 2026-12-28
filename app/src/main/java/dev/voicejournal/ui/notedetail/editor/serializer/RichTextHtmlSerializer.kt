@@ -78,7 +78,7 @@ object RichTextHtmlSerializer {
             .filter { para ->
                 val s = para.start.coerceIn(0, len)
                 val e = para.end.coerceIn(0, len)
-                s < e || para.type is ParagraphType.BulletList || para.type is ParagraphType.NumberedList || para.type is ParagraphType.Quote
+                s < e || para.type is ParagraphType.BulletList || para.type is ParagraphType.NumberedList || para.type is ParagraphType.Checklist || para.type is ParagraphType.Quote
             }
             .sortedBy { it.start }
 
@@ -111,6 +111,23 @@ object RichTextHtmlSerializer {
                     val isFirstInGroup = !isAdjacentToPrev
                     val isLastInGroup = !isAdjacentToNext
                     val openTag = if (isFirstInGroup) "<ul><li>" else "<li>"
+                    val closeTag = if (isLastInGroup) "</li></ul>" else "</li>"
+                    if (start == end) {
+                        events.add(TagEvent(start, false, openTag + closeTag, 2))
+                    } else {
+                        events.add(TagEvent(start, false, openTag, 2))
+                        events.add(TagEvent(end, true, closeTag, -1))
+                    }
+                }
+                is ParagraphType.Checklist -> {
+                    val prevEnd = prev?.end?.coerceIn(0, len)
+                    val nextStart = next?.start?.coerceIn(0, len)
+                    val isAdjacentToPrev = prev != null && prev.type is ParagraphType.Checklist && prevEnd != null && (prevEnd + 1 >= start)
+                    val isAdjacentToNext = next != null && next.type is ParagraphType.Checklist && nextStart != null && (end + 1 >= nextStart)
+                    val isFirstInGroup = !isAdjacentToPrev
+                    val isLastInGroup = !isAdjacentToNext
+                    val liOpen = "<li data-checked=\"${t.checked}\">"
+                    val openTag = if (isFirstInGroup) "<ul data-type=\"checklist\">$liOpen" else liOpen
                     val closeTag = if (isLastInGroup) "</li></ul>" else "</li>"
                     if (start == end) {
                         events.add(TagEvent(start, false, openTag + closeTag, 2))
@@ -317,15 +334,26 @@ object RichTextHtmlSerializer {
                                         "h6" -> paragraphs.add(ParagraphRange(ParagraphType.Heading(6), startPos, endPos))
                                         "blockquote" -> paragraphs.add(ParagraphRange(ParagraphType.Quote, startPos, endPos))
                                         "li" -> {
-                                            val isOrdered = tagStack.any { it.name == "ol" }
-                                            val pType = if (isOrdered) ParagraphType.NumberedList() else ParagraphType.BulletList
+                                            val parentList = tagStack.lastOrNull { it.name == "ul" || it.name == "ol" }
+                                            val pType = when {
+                                                parentList?.name == "ol" -> ParagraphType.NumberedList()
+                                                parentList?.attributes?.get("data-type")?.equals("checklist", ignoreCase = true) == true -> {
+                                                    val checked = openTag.attributes["data-checked"].equals("true", ignoreCase = true)
+                                                    ParagraphType.Checklist(checked = checked)
+                                                }
+                                                else -> ParagraphType.BulletList
+                                            }
                                             paragraphs.add(ParagraphRange(pType, startPos, endPos))
                                         }
                                         "ul" -> {
-                                            // If ul contained text without <li>, add paragraph for it
-                                            val hasChildLi = paragraphs.any { it.type is ParagraphType.BulletList && it.start >= startPos && it.end <= endPos }
+                                            val isChecklist = openTag.attributes["data-type"].equals("checklist", ignoreCase = true)
+                                            val hasChildLi = paragraphs.any {
+                                                val matches = if (isChecklist) it.type is ParagraphType.Checklist else it.type is ParagraphType.BulletList
+                                                matches && it.start >= startPos && it.end <= endPos
+                                            }
                                             if (!hasChildLi) {
-                                                paragraphs.add(ParagraphRange(ParagraphType.BulletList, startPos, endPos))
+                                                val fallbackType = if (isChecklist) ParagraphType.Checklist(checked = false) else ParagraphType.BulletList
+                                                paragraphs.add(ParagraphRange(fallbackType, startPos, endPos))
                                             }
                                         }
                                         "ol" -> {
@@ -353,8 +381,15 @@ object RichTextHtmlSerializer {
                                 } else if (endPos == startPos) {
                                     when (openTag.name) {
                                         "li" -> {
-                                            val isOrdered = tagStack.any { it.name == "ol" }
-                                            val pType = if (isOrdered) ParagraphType.NumberedList() else ParagraphType.BulletList
+                                            val parentList = tagStack.lastOrNull { it.name == "ul" || it.name == "ol" }
+                                            val pType = when {
+                                                parentList?.name == "ol" -> ParagraphType.NumberedList()
+                                                parentList?.attributes?.get("data-type")?.equals("checklist", ignoreCase = true) == true -> {
+                                                    val checked = openTag.attributes["data-checked"].equals("true", ignoreCase = true)
+                                                    ParagraphType.Checklist(checked = checked)
+                                                }
+                                                else -> ParagraphType.BulletList
+                                            }
                                             paragraphs.add(ParagraphRange(pType, startPos, endPos))
                                         }
                                         "blockquote" -> {
@@ -402,7 +437,7 @@ object RichTextHtmlSerializer {
             val pStart = para.start.coerceIn(0, textStr.length)
             val pEnd = para.end.coerceIn(0, textStr.length)
             if (pStart == pEnd) {
-                if (para.type is ParagraphType.BulletList || para.type is ParagraphType.NumberedList || para.type is ParagraphType.Quote) {
+                if (para.type is ParagraphType.BulletList || para.type is ParagraphType.NumberedList || para.type is ParagraphType.Checklist || para.type is ParagraphType.Quote) {
                     normalizedParagraphs.add(para.copy(start = pStart, end = pEnd))
                 }
                 continue

@@ -409,4 +409,104 @@ class RichTextStateTest {
         assertEquals(0, state.document.spans[0].start)
         assertEquals(6, state.document.spans[0].end)
     }
+
+    @Test
+    fun `toggleChecklistItemAt flips checked state with undo and clearParagraphAtCursor clears empty item`() {
+        val state = RichTextState(
+            initialDocument = RichTextDocument(
+                text = "Task",
+                paragraphs = listOf(ParagraphRange(ParagraphType.Checklist(checked = false), 0, 4))
+            ),
+            initialSelection = TextRange(4)
+        )
+
+        assertTrue(state.toggleChecklistItemAt(0))
+        assertEquals(ParagraphType.Checklist(checked = true), state.document.paragraphs[0].type)
+        assertEquals(TextRange(4), state.selection)
+
+        state.undo()
+        assertEquals(ParagraphType.Checklist(checked = false), state.document.paragraphs[0].type)
+
+        val emptyChecklistState = RichTextState(
+            initialDocument = RichTextDocument(
+                text = "",
+                paragraphs = listOf(ParagraphRange(ParagraphType.Checklist(checked = false), 0, 0))
+            ),
+            initialSelection = TextRange.Zero
+        )
+        assertTrue(emptyChecklistState.clearParagraphAtCursor())
+        assertTrue(emptyChecklistState.document.paragraphs.isEmpty())
+    }
+
+    @Test
+    fun `applyHighlightColor switches pastel colors and removes highlight on ranged and collapsed selection`() {
+        val state = RichTextState(
+            initialDocument = RichTextDocument(text = "Highlight me"),
+            initialSelection = TextRange(0, 9)
+        )
+
+        state.applyHighlightColor(0xFFA5D6A7L)
+        assertEquals(0xFFA5D6A7L, state.getActiveHighlightColor())
+        assertEquals(SpanRange(SpanType.Highlight(0xFFA5D6A7L), 0, 9), state.document.spans.single())
+
+        // Switch color on same selection
+        state.applyHighlightColor(0xFF81D4FAL)
+        assertEquals(0xFF81D4FAL, state.getActiveHighlightColor())
+        assertEquals(SpanRange(SpanType.Highlight(0xFF81D4FAL), 0, 9), state.document.spans.single())
+
+        // Remove highlight
+        state.applyHighlightColor(null)
+        org.junit.Assert.assertNull(state.getActiveHighlightColor())
+        assertTrue(state.document.spans.isEmpty())
+
+        // Collapsed cursor pending highlight
+        state.updateSelection(TextRange(12))
+        state.applyHighlightColor(0xFFF48FB1L)
+        assertEquals(0xFFF48FB1L, state.getActiveHighlightColor())
+        state.clearInlineFormatting()
+        org.junit.Assert.assertNull(state.getActiveHighlightColor())
+    }
+
+    @Test
+    fun `clearInlineFormatting preserves links and blocks on selection`() {
+        val state = RichTextState(
+            initialDocument = RichTextDocument(
+                text = "Link here",
+                spans = listOf(
+                    SpanRange(SpanType.Bold, 0, 9),
+                    SpanRange(SpanType.Highlight(0xFFFFEB3BL), 0, 9),
+                    SpanRange(SpanType.Link("https://example.com"), 0, 4)
+                ),
+                paragraphs = listOf(ParagraphRange(ParagraphType.Checklist(checked = false), 0, 9))
+            ),
+            initialSelection = TextRange(0, 9)
+        )
+
+        state.clearInlineFormatting()
+        assertEquals(1, state.document.spans.size)
+        assertEquals(SpanType.Link("https://example.com"), state.document.spans[0].type)
+        assertEquals(1, state.document.paragraphs.size)
+        assertEquals(ParagraphType.Checklist(checked = false), state.document.paragraphs[0].type)
+    }
+
+    @Test
+    fun `getActiveHighlightColor returns null on partial or mixed color selection`() {
+        val mixedDoc = RichTextDocument(
+            text = "YellowBluePlain",
+            spans = listOf(
+                SpanRange(SpanType.Highlight(0xFFFFEB3BL), 0, 6),
+                SpanRange(SpanType.Highlight(0xFF81D4FAL), 6, 10)
+            )
+        )
+        val state = RichTextState(initialDocument = mixedDoc, initialSelection = TextRange(0, 10))
+        org.junit.Assert.assertNull(state.getActiveHighlightColor())
+
+        // Partial coverage (includes unhighlighted tail) -> null
+        state.updateSelection(TextRange(6, 15))
+        org.junit.Assert.assertNull(state.getActiveHighlightColor())
+
+        // Full single-color coverage -> exact color
+        state.updateSelection(TextRange(6, 10))
+        assertEquals(0xFF81D4FAL, state.getActiveHighlightColor())
+    }
 }

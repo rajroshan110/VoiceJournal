@@ -4,6 +4,7 @@ sealed interface ParagraphType {
     data class Heading(val level: Int = 1) : ParagraphType
     object BulletList : ParagraphType
     data class NumberedList(val number: Int = 1) : ParagraphType
+    data class Checklist(val checked: Boolean = false) : ParagraphType
     object Quote : ParagraphType
 }
 

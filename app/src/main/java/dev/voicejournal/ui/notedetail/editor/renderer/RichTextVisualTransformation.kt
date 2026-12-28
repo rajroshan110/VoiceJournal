@@ -33,21 +33,28 @@ class RichTextVisualTransformation(
         val raw = text.text
         if (raw.isEmpty()) {
             val emptyPara = document.paragraphs.firstOrNull { it.start == 0 }
-            val emptyPrefix = when (emptyPara?.type) {
+            val emptyPrefix = when (val t = emptyPara?.type) {
                 is ParagraphType.BulletList -> "• "
                 is ParagraphType.NumberedList -> "1. "
+                is ParagraphType.Checklist -> if (t.checked) "☑ " else "☐ "
                 is ParagraphType.Quote -> "▎ "
                 else -> null
             } ?: return TransformedText(text, OffsetMapping.Identity)
 
             val emptyBuilder = AnnotatedString.Builder()
             emptyBuilder.append(emptyPrefix)
-            if (emptyPara?.type is ParagraphType.Quote) {
-                emptyBuilder.addStyle(
+            when (val t = emptyPara?.type) {
+                is ParagraphType.Quote -> emptyBuilder.addStyle(
                     SpanStyle(color = quoteColor, fontWeight = FontWeight.Black),
                     0,
                     emptyPrefix.length
                 )
+                is ParagraphType.Checklist -> emptyBuilder.addStyle(
+                    SpanStyle(color = if (t.checked) linkColor else quoteColor),
+                    0,
+                    emptyPrefix.length
+                )
+                else -> Unit
             }
             val emptyOffsetMapping = object : OffsetMapping {
                 override fun originalToTransformed(offset: Int): Int = emptyPrefix.length
@@ -73,6 +80,9 @@ class RichTextVisualTransformation(
                             (prev.end == para.start || prev.end + 1 >= para.start)
                     currentNumber = if (isAdjacent) currentNumber + 1 else 1
                     prefixesByStart[para.start] = "$currentNumber. " to para.type
+                }
+                is ParagraphType.Checklist -> {
+                    prefixesByStart[para.start] = (if (para.type.checked) "☑ " else "☐ ") to para.type
                 }
                 is ParagraphType.Quote -> {
                     prefixesByStart[para.start] = "▎ " to para.type
@@ -134,6 +144,9 @@ class RichTextVisualTransformation(
                 is ParagraphType.Quote -> {
                     builder.addStyle(SpanStyle(color = quoteColor, fontWeight = FontWeight.Black), pStart, pEnd)
                 }
+                is ParagraphType.Checklist -> {
+                    builder.addStyle(SpanStyle(color = if (type.checked) linkColor else quoteColor), pStart, pEnd)
+                }
                 else -> { /* Normal text appearance for bullet & number prefixes */ }
             }
         }
@@ -169,6 +182,11 @@ class RichTextVisualTransformation(
                         tStart,
                         tEnd
                     )
+                }
+                is ParagraphType.Checklist -> {
+                    if (t.checked) {
+                        builder.addStyle(SpanStyle(color = quoteColor), tStart, tEnd)
+                    }
                 }
                 is ParagraphType.BulletList, is ParagraphType.NumberedList -> {
                     // Do NOT override font weight on list text so manual Bold, Italic works cleanly
@@ -241,12 +259,20 @@ class RichTextVisualTransformation(
             }
         }
 
-        // 3. Pre-process TextDecorations to combine overlapping Underline, Link, and Strikethrough
-        val underlineSpans = document.spans.filter { it.type is SpanType.Underline || it.type is SpanType.Link }
-        val strikeSpans = document.spans.filter { it.type is SpanType.Strikethrough }
+        // 3. Pre-process TextDecorations to combine overlapping Underline, Link, Strikethrough, and checked Checklist items
+        val underlineRanges = document.spans
+            .filter { it.type is SpanType.Underline || it.type is SpanType.Link }
+            .map { it.start.coerceIn(0, raw.length) to it.end.coerceIn(0, raw.length) }
+        val strikeRanges = document.spans
+            .filter { it.type is SpanType.Strikethrough }
+            .map { it.start.coerceIn(0, raw.length) to it.end.coerceIn(0, raw.length) } +
+            document.paragraphs
+                .filter { it.type is ParagraphType.Checklist && it.type.checked }
+                .map { it.start.coerceIn(0, raw.length) to it.end.coerceIn(0, raw.length) }
+                .filter { (s, e) -> s < e }
 
-        val decorationPoints = (underlineSpans.flatMap { listOf(it.start.coerceIn(0, raw.length), it.end.coerceIn(0, raw.length)) } +
-                strikeSpans.flatMap { listOf(it.start.coerceIn(0, raw.length), it.end.coerceIn(0, raw.length)) })
+        val decorationPoints = (underlineRanges.flatMap { listOf(it.first, it.second) } +
+                strikeRanges.flatMap { listOf(it.first, it.second) })
             .distinct()
             .sorted()
 
@@ -259,8 +285,8 @@ class RichTextVisualTransformation(
             val tSegEnd = originalToTransformed[rawSegEnd]
             if (tSegStart >= tSegEnd) continue
 
-            val hasU = underlineSpans.any { it.start <= rawSegStart && it.end >= rawSegEnd }
-            val hasS = strikeSpans.any { it.start <= rawSegStart && it.end >= rawSegEnd }
+            val hasU = underlineRanges.any { (s, e) -> s <= rawSegStart && e >= rawSegEnd }
+            val hasS = strikeRanges.any { (s, e) -> s <= rawSegStart && e >= rawSegEnd }
             if (hasU && hasS) {
                 builder.addStyle(SpanStyle(textDecoration = TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))), tSegStart, tSegEnd)
             } else if (hasU) {

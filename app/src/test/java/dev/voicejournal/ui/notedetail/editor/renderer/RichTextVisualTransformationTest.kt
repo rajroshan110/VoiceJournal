@@ -430,4 +430,39 @@ class RichTextVisualTransformationTest {
         }
         org.junit.Assert.assertTrue("Expected combined Underline+LineThrough on struck-through link", hasCombined)
     }
+
+    @Test
+    fun `empty and populated checklist items render prefixes and combine line-through with links`() {
+        val emptyDoc = RichTextDocument(
+            text = "",
+            paragraphs = listOf(ParagraphRange(ParagraphType.Checklist(checked = false), 0, 0))
+        )
+        val emptyRes = RichTextVisualTransformation { emptyDoc }.filter(AnnotatedString(""))
+        assertEquals("☐ ", emptyRes.text.text)
+        assertEquals(2, emptyRes.offsetMapping.originalToTransformed(0))
+        assertEquals(0, emptyRes.offsetMapping.transformedToOriginal(2))
+
+        val populatedDoc = RichTextDocument(
+            text = "Open item\nDone Link",
+            spans = listOf(SpanRange(SpanType.Link("https://example.com"), 15, 19)),
+            paragraphs = listOf(
+                ParagraphRange(ParagraphType.Checklist(checked = false), 0, 9),
+                ParagraphRange(ParagraphType.Checklist(checked = true), 10, 19)
+            )
+        )
+        val res = RichTextVisualTransformation { populatedDoc }.filter(AnnotatedString(populatedDoc.text))
+        assertEquals("☐ Open item\n☑ Done Link", res.text.text)
+
+        val expectedCombined = androidx.compose.ui.text.style.TextDecoration.combine(
+            listOf(
+                androidx.compose.ui.text.style.TextDecoration.Underline,
+                androidx.compose.ui.text.style.TextDecoration.LineThrough
+            )
+        )
+        // "Link" raw 15..19 -> transformed 19..23 (after "☐ Open item\n☑ Done ")
+        val hasCombinedOnLink = res.text.spanStyles.any {
+            it.start == 19 && it.end == 23 && it.item.textDecoration == expectedCombined
+        }
+        org.junit.Assert.assertTrue("Expected combined Underline+LineThrough on checked checklist link", hasCombinedOnLink)
+    }
 }

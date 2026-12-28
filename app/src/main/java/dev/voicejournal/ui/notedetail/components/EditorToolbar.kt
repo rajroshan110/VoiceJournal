@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -28,10 +29,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
@@ -45,6 +50,15 @@ import dev.voicejournal.ui.notedetail.editor.model.ParagraphType
 import dev.voicejournal.ui.notedetail.editor.model.SpanType
 import dev.voicejournal.ui.notedetail.editor.model.TextAlignment
 
+private val HIGHLIGHT_SWATCHES = listOf(
+    0xFFFFEB3BL to "Yellow",
+    0xFFA5D6A7L to "Green",
+    0xFF81D4FAL to "Blue",
+    0xFFF48FB1L to "Pink",
+    0xFFFFCC80L to "Orange",
+    0xFFCE93D8L to "Purple"
+)
+
 @Composable
 fun EditorToolbar(
     richTextState: RichTextState,
@@ -56,11 +70,13 @@ fun EditorToolbar(
 
     val scrollState = rememberScrollState()
     var showHeadingBar by rememberSaveable { mutableStateOf(false) }
+    var showHighlightBar by rememberSaveable { mutableStateOf(false) }
 
     val configuration = LocalConfiguration.current
     val isLandscape = windowInfo.isCompactLandscape || configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    // Detect active heading level (1..6) and block style at the caret
+    // Detect active heading level (1..6), highlight color, and block style at the caret
+    val activeHighlightColor = richTextState.getActiveHighlightColor()
     val activeHeadingLevel = (1..6).firstOrNull { level ->
         richTextState.isParagraphActive(ParagraphType.Heading(level))
     }
@@ -68,11 +84,13 @@ fun EditorToolbar(
     val isQuoteActive = richTextState.isParagraphActive(ParagraphType.Quote)
     val isBulletListActive = richTextState.isParagraphActive(ParagraphType.BulletList)
     val isNumberedListActive = richTextState.isParagraphActive(ParagraphType.NumberedList())
+    val isChecklistActive = richTextState.isParagraphActive(ParagraphType.Checklist())
     val activeBlockParagraph: ParagraphType? = when {
         activeHeadingLevel != null -> ParagraphType.Heading(activeHeadingLevel)
         isQuoteActive -> ParagraphType.Quote
         isBulletListActive -> ParagraphType.BulletList
         isNumberedListActive -> ParagraphType.NumberedList()
+        isChecklistActive -> ParagraphType.Checklist()
         else -> null
     }
     val isBodyActive = activeBlockParagraph == null
@@ -87,6 +105,101 @@ fun EditorToolbar(
             richTextState = richTextState,
             onEditLink = { showLinkDialog = true }
         )
+
+        // Expandable Highlight Color Picker Bar (opens above the ribbon, mutually exclusive with Heading bar)
+        AnimatedVisibility(
+            visible = showHighlightBar,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+            modifier = Modifier.align(if (isLandscape) Alignment.End else Alignment.CenterHorizontally)
+        ) {
+            Surface(
+                color = colors.surface,
+                shape = RoundedCornerShape(Radius.RadiusLg),
+                shadowElevation = 8.dp,
+                tonalElevation = 6.dp,
+                border = BorderStroke(Border.WidthThin, colors.textSecondary.copy(alpha = 0.15f)),
+                modifier = if (isLandscape) {
+                    Modifier
+                        .padding(end = 52.dp, bottom = Spacing.SpaceX2s)
+                        .widthIn(max = (windowInfo.normalizedWidthDp * 0.72f).dp.coerceAtMost(420.dp))
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Spacing.SpaceXs, vertical = Spacing.SpaceX2s)
+                }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Spacing.SpaceXs, vertical = 6.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)
+                ) {
+                    ToolbarButton(
+                        isActive = activeHighlightColor == null,
+                        contentDescription = "Remove Highlight",
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 52.dp, minHeight = 40.dp)
+                            .padding(horizontal = Spacing.SpaceX3s),
+                        onClick = { richTextState.applyHighlightColor(null) }
+                    ) {
+                        Text(
+                            text = "None",
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+                            fontWeight = if (activeHighlightColor == null) FontWeight.Bold else FontWeight.Normal,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    VerticalDivider(
+                        modifier = Modifier
+                            .height(20.dp)
+                            .padding(horizontal = Spacing.SpaceX3s),
+                        color = colors.textSecondary.copy(alpha = 0.25f)
+                    )
+
+                    HIGHLIGHT_SWATCHES.forEach { (colorArgb, label) ->
+                        val isSelected = activeHighlightColor == colorArgb
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .border(
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = if (isSelected) colors.textPrimary else colors.textSecondary.copy(alpha = 0.35f),
+                                    shape = CircleShape
+                                )
+                                .padding(if (isSelected) 3.dp else 0.dp)
+                                .clip(CircleShape)
+                                .background(Color(colorArgb))
+                                .clickable { richTextState.applyHighlightColor(colorArgb) }
+                                .semantics {
+                                    contentDescription = "Highlight $label"
+                                    selected = isSelected
+                                }
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.weight(1f, fill = false))
+
+                    IconButton(
+                        onClick = { showHighlightBar = false },
+                        modifier = Modifier.defaultMinSize(minWidth = 40.dp, minHeight = 40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close Highlight Picker",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(IconSize.IconSm)
+                        )
+                    }
+                }
+            }
+        }
 
         // Expandable Paragraph & Heading Selector Bar (opens above the ribbon)
         AnimatedVisibility(
@@ -244,11 +357,26 @@ fun EditorToolbar(
                     }
 
                     ToolbarButton(
-                        isActive = richTextState.isSpanActive(SpanType.Highlight()),
-                        contentDescription = "Highlight",
-                        onClick = { richTextState.toggleSpan(SpanType.Highlight()) }
+                        isActive = activeHighlightColor != null || showHighlightBar,
+                        contentDescription = "Highlight Color",
+                        onClick = {
+                            showHighlightBar = !showHighlightBar
+                            if (showHighlightBar) showHeadingBar = false
+                        }
                     ) {
-                        Text("🎨", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text("A", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary, maxLines = 1, softWrap = false)
+                            Box(
+                                modifier = Modifier
+                                    .width(16.dp)
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(1.5.dp))
+                                    .background(Color(activeHighlightColor ?: 0xFFFFEB3BL))
+                            )
+                        }
                     }
 
                     ToolbarButton(
@@ -267,6 +395,26 @@ fun EditorToolbar(
                         Text("🔗", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
                     }
 
+                    ToolbarButton(
+                        isActive = false,
+                        contentDescription = "Clear Formatting",
+                        onClick = { richTextState.clearInlineFormatting() }
+                    ) {
+                        Text(
+                            text = buildAnnotatedString {
+                                append("T")
+                                withStyle(SpanStyle(fontSize = 10.sp, baselineShift = BaselineShift.Subscript)) {
+                                    append("x")
+                                }
+                            },
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
                     VerticalDivider(
                         modifier = Modifier
                             .height(22.dp)
@@ -276,7 +424,7 @@ fun EditorToolbar(
 
                     // GROUP 2: Blocks & Lists
                     ToolbarButton(
-                        isActive = richTextState.isParagraphActive(ParagraphType.Quote),
+                        isActive = isQuoteActive,
                         contentDescription = "Quote",
                         onClick = { richTextState.toggleParagraph(ParagraphType.Quote) }
                     ) {
@@ -284,7 +432,7 @@ fun EditorToolbar(
                     }
 
                     ToolbarButton(
-                        isActive = richTextState.isParagraphActive(ParagraphType.BulletList),
+                        isActive = isBulletListActive,
                         contentDescription = "Bullet List",
                         onClick = { richTextState.toggleParagraph(ParagraphType.BulletList) }
                     ) {
@@ -292,11 +440,19 @@ fun EditorToolbar(
                     }
 
                     ToolbarButton(
-                        isActive = richTextState.isParagraphActive(ParagraphType.NumberedList()),
+                        isActive = isNumberedListActive,
                         contentDescription = "Numbered List",
                         onClick = { richTextState.toggleParagraph(ParagraphType.NumberedList()) }
                     ) {
                         Text("1≡", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = colors.textPrimary, maxLines = 1, softWrap = false)
+                    }
+
+                    ToolbarButton(
+                        isActive = isChecklistActive,
+                        contentDescription = "Checklist",
+                        onClick = { richTextState.toggleParagraph(ParagraphType.Checklist()) }
+                    ) {
+                        Text("☑", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, maxLines = 1, softWrap = false)
                     }
 
                     VerticalDivider(
@@ -316,7 +472,10 @@ fun EditorToolbar(
                         modifier = Modifier
                             .defaultMinSize(minWidth = 44.dp, minHeight = 40.dp)
                             .padding(horizontal = Spacing.SpaceX3s),
-                        onClick = { showHeadingBar = !showHeadingBar }
+                        onClick = {
+                            showHeadingBar = !showHeadingBar
+                            if (showHeadingBar) showHighlightBar = false
+                        }
                     ) {
                         Text(
                             text = headingButtonText,
