@@ -135,19 +135,17 @@ class CalendarViewModel internal constructor(
                     val matchesTags = !prefs.isTopicsEnabled || filters.selectedTags.isEmpty() ||
                             entry.tags.any { tag ->
                                 tag.type == TagType.TOPIC &&
-                                filters.selectedTags.any { it.equals(tag.name.trim().trimStart('#', '@').trim(), ignoreCase = true) }
+                                filters.selectedTags.any { it.equals(Tag.sanitizeName(tag.name), ignoreCase = true) }
                             }
 
                     val matchesPeople = !prefs.isPeopleEnabled || filters.selectedPeople.isEmpty() ||
                             entry.tags.any { tag ->
                                 tag.type == TagType.PERSON &&
-                                filters.selectedPeople.any { it.equals(tag.name.trim().trimStart('#', '@').trim(), ignoreCase = true) }
-                            } ||
-                            entry.people.any { p ->
-                                filters.selectedPeople.any { it.equals(p.trim().trimStart('#', '@').trim(), ignoreCase = true) }
+                                filters.selectedPeople.any { it.equals(Tag.sanitizeName(tag.name), ignoreCase = true) }
                             }
 
-                    val matchesMoods = !prefs.isMoodEnabled || filters.selectedMoods.isEmpty() || (entry.mood in filters.selectedMoods)
+                    val matchesMoods = !prefs.isMoodEnabled || filters.selectedMoods.isEmpty() ||
+                            (entry.moodEmoji != null && entry.moodEmoji in filters.selectedMoods)
 
                     matchesTags && matchesPeople && matchesMoods
                 }

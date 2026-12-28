@@ -25,6 +25,8 @@ import dev.voicejournal.ui.settings.components.settingHighlight
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.window.Dialog
@@ -344,18 +346,18 @@ private fun ChooseTagsDialog(
 
                 // 1. Topics Row
                 TagCategoryToggleRow(
-                    iconText = "#",
+                    iconVector = getTagIcon(colors.primary),
                     title = "Topics",
-                    subtitle = "Organise notes with topic hashtags (#work, #ideas)",
+                    subtitle = "Organise notes with topic tags",
                     checked = isTopicsEnabled,
                     onCheckedChange = onToggleTopics
                 )
 
                 // 2. People Row
                 TagCategoryToggleRow(
-                    iconText = "@",
+                    iconVector = Icons.Default.Person,
                     title = "People",
-                    subtitle = "Mention and link people in notes (@john, @sarah)",
+                    subtitle = "Tag people mentioned in notes",
                     checked = isPeopleEnabled,
                     onCheckedChange = onTogglePeople
                 )
@@ -385,11 +387,12 @@ private fun ChooseTagsDialog(
 
 @Composable
 private fun TagCategoryToggleRow(
-    iconText: String,
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    iconText: String? = null,
+    iconVector: ImageVector? = null
 ) {
     val colors = AppTheme.colors
 
@@ -406,12 +409,21 @@ private fun TagCategoryToggleRow(
                 .background(colors.secondaryBackground, shape = CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = iconText,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = colors.primary
-            )
+            if (iconVector != null) {
+                Icon(
+                    imageVector = iconVector,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            } else if (iconText != null) {
+                Text(
+                    text = iconText,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.primary
+                )
+            }
         }
 
         Spacer(modifier = Modifier.width(12.dp))

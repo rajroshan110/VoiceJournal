@@ -61,6 +61,7 @@ import dev.voicejournal.ui.designsystem.components.dialogs.AppAlertDialog
 import dev.voicejournal.ui.designsystem.tokens.IconSize
 import dev.voicejournal.ui.designsystem.tokens.Radius
 import dev.voicejournal.ui.designsystem.tokens.Spacing
+import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
 import dev.voicejournal.ui.notedetail.components.TranscriptionButton
 import dev.voicejournal.ui.notedetail.components.TranscriptSection
 import dev.voicejournal.ui.notedetail.components.EditorToolbar
@@ -554,7 +555,8 @@ fun NoteDetailScreen(
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs),
-                verticalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)
+                verticalArrangement = Arrangement.spacedBy(Spacing.SpaceXs),
+                itemVerticalAlignment = Alignment.CenterVertically
             ) {
                 val pillShape = RoundedCornerShape(Radius.RadiusPill)
                 Surface(
@@ -634,27 +636,32 @@ fun NoteDetailScreen(
                         }
                     }
 
-                    Surface(
-                        color = if (visibleTags.isNotEmpty()) colors.primaryContainer else colors.surfaceVariant,
-                        shape = pillShape,
+                    Box(
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 32.dp)
+                            .physicalMinTouchTarget()
                             .clip(pillShape)
-                            .clickable { showTagsDialog = true }
+                            .clickable { showTagsDialog = true },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = Spacing.SpaceMd, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            color = if (visibleTags.isNotEmpty()) colors.primaryContainer else colors.surfaceVariant,
+                            shape = pillShape,
+                            modifier = Modifier.defaultMinSize(minHeight = 32.dp)
                         ) {
-                            Text("🏷️ ", style = MaterialTheme.typography.labelMedium)
-                            Text(
-                                text = if (visibleTags.isNotEmpty()) "Tags (${visibleTags.size})" else "Tags",
-                                color = if (visibleTags.isNotEmpty()) colors.primary else colors.textSecondary,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = Spacing.SpaceMd, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("🏷️ ", style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    text = if (visibleTags.isNotEmpty()) "Tags (${visibleTags.size})" else "Tags",
+                                    color = if (visibleTags.isNotEmpty()) colors.primary else colors.textSecondary,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
@@ -1056,6 +1063,7 @@ fun NoteDetailScreen(
             isFolderEnabled = uiState.isFolderEnabled,
             isTopicsEnabled = uiState.isTopicsEnabled,
             isPeopleEnabled = uiState.isPeopleEnabled,
+            showEmptyNoteHint = uiState.entryId <= 0L && viewModel.isEntryEmpty(),
             onTagsChanged = { newTags -> viewModel.setTags(newTags) },
             onDismiss = { showTagsDialog = false }
         )

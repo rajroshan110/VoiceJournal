@@ -165,6 +165,70 @@ private val RedoIcon: ImageVector by lazy {
     }.build()
 }
 
+private val AddMoodIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Outlined.AddReaction",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            fill = SolidColor(Color.Black),
+            pathFillType = PathFillType.NonZero
+        ) {
+            // Plus badge at top right
+            moveTo(18f, 9f)
+            verticalLineTo(7f)
+            horizontalLineToRelative(-2f)
+            verticalLineTo(5f)
+            horizontalLineToRelative(2f)
+            verticalLineTo(3f)
+            horizontalLineToRelative(2f)
+            verticalLineToRelative(2f)
+            horizontalLineToRelative(2f)
+            verticalLineToRelative(2f)
+            horizontalLineToRelative(-2f)
+            verticalLineToRelative(2f)
+            close()
+            // Outer face arc (leaves gap at top-right for plus)
+            moveTo(2f, 12f)
+            curveTo(2f, 6.48f, 6.48f, 2f, 12f, 2f)
+            curveToRelative(1.1f, 0f, 2.16f, 0.18f, 3.16f, 0.51f)
+            lineToRelative(-0.67f, 1.88f)
+            curveTo(13.7f, 4.13f, 12.87f, 4f, 12f, 4f)
+            curveToRelative(-4.41f, 0f, -8f, 3.59f, -8f, 8f)
+            reflectiveCurveToRelative(3.59f, 8f, 8f, 8f)
+            reflectiveCurveToRelative(8f, -3.59f, 8f, -8f)
+            curveToRelative(0f, -0.34f, -0.02f, -0.68f, -0.07f, -1.01f)
+            lineToRelative(1.98f, -0.27f)
+            curveTo(21.97f, 11.14f, 22f, 11.57f, 22f, 12f)
+            curveToRelative(0f, 5.52f, -4.48f, 10f, -10f, 10f)
+            reflectiveCurveTo(2f, 17.52f, 2f, 12f)
+            close()
+            // Eyes
+            moveTo(8.5f, 11f)
+            curveToRelative(0.83f, 0f, 1.5f, -0.67f, 1.5f, -1.5f)
+            reflectiveCurveTo(9.33f, 8f, 8.5f, 8f)
+            reflectiveCurveTo(7f, 8.67f, 7f, 9.5f)
+            reflectiveCurveTo(7.67f, 11f, 8.5f, 11f)
+            close()
+            moveTo(15.5f, 11f)
+            curveToRelative(0.83f, 0f, 1.5f, -0.67f, 1.5f, -1.5f)
+            reflectiveCurveTo(16.33f, 8f, 15.5f, 8f)
+            reflectiveCurveTo(14f, 8.67f, 14f, 9.5f)
+            reflectiveCurveTo(14.67f, 11f, 15.5f, 11f)
+            close()
+            // Smile
+            moveTo(12f, 17.5f)
+            curveToRelative(2.33f, 0f, 4.31f, -1.46f, 5.11f, -3.5f)
+            horizontalLineTo(6.89f)
+            curveToRelative(0.8f, 2.04f, 2.78f, 3.5f, 5.11f, 3.5f)
+            close()
+        }
+    }.build()
+}
+
 val EMOTION_EMOJIS = listOf(
     "😊" to "Happy",
     "😌" to "Peaceful",
@@ -176,8 +240,8 @@ val EMOTION_EMOJIS = listOf(
 @Composable
 fun NoteDetailHeader(
     onClose: () -> Unit,
-    onMoodSelect: (String) -> Unit,
-    currentMood: String,
+    onMoodSelect: (String?) -> Unit,
+    currentMood: String?,
     onAddPhoto: () -> Unit,
     createdAt: Long = 0L,
     updatedAt: Long = 0L,
@@ -303,18 +367,27 @@ fun NoteDetailHeader(
                     )
                 }
 
-                // Minimalist Emoji Selector Button (Circle Emoji)
+                // Minimalist Emoji Selector Button (Circle Emoji or Add Mood icon)
                 if (isMoodEnabled) {
                     Box {
                         AppCircleIconButton(
                             onClick = { moodMenuExpanded = true },
                             visualSize = actionVisualSize,
-                            contentDescription = "Select Mood"
+                            contentDescription = if (currentMood != null) "Select Mood" else "Add Mood"
                         ) {
-                            Text(
-                                text = currentMood,
-                                style = MaterialTheme.typography.titleMedium
-                            )
+                            if (currentMood != null) {
+                                Text(
+                                    text = currentMood,
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = AddMoodIcon,
+                                    contentDescription = null,
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(IconSize.IconMd)
+                                )
+                            }
                         }
 
                         AppDropdownMenu(
@@ -327,6 +400,16 @@ fun NoteDetailHeader(
                                     isSelected = emoji == currentMood,
                                     onClick = {
                                         onMoodSelect(emoji)
+                                        moodMenuExpanded = false
+                                    }
+                                )
+                            }
+                            if (currentMood != null) {
+                                HorizontalDivider(color = colors.divider)
+                                AppDropdownMenuItem(
+                                    text = "Clear mood",
+                                    onClick = {
+                                        onMoodSelect(null)
                                         moodMenuExpanded = false
                                     }
                                 )

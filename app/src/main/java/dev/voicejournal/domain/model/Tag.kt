@@ -13,7 +13,10 @@ data class Tag(
     companion object {
         fun sanitizeName(raw: String): String = raw.trim().trimStart('#', '@').trim()
 
-        fun canonicalName(raw: String, type: TagType): String {
+        fun canonicalName(raw: String, type: TagType): String = sanitizeName(raw)
+
+        /** Legacy prefixed form retained solely for lookup/deduplication against older DB rows. */
+        fun legacyPrefixedName(raw: String, type: TagType): String {
             val clean = sanitizeName(raw)
             if (clean.isEmpty()) return ""
             return when (type) {

@@ -157,7 +157,7 @@ fun MoodTrendsCard(
         val activePoints = dailyMoodPoints.filter { it.entryEmojis.isNotEmpty() }
         if (dailyMoodPoints.isEmpty() || activePoints.isEmpty()) {
             Text(
-                text = "No mood data recorded for this period",
+                text = "No moods logged in this period",
                 color = colors.textSecondary,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(vertical = Spacing.SpaceMd)

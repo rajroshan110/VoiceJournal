@@ -967,10 +967,23 @@ fun JournalScreen(
                                                         color = colors.textSecondary.copy(alpha = 0.8f)
                                                     )
                                                 }
-                                                FeedSortButton(
-                                                    currentSortOption = uiState.sortOption,
-                                                    onSortOptionSelect = { option -> viewModel.setSortOption(option) }
-                                                )
+                                                Row(
+                                                    modifier = Modifier.offset(x = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    FeedSortButton(
+                                                        currentSortOption = uiState.sortOption,
+                                                        onSortOptionSelect = { option -> viewModel.setSortOption(option) }
+                                                    )
+                                                    FeedLayoutButton(
+                                                        currentFeedStyle = uiState.journalFeedStyle,
+                                                        onCycleFeedStyle = {
+                                                            if (!reorderState.isDragging) {
+                                                                viewModel.cycleJournalFeedStyle()
+                                                            }
+                                                        }
+                                                    )
+                                                }
                                             } else {
                                                 Text(
                                                     text = feedItem.title,
@@ -1039,11 +1052,6 @@ fun JournalScreen(
                                         Modifier.graphicsLayer { alpha = 0.28f }
                                     } else {
                                         Modifier
-                                    }
-                                    val placementModifier = if (reorderState.isDragging) {
-                                        Modifier
-                                    } else {
-                                        Modifier.animateItem(placementSpec = null)
                                     }
                                     val reorderAccessibilityModifier = if (canManualReorder) {
                                         val sectionEntries = displayedEntries.filter { it.isPinned == entry.isPinned }
@@ -1135,15 +1143,13 @@ fun JournalScreen(
                                             showDragHandle = canManualReorder,
                                             isDragging = isDraggingThis,
                                             dragHandle = dragHandleSlot,
-                                            modifier = placementModifier
-                                                .then(ghostModifier)
+                                            modifier = ghostModifier
                                                 .then(reorderAccessibilityModifier)
                                         )
                                     } else {
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .then(placementModifier)
                                                 .then(ghostModifier)
                                                 .then(reorderAccessibilityModifier)
                                         ) {
@@ -1374,38 +1380,10 @@ fun JournalScreen(
                 val selectedEntries = remember(selectionState.selectedEntryIds, uiState.entries) {
                     uiState.entries.filter { it.id in selectionState.selectedEntryIds }
                 }
-                val appliedFolder = remember(selectedEntries) {
-                    if (selectedEntries.isNotEmpty()) {
-                        val firstFolders = selectedEntries.first().tags
-                            .filter { it.type == TagType.FOLDER }
-                            .map { it.name.trim().trimStart('#', '@').trim() }
-                            .filter { it.isNotBlank() }
-                            .distinctBy { it.lowercase() }
-                        val commonFolders = selectedEntries.drop(1).fold(firstFolders) { acc, entry ->
-                            val entryFolders = entry.tags
-                                .filter { it.type == TagType.FOLDER }
-                                .map { it.name.trim().trimStart('#', '@').trim() }
-                            acc.filter { folder -> entryFolders.any { it.equals(folder, ignoreCase = true) } }
-                        }
-                        commonFolders.firstOrNull()
-                            ?: selectedEntries.flatMap { it.tags }
-                                .firstOrNull { it.type == TagType.FOLDER }
-                                ?.name?.trim()?.trimStart('#', '@')?.trim()
-                    } else null
-                }
-                val appliedTagNames = remember(selectedEntries) {
-                    if (selectedEntries.isNotEmpty()) {
-                        val firstTags = selectedEntries.first().tags
-                            .map { it.name.trim().trimStart('#', '@').trim() }
-                            .filter { it.isNotBlank() }
-                            .distinctBy { it.lowercase() }
-                        selectedEntries.drop(1).fold(firstTags) { acc, entry ->
-                            val entryCleanTags = entry.tags
-                                .map { it.name.trim().trimStart('#', '@').trim() }
-                                .filter { it.isNotBlank() }
-                            acc.filter { tag -> entryCleanTags.any { it.equals(tag, ignoreCase = true) } }
-                        }.toSet()
-                    } else emptySet()
+                val batchSummary = remember(selectedEntries) {
+                    dev.voicejournal.ui.journal.components.BatchCategorizeRules.summarizeEntries(
+                        selectedEntries.map { it.tags }
+                    )
                 }
 
                 BatchCategorizeSheet(
@@ -1413,16 +1391,20 @@ fun JournalScreen(
                     isFolderEnabled = uiState.isFolderEnabled,
                     isTopicsEnabled = uiState.isTopicsEnabled,
                     isPeopleEnabled = uiState.isPeopleEnabled,
-                    availableFolders = uiState.availableTags.filter { it.type == TagType.FOLDER }.map { it.name.trim().trimStart('#', '@').trim() }.filter { it.isNotBlank() }.distinctBy { it.lowercase() },
+                    availableFolders = uiState.availableTags
+                        .filter { it.type == TagType.FOLDER }
+                        .map { dev.voicejournal.domain.model.Tag.sanitizeName(it.name) }
+                        .filter { it.isNotBlank() }
+                        .distinctBy { it.lowercase() },
                     availableTags = uiState.availableTags.filter { it.type == TagType.TOPIC },
                     availablePeople = uiState.availablePeople,
-                    appliedFolder = appliedFolder,
-                    appliedTagNames = appliedTagNames,
+                    batchSummary = batchSummary,
                     onApply = { targetFolder, tagsToAssign, tagsToRemove, folderToRemove ->
                         val count = selectionState.selectedEntryIds.size
+                        val noteWord = if (count == 1) "note" else "notes"
                         viewModel.batchCategorizeSelectedEntries(targetFolder, tagsToAssign, tagsToRemove, folderToRemove)
                         showCategorizeSheet = false
-                        Toast.makeText(context, "Updated $count notes", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Updated $count $noteWord", Toast.LENGTH_SHORT).show()
                     },
                     onDismissRequest = { showCategorizeSheet = false }
                 )

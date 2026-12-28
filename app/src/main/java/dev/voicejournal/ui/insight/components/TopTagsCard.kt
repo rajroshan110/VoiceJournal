@@ -21,7 +21,12 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,11 +34,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.voicejournal.domain.model.Tag
 import dev.voicejournal.domain.usecase.TagMetric
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.theme.tabularNumbers
 import dev.voicejournal.ui.designsystem.tokens.Radius
 import dev.voicejournal.ui.designsystem.tokens.Spacing
+
+private const val DEFAULT_VISIBLE_TAG_COUNT = 5
 
 @Composable
 fun TopTagsCard(
@@ -43,7 +51,9 @@ fun TopTagsCard(
     useCardSurface: Boolean = false
 ) {
     val colors = AppTheme.colors
-    val displayedTags = topTags.take(3)
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    val hasMoreTags = topTags.size > DEFAULT_VISIBLE_TAG_COUNT
+    val displayedTags = if (showAll || !hasMoreTags) topTags else topTags.take(DEFAULT_VISIBLE_TAG_COUNT)
 
     val containerModifier = if (useCardSurface) {
         modifier
@@ -79,7 +89,7 @@ fun TopTagsCard(
                 verticalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)
             ) {
                 displayedTags.forEach { tag ->
-                    val plainName = tag.name.removePrefix("#")
+                    val plainName = Tag.sanitizeName(tag.name)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -96,7 +106,7 @@ fun TopTagsCard(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "#$plainName",
+                                    text = plainName,
                                     color = colors.textPrimary,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
@@ -143,6 +153,20 @@ fun TopTagsCard(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                }
+            }
+
+            if (hasMoreTags) {
+                TextButton(
+                    onClick = { showAll = !showAll },
+                    modifier = Modifier.padding(top = Spacing.SpaceX3s)
+                ) {
+                    Text(
+                        text = if (showAll) "Show less" else "Show all (${topTags.size})",
+                        color = colors.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }

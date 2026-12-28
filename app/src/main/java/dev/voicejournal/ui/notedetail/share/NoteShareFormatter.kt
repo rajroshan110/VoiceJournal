@@ -68,17 +68,21 @@ object NoteShareFormatter {
             }
 
             if (tags.isNotEmpty()) {
-                val formattedTags = tags.joinToString(" ") { tag ->
-                    val raw = tag.name.trim()
-                    when (tag.type) {
-                        TagType.FOLDER -> "[${raw.removePrefix("#").removePrefix("@").trim()}]"
-                        TagType.PERSON -> "@${raw.removePrefix("@").removePrefix("#").trim()}"
-                        else -> "#${raw.removePrefix("#").removePrefix("@").trim()}"
-                    }
-                }
-                if (formattedTags.isNotBlank()) {
-                    metaLines += formattedTags
-                }
+                val folders = tags.filter { it.type == TagType.FOLDER }
+                    .map { Tag.sanitizeName(it.name) }
+                    .filter { it.isNotEmpty() }
+                    .distinctBy { it.lowercase() }
+                val topics = tags.filter { it.type == TagType.TOPIC }
+                    .map { Tag.sanitizeName(it.name) }
+                    .filter { it.isNotEmpty() }
+                    .distinctBy { it.lowercase() }
+                val people = tags.filter { it.type == TagType.PERSON }
+                    .map { Tag.sanitizeName(it.name) }
+                    .filter { it.isNotEmpty() }
+                    .distinctBy { it.lowercase() }
+                if (folders.isNotEmpty()) metaLines += "Folders: ${folders.joinToString(", ")}"
+                if (topics.isNotEmpty()) metaLines += "Topics: ${topics.joinToString(", ")}"
+                if (people.isNotEmpty()) metaLines += "People: ${people.joinToString(", ")}"
             }
 
             if (metaLines.isNotEmpty()) {
