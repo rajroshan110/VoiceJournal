@@ -298,8 +298,8 @@ fun DateTimePicker(
                                         selectorColor = colors.primary,
                                         timeSelectorSelectedContainerColor = colors.primary,
                                         timeSelectorSelectedContentColor = colors.onPrimary,
-                                        timeSelectorUnselectedContainerColor = colors.surfaceVariant,
-                                        timeSelectorUnselectedContentColor = colors.textPrimary
+                                        timeSelectorContainerColor = colors.surfaceVariant,
+                                        timeSelectorContentColor = colors.textPrimary
                                     )
                                 )
                             }
@@ -460,15 +460,15 @@ fun AppTimePickerDialog(
                             selectorColor = colors.primary,
                             timeSelectorSelectedContainerColor = colors.primary,
                             timeSelectorSelectedContentColor = colors.onPrimary,
-                            timeSelectorUnselectedContainerColor = colors.surfaceVariant,
-                            timeSelectorUnselectedContentColor = colors.textPrimary,
+                            timeSelectorContainerColor = colors.surfaceVariant,
+                            timeSelectorContentColor = colors.textPrimary,
                             periodSelectorSelectedContainerColor = colors.primary.copy(alpha = 0.2f),
                             periodSelectorSelectedContentColor = colors.primary,
-                            periodSelectorUnselectedContentColor = colors.textSecondary,
+                            periodSelectorContentColor = colors.textSecondary,
                             periodSelectorBorderColor = colors.border,
                             clockDialColor = colors.surfaceVariant,
                             clockDialSelectedContentColor = colors.onPrimary,
-                            clockDialUnselectedContentColor = colors.textPrimary
+                            clockDialContentColor = colors.textPrimary
                         )
                     )
 
