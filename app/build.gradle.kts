@@ -19,8 +19,8 @@ android {
         applicationId = "dev.voicejournal"
         minSdk = 29
         targetSdk = 35
-        versionCode = 119
-        versionName = "1.0.7-dev4"
+        versionCode = 120
+        versionName = "1.0.7-dev5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
