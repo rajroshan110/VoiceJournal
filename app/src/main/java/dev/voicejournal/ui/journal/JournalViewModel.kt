@@ -643,6 +643,12 @@ class JournalViewModel internal constructor(
         }
     }
 
+    fun cycleJournalFeedStyle() {
+        viewModelScope.launch {
+            userPreferencesManager.cycleJournalFeedStyle()
+        }
+    }
+
     fun reorderEntriesInSection(isPinnedSection: Boolean, orderedEntryIds: List<Long>) {
         if (orderedEntryIds.size < 2) return
         val updates = orderedEntryIds.mapIndexed { index, id -> id to index.toLong() }.toMap()

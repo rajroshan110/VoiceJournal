@@ -510,6 +510,25 @@ class UserPreferencesManager @Inject constructor(
         }
     }
 
+    suspend fun cycleJournalFeedStyle(): JournalFeedStyle {
+        var nextStyle = JournalFeedStyle.EDITORIAL
+        dataStore.edit { prefs ->
+            val currentName = prefs[JOURNAL_FEED_STYLE] ?: JournalFeedStyle.EDITORIAL.name
+            val current = try {
+                JournalFeedStyle.valueOf(currentName)
+            } catch (_: IllegalArgumentException) {
+                JournalFeedStyle.EDITORIAL
+            }
+            nextStyle = when (current) {
+                JournalFeedStyle.EDITORIAL -> JournalFeedStyle.CLASSIC
+                JournalFeedStyle.CLASSIC -> JournalFeedStyle.COMPACT
+                JournalFeedStyle.COMPACT -> JournalFeedStyle.EDITORIAL
+            }
+            prefs[JOURNAL_FEED_STYLE] = nextStyle.name
+        }
+        return nextStyle
+    }
+
     suspend fun setStartOfWeek(start: StartOfWeek) {
         dataStore.edit { prefs ->
             prefs[START_OF_WEEK] = start.name
