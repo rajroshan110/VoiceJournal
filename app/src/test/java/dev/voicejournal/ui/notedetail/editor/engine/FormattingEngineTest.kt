@@ -738,4 +738,79 @@ class FormattingEngineTest {
         assertTrue(FormattingEngine.isSpanActive(doc, SpanType.Bold, 7, 7))
         assertTrue(FormattingEngine.isSpanActive(doc, SpanType.Bold, 10, 10))
     }
+
+    @Test
+    fun `checklist toggle ignores checked state and Enter continues unchecked or exits blank`() {
+        val checkedDoc = RichTextDocument(
+            text = "Buy milk",
+            paragraphs = listOf(ParagraphRange(ParagraphType.Checklist(checked = true), 0, 8))
+        )
+        // Toggling Checklist on a checked item removes Checklist instead of flipping to unchecked
+        val toggledOff = FormattingEngine.toggleParagraph(checkedDoc, ParagraphType.Checklist(), TextRange(0, 0))
+        assertTrue(toggledOff.paragraphs.isEmpty())
+
+        // Enter at end of checked item preserves checked state on line 1, adds unchecked line 2
+        val afterEnterEnd = FormattingEngine.adjustSpansOnTextChange(
+            oldDocument = checkedDoc,
+            newText = "Buy milk\n",
+            changePos = 8,
+            charsDeleted = 0,
+            charsInserted = 1,
+            activeStyles = emptySet()
+        )
+        assertEquals(2, afterEnterEnd.paragraphs.size)
+        assertEquals(ParagraphRange(ParagraphType.Checklist(checked = true), 0, 8), afterEnterEnd.paragraphs[0])
+        assertEquals(ParagraphRange(ParagraphType.Checklist(checked = false), 9, 9), afterEnterEnd.paragraphs[1])
+
+        // Enter on empty checklist item exits checklist
+        val afterExit = FormattingEngine.adjustSpansOnTextChange(
+            oldDocument = afterEnterEnd,
+            newText = "Buy milk\n\n",
+            changePos = 9,
+            charsDeleted = 0,
+            charsInserted = 1,
+            activeStyles = emptySet()
+        )
+        assertEquals(1, afterExit.paragraphs.size)
+        assertEquals(ParagraphRange(ParagraphType.Checklist(checked = true), 0, 8), afterExit.paragraphs[0])
+
+        // Enter at start of non-empty checked item inserts unchecked line above, shifts checked down
+        val afterEnterStart = FormattingEngine.adjustSpansOnTextChange(
+            oldDocument = checkedDoc,
+            newText = "\nBuy milk",
+            changePos = 0,
+            charsDeleted = 0,
+            charsInserted = 1,
+            activeStyles = emptySet()
+        )
+        assertEquals(2, afterEnterStart.paragraphs.size)
+        assertEquals(ParagraphRange(ParagraphType.Checklist(checked = false), 0, 0), afterEnterStart.paragraphs[0])
+        assertEquals(ParagraphRange(ParagraphType.Checklist(checked = true), 1, 9), afterEnterStart.paragraphs[1])
+    }
+
+    @Test
+    fun `clearInlineFormatting strips inline spans while preserving links, blocks, and alignments`() {
+        val doc = RichTextDocument(
+            text = "Styled link here",
+            spans = listOf(
+                SpanRange(SpanType.Bold, 0, 16),
+                SpanRange(SpanType.Italic, 0, 6),
+                SpanRange(SpanType.Underline, 0, 6),
+                SpanRange(SpanType.Strikethrough, 7, 11),
+                SpanRange(SpanType.Code, 12, 16),
+                SpanRange(SpanType.Highlight(0xFFA5D6A7L), 0, 16),
+                SpanRange(SpanType.Link("https://example.com"), 7, 11)
+            ),
+            paragraphs = listOf(ParagraphRange(ParagraphType.Heading(2), 0, 16)),
+            alignments = listOf(AlignmentRange(TextAlignment.Center, 0, 16))
+        )
+
+        val cleared = FormattingEngine.clearInlineFormatting(doc, 0, 16)
+        assertEquals(1, cleared.spans.size)
+        assertEquals(SpanType.Link("https://example.com"), cleared.spans[0].type)
+        assertEquals(1, cleared.paragraphs.size)
+        assertEquals(ParagraphType.Heading(2), cleared.paragraphs[0].type)
+        assertEquals(1, cleared.alignments.size)
+        assertEquals(TextAlignment.Center, cleared.alignments[0].alignment)
+    }
 }

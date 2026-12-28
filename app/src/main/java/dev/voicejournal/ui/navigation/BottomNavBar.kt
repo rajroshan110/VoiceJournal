@@ -66,9 +66,10 @@ import androidx.compose.ui.util.lerp
 import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.currentBackStackEntryAsState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
 import dev.voicejournal.domain.model.LocalNavigationBarConfig
 import dev.voicejournal.domain.model.NavigationBarConfig
 import dev.voicejournal.ui.designsystem.motion.NavigationMotion
@@ -427,13 +428,13 @@ fun BottomNavBar(
                         glassAlpha <= 0.85f -> 22.dp
                         else -> 22.dp * ((1f - glassAlpha) / 0.15f).coerceIn(0f, 1f)
                     }
-                    Modifier.hazeEffect(
-                        state = hazeState!!,
-                        style = HazeStyle(
-                            backgroundColor = glassTintBase.copy(alpha = glassAlpha),
-                            tint = HazeTint(glassTintBase.copy(alpha = glassAlpha)),
-                            blurRadius = effectiveBlur
-                        )
+                    Modifier.hazeBlur(
+                        input = HazeInput.Sources(state = hazeState!!),
+                        style = HazeBlurStyle {
+                            backgroundColor(glassTintBase.copy(alpha = glassAlpha))
+                            colorEffects(listOf(HazeColorEffect.tint(glassTintBase.copy(alpha = glassAlpha))))
+                            blurRadius(effectiveBlur)
+                        }
                     )
                 }
                 else -> {

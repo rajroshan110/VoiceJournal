@@ -175,7 +175,7 @@ fun MergeItemDialog(
                             shape = RoundedCornerShape(Radius.RadiusMd),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
                         )
 
                         AppExposedDropdownMenu(

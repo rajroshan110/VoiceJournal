@@ -78,6 +78,30 @@ object FormattingEngine {
         return document.copy(spans = resultSpans.sortedBy { it.start })
     }
 
+    /**
+     * Removes inline formatting spans (Bold, Italic, Underline, Strikethrough, Code, Highlight)
+     * intersecting [start, end), while preserving Links, block styles, and alignments.
+     */
+    fun clearInlineFormatting(document: RichTextDocument, start: Int, end: Int): RichTextDocument {
+        val s = minOf(start, end).coerceIn(0, document.length)
+        val e = maxOf(start, end).coerceIn(0, document.length)
+        if (s >= e) return document
+
+        val inlineTypes = listOf(
+            SpanType.Bold,
+            SpanType.Italic,
+            SpanType.Underline,
+            SpanType.Strikethrough,
+            SpanType.Code,
+            SpanType.Highlight()
+        )
+        var current = document
+        for (type in inlineTypes) {
+            current = removeSpan(current, type, s, e)
+        }
+        return current
+    }
+
     fun isSpanActive(document: RichTextDocument, spanType: SpanType, start: Int, end: Int): Boolean {
         if (start >= end) {
             // Point check (cursor position) aligned with RichTextState.updateActiveStylesForCursor
@@ -167,6 +191,8 @@ object FormattingEngine {
                 val matchesType = if (it.type is ParagraphType.Heading && paragraphType is ParagraphType.Heading) {
                     it.type.level == paragraphType.level
                 } else if (it.type is ParagraphType.NumberedList && paragraphType is ParagraphType.NumberedList) {
+                    true
+                } else if (it.type is ParagraphType.Checklist && paragraphType is ParagraphType.Checklist) {
                     true
                 } else {
                     it.type == paragraphType
@@ -417,6 +443,19 @@ object FormattingEngine {
                                 adjustedParagraphs.add(ParagraphRange(ParagraphType.NumberedList(), para.start, changePos))
                             }
                             adjustedParagraphs.add(ParagraphRange(ParagraphType.NumberedList(), changePos + 1, para.end + delta))
+                        }
+                    }
+                    is ParagraphType.Checklist -> {
+                        if (isLineBlank || (para.start == changePos && para.end == changePos)) {
+                            // Exit checklist on empty item -> line becomes normal paragraph
+                        } else if (changePos == para.start) {
+                            // Enter at start of non-empty checklist item: insert unchecked line above, keep state below
+                            adjustedParagraphs.add(ParagraphRange(ParagraphType.Checklist(checked = false), para.start, changePos))
+                            adjustedParagraphs.add(ParagraphRange(para.type, changePos + 1, para.end + delta))
+                        } else {
+                            // Continue checklist: preserve checked state on current item, new line starts unchecked
+                            adjustedParagraphs.add(ParagraphRange(para.type, para.start, changePos))
+                            adjustedParagraphs.add(ParagraphRange(ParagraphType.Checklist(checked = false), changePos + 1, para.end + delta))
                         }
                     }
                     is ParagraphType.Quote -> {

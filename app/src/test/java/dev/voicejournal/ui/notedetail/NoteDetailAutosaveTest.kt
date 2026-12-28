@@ -327,4 +327,12 @@ class NoteDetailAutosaveTest {
 
         assertEquals("Fresh note body", vm.uiState.value.userText)
     }
+
+    @Test
+    fun `journalEntry isEmpty checks plainUserText instead of raw HTML`() {
+        assertTrue(JournalEntry(userText = "<b>   </b>").isEmpty)
+        assertTrue(JournalEntry(userText = "<ul><li></li></ul>").isEmpty)
+        assertTrue(JournalEntry(userText = "").isEmpty)
+        assertFalse(JournalEntry(userText = "<b>Hi</b>").isEmpty)
+    }
 }

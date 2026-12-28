@@ -364,4 +364,31 @@ class RichTextHtmlSerializerTest {
         assertEquals("\nAfter", leadingRestored.text)
         assertEquals(listOf(ParagraphRange(ParagraphType.BulletList, 0, 0)), leadingRestored.paragraphs)
     }
+
+    @Test
+    fun `checklist roundtrips checked states, stays separate from bullets, and preserves blank items`() {
+        val doc = RichTextDocument(
+            text = "Todo 1\nDone 2\n\nBullet",
+            paragraphs = listOf(
+                ParagraphRange(ParagraphType.Checklist(checked = false), 0, 6),
+                ParagraphRange(ParagraphType.Checklist(checked = true), 7, 13),
+                ParagraphRange(ParagraphType.Checklist(checked = false), 14, 14),
+                ParagraphRange(ParagraphType.BulletList, 15, 21)
+            )
+        ).normalize()
+
+        val html = RichTextHtmlSerializer.toHtml(doc)
+        assertEquals(
+            "<ul data-type=\"checklist\"><li data-checked=\"false\">Todo 1</li>\n<li data-checked=\"true\">Done 2</li>\n<li data-checked=\"false\"></li></ul>\n<ul><li>Bullet</li></ul>",
+            html
+        )
+
+        val restored = RichTextHtmlSerializer.fromHtml(html)
+        assertEquals(doc.text, restored.text)
+        assertEquals(4, restored.paragraphs.size)
+        assertEquals(ParagraphRange(ParagraphType.Checklist(checked = false), 0, 6), restored.paragraphs[0])
+        assertEquals(ParagraphRange(ParagraphType.Checklist(checked = true), 7, 13), restored.paragraphs[1])
+        assertEquals(ParagraphRange(ParagraphType.Checklist(checked = false), 14, 14), restored.paragraphs[2])
+        assertEquals(ParagraphRange(ParagraphType.BulletList, 15, 21), restored.paragraphs[3])
+    }
 }
