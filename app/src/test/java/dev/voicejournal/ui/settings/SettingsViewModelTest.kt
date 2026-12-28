@@ -5,6 +5,9 @@ import dev.voicejournal.transcription.model.SttModelSpec
 import dev.voicejournal.ui.notedetail.NoteDetailUiState
 import dev.voicejournal.ui.settings.model.SettingRegistry
 import dev.voicejournal.ui.settings.model.SettingsSubScreen
+import dev.voicejournal.ui.settings.screens.computeIndicVariantSizeBytes
+import dev.voicejournal.ui.settings.screens.computeInstalledModelsSizeBytes
+import dev.voicejournal.ui.settings.screens.formatModelSize
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -174,5 +177,73 @@ class SettingsViewModelTest {
         assertTrue("Expected nav_bar_tab_swipe_enabled in glide search results", swipeItem != null)
         assertEquals(SettingsSubScreen.GENERAL, swipeItem?.targetSubScreen)
         assertTrue("Expected opensNavigationBarDetail == true for nav_bar_tab_swipe_enabled", swipeItem?.opensNavigationBarDetail == true)
+    }
+
+    @Test
+    fun computeInstalledModelsSizeBytes_countsSharedIndicFilesOnce() {
+        assertEquals(0L, computeInstalledModelsSizeBytes(emptySet(), emptySet()))
+
+        assertEquals(
+            SttModelSpec.PARAKEET_ULTRA.sizeBytes,
+            computeInstalledModelsSizeBytes(setOf(SttModelSpec.PARAKEET_ULTRA), emptySet())
+        )
+
+        val sharedTokens = IndicConformerVariant.TOKENS_FILE_SPEC.expectedSizeBytes
+        val sharedPunct = IndicConformerVariant.PUNCT_FILE_SPECS.sumOf { it.expectedSizeBytes }
+        val expectedTwoIndic = IndicConformerVariant.HI.modelFileSpec.expectedSizeBytes +
+            IndicConformerVariant.TA.modelFileSpec.expectedSizeBytes +
+            sharedTokens +
+            sharedPunct
+
+        assertEquals(
+            expectedTwoIndic,
+            computeInstalledModelsSizeBytes(
+                downloadedModels = setOf(SttModelSpec.INDIC_CONFORMER),
+                downloadedIndicVariants = setOf(IndicConformerVariant.HI, IndicConformerVariant.TA)
+            )
+        )
+
+        assertEquals(
+            SttModelSpec.SENSE_VOICE.sizeBytes + expectedTwoIndic,
+            computeInstalledModelsSizeBytes(
+                downloadedModels = setOf(SttModelSpec.SENSE_VOICE),
+                downloadedIndicVariants = setOf(IndicConformerVariant.HI, IndicConformerVariant.TA)
+            )
+        )
+    }
+
+    @Test
+    fun formatModelSize_formatsMbAndGbCleanly() {
+        assertEquals("~0 MB", formatModelSize(0L))
+        assertEquals("~198 MB", formatModelSize(197_677_836L))
+        assertEquals("~685 MB", formatModelSize(684_624_010L))
+        assertEquals("~999 MB", formatModelSize(999_499_999L))
+        assertEquals("~1.0 GB", formatModelSize(999_500_000L))
+        assertEquals("~1.1 GB", formatModelSize(1_084_624_010L))
+        assertEquals("~1.3 GB", formatModelSize(1_280_000_000L))
+        assertEquals("~2.0 GB", formatModelSize(2_000_000_000L))
+    }
+
+    @Test
+    fun computeIndicVariantSizeBytes_excludesSharedAssetsWhenAlreadyDownloaded() {
+        val hi = IndicConformerVariant.HI
+        val ta = IndicConformerVariant.TA
+
+        // First download includes shared tokens and neural punctuation
+        assertEquals(hi.totalSizeBytes, computeIndicVariantSizeBytes(hi, emptySet()))
+
+        // Second download excludes already-installed shared weights
+        assertEquals(ta.modelFileSpec.expectedSizeBytes, computeIndicVariantSizeBytes(ta, setOf(hi)))
+
+        // Sole installed variant reflects full on-device footprint
+        assertEquals(hi.totalSizeBytes, computeIndicVariantSizeBytes(hi, setOf(hi)))
+
+        // With 2+ installed, each variant reports only its own language weights
+        assertEquals(hi.modelFileSpec.expectedSizeBytes, computeIndicVariantSizeBytes(hi, setOf(hi, ta)))
+        assertEquals(ta.modelFileSpec.expectedSizeBytes, computeIndicVariantSizeBytes(ta, setOf(hi, ta)))
+
+        // Deleting last remaining variant removes shared assets; deleting one of many does not
+        assertEquals(hi.totalSizeBytes, computeIndicVariantSizeBytes(hi, setOf(hi), isDeleteAction = true))
+        assertEquals(hi.modelFileSpec.expectedSizeBytes, computeIndicVariantSizeBytes(hi, setOf(hi, ta), isDeleteAction = true))
     }
 }
