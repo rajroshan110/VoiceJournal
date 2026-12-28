@@ -1,5 +1,6 @@
 package dev.voicejournal.ui.notedetail.editor.engine
 
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -98,6 +99,11 @@ class RichTextState(
     initialDocument: RichTextDocument = RichTextDocument.EMPTY,
     initialSelection: TextRange = TextRange.Zero
 ) {
+    val textFieldState: TextFieldState = TextFieldState(
+        initialText = initialDocument.text,
+        initialSelection = initialSelection
+    )
+
     var document by mutableStateOf(initialDocument)
         private set
 
@@ -181,7 +187,29 @@ class RichTextState(
         return document.alignments.firstOrNull { it.start <= pStart && it.end >= pEnd }?.alignment
     }
 
-    private fun commitMutation(newDocument: RichTextDocument, newSelection: TextRange, clearUndo: Boolean = false) {
+    private fun syncTextFieldStateFromModel(targetText: String, targetSelection: TextRange) {
+        val curText = textFieldState.text.toString()
+        val curSel = textFieldState.selection
+        val maxLen = targetText.length
+        val s = minOf(targetSelection.start, targetSelection.end).coerceIn(0, maxLen)
+        val e = maxOf(targetSelection.start, targetSelection.end).coerceIn(0, maxLen)
+        val directed = if (targetSelection.reversed) TextRange(e, s) else TextRange(s, e)
+        if (curText != targetText || curSel != directed) {
+            textFieldState.edit {
+                if (curText != targetText) {
+                    replace(0, length, targetText)
+                }
+                selection = directed
+            }
+        }
+    }
+
+    private fun commitMutation(
+        newDocument: RichTextDocument,
+        newSelection: TextRange,
+        clearUndo: Boolean = false,
+        syncTextFieldState: Boolean = true
+    ) {
         val normalized = newDocument.normalize()
         document = normalized
         val maxLen = normalized.length
@@ -195,6 +223,9 @@ class RichTextState(
         hasManualPendingStyles = false
         syncHistoryFlags()
         updateActiveStylesForCursor(selection)
+        if (syncTextFieldState) {
+            syncTextFieldStateFromModel(normalized.text, selection)
+        }
     }
 
     fun getLinkAtCursor(): SpanRange? {
@@ -241,12 +272,46 @@ class RichTextState(
         selection = if (newSelection.reversed) TextRange(e, s) else TextRange(s, e)
         hasManualPendingStyles = false
         updateActiveStylesForCursor(selection)
+        syncTextFieldStateFromModel(document.text, selection)
+    }
+
+    /**
+     * Synchronizes edits initiated directly inside Compose's [TextFieldState] (typing, IME,
+     * native double-tap/triple-tap/long-press selection, cut/paste) without calling back
+     * into `textFieldState.edit`, preserving active IME composition and native selection handles.
+     */
+    fun syncFromTextFieldState(newText: String, newSelection: TextRange, newComposition: TextRange?) {
+        val maxLen = newText.length
+        val s = minOf(newSelection.start, newSelection.end).coerceIn(0, maxLen)
+        val e = maxOf(newSelection.start, newSelection.end).coerceIn(0, maxLen)
+        val normalizedNewSelection = if (newSelection.reversed) TextRange(e, s) else TextRange(s, e)
+        if (newText == document.text && normalizedNewSelection == selection && newComposition == composition) {
+            return
+        }
+        applyTextFieldChange(
+            newText = newText,
+            newSelection = normalizedNewSelection,
+            newComposition = newComposition,
+            syncTextFieldState = false
+        )
     }
 
     fun onTextFieldValueChange(newValue: TextFieldValue) {
+        applyTextFieldChange(
+            newText = newValue.text,
+            newSelection = newValue.selection,
+            newComposition = newValue.composition,
+            syncTextFieldState = true
+        )
+    }
+
+    private fun applyTextFieldChange(
+        newText: String,
+        newSelection: TextRange,
+        newComposition: TextRange?,
+        syncTextFieldState: Boolean
+    ) {
         val oldText = document.text
-        val newText = newValue.text
-        val newSelection = newValue.selection
 
         if (oldText == newText) {
             // Selection, cursor position, or composition change
@@ -256,12 +321,15 @@ class RichTextState(
             val normalizedNewSelection = if (newSelection.reversed) TextRange(e, s) else TextRange(s, e)
             val selectionChanged = normalizedNewSelection != selection
             selection = normalizedNewSelection
-            composition = newValue.composition
+            composition = newComposition
             // Only resync active cursor styles when selection actually changed (or no manual
             // cursor toggle is active) so IME composition/focus pulses don't revert toolbar toggles.
             if (selectionChanged || !hasManualPendingStyles) {
                 hasManualPendingStyles = false
                 updateActiveStylesForCursor(selection)
+            }
+            if (syncTextFieldState) {
+                syncTextFieldStateFromModel(document.text, selection)
             }
             return
         }
@@ -294,8 +362,8 @@ class RichTextState(
             activeStyles = if (charsInserted > 0) pendingActiveStyles else emptySet()
         )
 
-        composition = newValue.composition
-        commitMutation(updatedDoc, newSelection)
+        composition = newComposition
+        commitMutation(updatedDoc, newSelection, syncTextFieldState = syncTextFieldState)
     }
 
     fun insertLink(displayText: String, url: String): Boolean {

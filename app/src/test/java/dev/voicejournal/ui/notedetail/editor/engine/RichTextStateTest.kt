@@ -509,4 +509,24 @@ class RichTextStateTest {
         state.updateSelection(TextRange(6, 10))
         assertEquals(0xFF81D4FAL, state.getActiveHighlightColor())
     }
+
+    @Test
+    fun `syncFromTextFieldState syncs edits and selection without losing undo history`() {
+        val state = RichTextState()
+        state.syncFromTextFieldState("Hello", TextRange(5), null)
+        assertEquals("Hello", state.document.text)
+        assertEquals(TextRange(5), state.selection)
+        assertTrue(state.canUndo)
+
+        // Native double-tap word selection update
+        state.syncFromTextFieldState("Hello", TextRange(0, 5), null)
+        assertEquals(TextRange(0, 5), state.selection)
+        assertEquals("Hello", state.document.text)
+
+        // Undo syncs back into textFieldState cleanly
+        state.undo()
+        assertEquals("", state.document.text)
+        assertEquals("", state.textFieldState.text.toString())
+        assertEquals(TextRange.Zero, state.textFieldState.selection)
+    }
 }
