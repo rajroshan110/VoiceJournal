@@ -315,7 +315,10 @@ jobs:
           if [[ ! -x "$SDKMANAGER" ]]; then
             SDKMANAGER="$(command -v sdkmanager)"
           fi
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-37.1" "build-tools;37.0.0"
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null
+          set -o pipefail
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-37.1" "build-tools;37.0.0"
 
       - name: Prepare release signing
         shell: bash
