@@ -1,6 +1,7 @@
 package dev.voicejournal.ui.designsystem.components.dialogs
 
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
@@ -59,6 +60,7 @@ fun AppModalBottomSheet(
     dragHandle: (@Composable () -> Unit)? = {
         BottomSheetDefaults.DragHandle(color = AppTheme.colors.divider)
     },
+    contentWindowInsets: @Composable () -> WindowInsets = { BottomSheetDefaults.modalWindowInsets },
     content: @Composable ColumnScope.() -> Unit
 ) {
     ModalBottomSheet(
@@ -72,6 +74,7 @@ fun AppModalBottomSheet(
         containerColor = containerColor,
         contentColor = contentColor,
         dragHandle = dragHandle,
+        contentWindowInsets = contentWindowInsets,
         content = content
     )
 }

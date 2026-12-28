@@ -41,7 +41,9 @@ class NoteShareFormatterTest {
         assertTrue(formatted.contains("Created: Dec 8, 2026 • 9:30 AM"))
         assertTrue(formatted.contains("Last Modified: Dec 8, 2026 • 10:15 AM"))
         assertTrue(formatted.contains("Mood: 😊"))
-        assertTrue(formatted.contains("[Work] #standup @Alex"))
+        assertTrue(formatted.contains("Folders: Work"))
+        assertTrue(formatted.contains("Topics: standup"))
+        assertTrue(formatted.contains("People: Alex"))
         assertTrue(formatted.contains("Action items: follow up with team."))
         assertTrue(formatted.contains("Track 1 Transcription (03:00 Audio • EN):\nFirst recording transcript."))
         assertTrue(formatted.contains("Track 2 Transcription (01:05 Audio):\nSecond recording transcript."))
@@ -68,7 +70,7 @@ class NoteShareFormatterTest {
 
         assertFalse(formatted.contains("Private Note"))
         assertFalse(formatted.contains("Dec 8, 2026"))
-        assertFalse(formatted.contains("#journal"))
+        assertFalse(formatted.contains("Topics: journal"))
         assertFalse(formatted.contains("Body text here"))
         assertEquals("Track 1 Transcription:\nOnly transcript", formatted)
     }

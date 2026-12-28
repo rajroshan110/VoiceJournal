@@ -1,5 +1,7 @@
 package dev.voicejournal.ui.navigation
 
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -16,10 +18,12 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,6 +48,7 @@ import dev.voicejournal.ui.journal.JournalScreen
 import dev.voicejournal.ui.journal.JournalViewModel
 import dev.voicejournal.ui.journal.components.JournalDrawerContent
 import dev.voicejournal.ui.journal.components.MicFab
+import dev.voicejournal.ui.util.findActivity
 import kotlinx.coroutines.launch
 
 @Composable
@@ -120,8 +125,47 @@ fun MainTabsScreen(
         bottomNavScrollState.resetVisible()
     }
 
-    BackHandler(enabled = drawerState.isOpen) {
-        scope.launch { drawerState.close() }
+    val exitToastRef = remember { mutableStateOf<Toast?>(null) }
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(pagerState.currentPage, drawerState.isOpen) {
+        lastBackPressMs = 0L
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { exitToastRef.value?.cancel() }
+    }
+
+    BackHandler(enabled = true) {
+        when {
+            drawerState.isOpen -> {
+                scope.launch { drawerState.close() }
+            }
+            pagerState.currentPage != 0 -> {
+                scope.launch {
+                    if (isReducedMotion) {
+                        pagerState.scrollToPage(0)
+                    } else {
+                        pagerState.animateScrollToPage(0)
+                    }
+                }
+            }
+            else -> {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastBackPressMs <= 2000L) {
+                    exitToastRef.value?.cancel()
+                    context.findActivity()?.finish()
+                } else {
+                    lastBackPressMs = now
+                    exitToastRef.value?.cancel()
+                    exitToastRef.value = Toast.makeText(
+                        context,
+                        "Press back again to exit",
+                        Toast.LENGTH_SHORT
+                    ).also { it.show() }
+                }
+            }
+        }
     }
 
     var isRightwardDragOnFirstPage by remember { mutableStateOf(false) }

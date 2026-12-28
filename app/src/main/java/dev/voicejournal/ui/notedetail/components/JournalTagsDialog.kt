@@ -1,47 +1,246 @@
 package dev.voicejournal.ui.notedetail.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import kotlinx.coroutines.delay
 import dev.voicejournal.domain.model.Tag
 import dev.voicejournal.domain.model.TagType
-import dev.voicejournal.ui.components.TagChip
-import dev.voicejournal.ui.designsystem.components.buttons.AppCompactPillButton
+import dev.voicejournal.ui.components.getFolderIcon
+import dev.voicejournal.ui.components.getTagIcon
+import dev.voicejournal.ui.designsystem.components.buttons.AppPrimaryButton
+import dev.voicejournal.ui.designsystem.components.dialogs.AppModalBottomSheet
 import dev.voicejournal.ui.designsystem.theme.AppTheme
+import dev.voicejournal.ui.designsystem.tokens.Border
+import dev.voicejournal.ui.designsystem.tokens.ComponentDimens
 import dev.voicejournal.ui.designsystem.tokens.IconSize
 import dev.voicejournal.ui.designsystem.tokens.Radius
 import dev.voicejournal.ui.designsystem.tokens.Spacing
+import dev.voicejournal.ui.designsystem.tokens.physicalMinTouchTarget
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+internal data class CategorizedTagMatches(
+    val attached: List<Tag>,
+    val available: List<Tag>,
+    val exactMatchAvailable: Tag?
+)
+
+internal object JournalTagRules {
+    const val MAX_TAG_LENGTH = 48
+
+    fun normalize(raw: String): String = Tag.sanitizeName(raw)
+
+    fun isSameTag(a: Tag, name: String, type: TagType): Boolean =
+        a.type == type && normalize(a.name).equals(normalize(name), ignoreCase = true)
+
+    fun isDuplicate(existing: List<Tag>, rawName: String, activeCategory: TagType): Boolean {
+        val clean = normalize(rawName)
+        if (clean.isEmpty()) return false
+        return existing.any { isSameTag(it, clean, activeCategory) }
+    }
+
+    fun removeTag(existing: List<Tag>, target: Tag): List<Tag> =
+        existing.filterNot { isSameTag(it, target.name, target.type) }
+
+    fun countForCategory(tags: List<Tag>, type: TagType): Int =
+        tags.filter { it.type == type && normalize(it.name).isNotEmpty() }
+            .distinctBy { normalize(it.name).lowercase() }
+            .size
+
+    fun visibleAssignedCount(
+        tags: List<Tag>,
+        isTopicsEnabled: Boolean,
+        isPeopleEnabled: Boolean,
+        isFolderEnabled: Boolean
+    ): Int {
+        var total = 0
+        if (isTopicsEnabled) total += countForCategory(tags, TagType.TOPIC)
+        if (isPeopleEnabled) total += countForCategory(tags, TagType.PERSON)
+        if (isFolderEnabled) total += countForCategory(tags, TagType.FOLDER)
+        return total
+    }
+
+    fun filterCategoryTags(
+        allAvailableTags: List<Tag>,
+        assignedTags: List<Tag>,
+        queryRaw: String,
+        activeCategory: TagType,
+        isTopicsEnabled: Boolean,
+        isPeopleEnabled: Boolean,
+        isFolderEnabled: Boolean
+    ): CategorizedTagMatches {
+        val isCategoryEnabled = when (activeCategory) {
+            TagType.TOPIC -> isTopicsEnabled
+            TagType.PERSON -> isPeopleEnabled
+            TagType.FOLDER -> isFolderEnabled
+            TagType.MOOD -> false
+        }
+        if (!isCategoryEnabled) {
+            return CategorizedTagMatches(
+                attached = emptyList(),
+                available = emptyList(),
+                exactMatchAvailable = null
+            )
+        }
+
+        val query = normalize(queryRaw)
+        val matchesQuery: (Tag) -> Boolean = { tag ->
+            val clean = normalize(tag.name)
+            clean.isNotEmpty() && (query.isEmpty() || clean.contains(query, ignoreCase = true))
+        }
+        val rankComparator = compareByDescending<Tag> {
+            query.isNotEmpty() && normalize(it.name).startsWith(query, ignoreCase = true)
+        }.thenBy { normalize(it.name).lowercase() }
+
+        val attached = assignedTags
+            .asSequence()
+            .filter { it.type == activeCategory }
+            .filter(matchesQuery)
+            .distinctBy { normalize(it.name).lowercase() }
+            .sortedWith(rankComparator)
+            .toList()
+
+        val available = allAvailableTags
+            .asSequence()
+            .filter { it.type == activeCategory }
+            .filter { tag ->
+                val clean = normalize(tag.name)
+                clean.isNotEmpty() &&
+                    matchesQuery(tag) &&
+                    assignedTags.none { isSameTag(it, clean, activeCategory) }
+            }
+            .distinctBy { normalize(it.name).lowercase() }
+            .sortedWith(rankComparator)
+            .toList()
+
+        val exactMatchAvailable = if (query.isEmpty()) {
+            null
+        } else {
+            available.firstOrNull { normalize(it.name).equals(query, ignoreCase = true) }
+        }
+
+        return CategorizedTagMatches(
+            attached = attached,
+            available = available,
+            exactMatchAvailable = exactMatchAvailable
+        )
+    }
+}
+
+private data class TagCategoryTab(
+    val type: TagType,
+    val label: String,
+    val pluralLower: String,
+    val singularLower: String,
+    val placeholder: String
+)
+
+private val AllCategoryTabs = listOf(
+    TagCategoryTab(
+        type = TagType.TOPIC,
+        label = "Topics",
+        pluralLower = "topics",
+        singularLower = "topic",
+        placeholder = "Search or add topic..."
+    ),
+    TagCategoryTab(
+        type = TagType.PERSON,
+        label = "People",
+        pluralLower = "people",
+        singularLower = "person",
+        placeholder = "Search or add person..."
+    ),
+    TagCategoryTab(
+        type = TagType.FOLDER,
+        label = "Folders",
+        pluralLower = "folders",
+        singularLower = "folder",
+        placeholder = "Search or add folder..."
+    )
+)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun JournalTagsDialog(
     tags: List<Tag>,
@@ -53,359 +252,654 @@ fun JournalTagsDialog(
     onTagsChanged: (List<Tag>) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val defaultCategory = remember(isTopicsEnabled, isPeopleEnabled, isFolderEnabled) {
-        when {
-            isTopicsEnabled -> TagType.TOPIC
-            isPeopleEnabled -> TagType.PERSON
-            isFolderEnabled -> TagType.FOLDER
-            else -> TagType.TOPIC
-        }
-    }
-    var activeCategory by rememberSaveable(isTopicsEnabled, isPeopleEnabled, isFolderEnabled) {
-        mutableStateOf(defaultCategory)
-    }
-    
-    var tagInput by rememberSaveable(stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(TextFieldValue("", selection = TextRange(0)))
-    }
-    
-    var hadFocus by rememberSaveable { mutableStateOf(false) }
-    val focusRequester = remember { FocusRequester() }
-    val keyboardController = LocalSoftwareKeyboardController.current
-    var hasRestoredFocus by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        if (hadFocus && !hasRestoredFocus) {
-            hasRestoredFocus = true
-            delay(200L)
-            try {
-                focusRequester.requestFocus()
-                keyboardController?.show()
-            } catch (_: Exception) {}
-        }
-    }
-    
     val colors = AppTheme.colors
-
-    // Compute suggestion list matching current user input
-    val suggestions by remember(tagInput.text, allAvailableTags, tags, activeCategory, isFolderEnabled, isTopicsEnabled, isPeopleEnabled) {
-        derivedStateOf {
-            val query = tagInput.text.trim().removePrefix("#").removePrefix("@")
-
-            allAvailableTags.filter { tag ->
-                if (!isTopicsEnabled && tag.type == TagType.TOPIC) return@filter false
-                if (!isPeopleEnabled && tag.type == TagType.PERSON) return@filter false
-                if (!isFolderEnabled && tag.type == TagType.FOLDER) return@filter false
-
-                val isCategoryMatch = tag.type == activeCategory
-                val isQueryMatch = query.isEmpty() || tag.name.contains(query, ignoreCase = true)
-                val isNotAlreadyAdded = tags.none { it.name.equals(tag.name, ignoreCase = true) }
-                isCategoryMatch && isQueryMatch && isNotAlreadyAdded
-            }.take(10)
-        }
+    val windowInfo = AppTheme.windowInfo
+    val isCompactLandscape = windowInfo.isCompactLandscape
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    val stableListHeight = if (isCompactLandscape) {
+        (windowInfo.normalizedHeightDp * 0.30f).dp.coerceIn(96.dp, 150.dp)
+    } else {
+        (windowInfo.normalizedHeightDp * 0.34f).dp.coerceIn(160.dp, 280.dp)
     }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusRequester = remember { FocusRequester() }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    var snackbarJob by remember { mutableStateOf<Job?>(null) }
 
-    val handleAddTag = {
-        val cleanName = tagInput.text.trim().removePrefix("#").removePrefix("@")
-        if (cleanName.isNotEmpty()) {
-            if (tags.none { it.name.equals(cleanName, ignoreCase = true) }) {
-                onTagsChanged(tags + Tag(name = cleanName, type = activeCategory))
+    val latestTags by rememberUpdatedState(tags)
+    val latestOnTagsChanged by rememberUpdatedState(onTagsChanged)
+
+    val enabledTabs = remember(isTopicsEnabled, isPeopleEnabled, isFolderEnabled) {
+        AllCategoryTabs.filter { tab ->
+            when (tab.type) {
+                TagType.TOPIC -> isTopicsEnabled
+                TagType.PERSON -> isPeopleEnabled
+                TagType.FOLDER -> isFolderEnabled
+                TagType.MOOD -> false
             }
-            tagInput = TextFieldValue("", selection = TextRange(0))
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    var activeCategoryName by rememberSaveable {
+        mutableStateOf(enabledTabs.firstOrNull()?.type?.name ?: TagType.TOPIC.name)
+    }
+    val activeTab = remember(activeCategoryName, enabledTabs) {
+        enabledTabs.firstOrNull { it.type.name == activeCategoryName } ?: enabledTabs.firstOrNull()
+    }
+    LaunchedEffect(activeTab?.type?.name) {
+        activeTab?.type?.name?.let { activeCategoryName = it }
+    }
+
+    var tagInput by rememberSaveable { mutableStateOf("") }
+
+    val cleanInput = remember(tagInput) { JournalTagRules.normalize(tagInput) }
+    val isInputAllowed = activeTab != null
+    val activeCategory = activeTab?.type ?: TagType.TOPIC
+
+    val isDuplicateInput = remember(tags, cleanInput, activeCategory, isInputAllowed) {
+        isInputAllowed && JournalTagRules.isDuplicate(tags, cleanInput, activeCategory)
+    }
+
+    val categoryMatches = remember(
+        allAvailableTags,
+        tags,
+        tagInput,
+        activeCategory,
+        isTopicsEnabled,
+        isPeopleEnabled,
+        isFolderEnabled
     ) {
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = colors.background,
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = "Manage Tags",
-                            color = colors.textPrimary,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "Close", tint = colors.textPrimary)
-                        }
-                    },
-                    actions = {},
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background)
+        JournalTagRules.filterCategoryTags(
+            allAvailableTags = allAvailableTags,
+            assignedTags = tags,
+            queryRaw = tagInput,
+            activeCategory = activeCategory,
+            isTopicsEnabled = isTopicsEnabled,
+            isPeopleEnabled = isPeopleEnabled,
+            isFolderEnabled = isFolderEnabled
+        )
+    }
+
+    val totalAttached = remember(tags, isTopicsEnabled, isPeopleEnabled, isFolderEnabled) {
+        JournalTagRules.visibleAssignedCount(
+            tags = tags,
+            isTopicsEnabled = isTopicsEnabled,
+            isPeopleEnabled = isPeopleEnabled,
+            isFolderEnabled = isFolderEnabled
+        )
+    }
+
+    val canAdd = isInputAllowed && cleanInput.isNotEmpty() && !isDuplicateInput
+
+    val addOrCreateCurrentInput: () -> Unit = {
+        if (isInputAllowed && cleanInput.isNotEmpty() && !isDuplicateInput) {
+            val tagToAdd = categoryMatches.exactMatchAvailable
+                ?: Tag(name = cleanInput, type = activeCategory)
+            latestOnTagsChanged(latestTags + tagToAdd)
+            tagInput = ""
+            focusRequester.requestFocus()
+        }
+    }
+
+    val removeTagWithUndo: (Tag) -> Unit = { tag ->
+        val cleanName = JournalTagRules.normalize(tag.name)
+        latestOnTagsChanged(JournalTagRules.removeTag(latestTags, tag))
+        snackbarJob?.cancel()
+        snackbarJob = scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = "Removed \"$cleanName\"",
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                val current = latestTags
+                if (!JournalTagRules.isDuplicate(current, tag.name, tag.type)) {
+                    latestOnTagsChanged(current + tag)
+                }
+            }
+        }
+    }
+
+    val handleDismiss = {
+        keyboardController?.hide()
+        onDismiss()
+    }
+
+    AppModalBottomSheet(
+        onDismissRequest = handleDismiss,
+        containerColor = colors.secondaryBackground,
+        contentWindowInsets = { WindowInsets.statusBars.only(WindowInsetsSides.Top) },
+        dragHandle = {
+            if (isCompactLandscape) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = Spacing.SpaceXs, bottom = Spacing.SpaceX2s)
+                        .size(width = 32.dp, height = 4.dp)
+                        .background(colors.divider, RoundedCornerShape(Radius.RadiusPill))
                 )
-            },
-            bottomBar = {
-                Column(
+            } else {
+                BottomSheetDefaults.DragHandle(color = colors.divider)
+            }
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(
+                    WindowInsets.navigationBars
+                        .union(WindowInsets.ime)
+                        .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                )
+                .padding(horizontal = Spacing.SpaceLg)
+                .padding(bottom = if (isCompactLandscape) Spacing.SpaceXs else Spacing.SpaceMd)
+        ) {
+            if (enabledTabs.isEmpty() || activeTab == null) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(colors.background)
-                        .imePadding()
-                        .navigationBarsPadding()
-                        .padding(horizontal = Spacing.SpaceLg, vertical = Spacing.SpaceXs)
+                        .padding(bottom = if (isCompactLandscape) Spacing.SpaceXs else Spacing.SpaceMd),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Static Suggestion Bar (above footer add bar)
-                    if (suggestions.isNotEmpty()) {
+                    Text(
+                        text = "Manage Tags",
+                        style = if (isCompactLandscape) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    TextButton(
+                        onClick = handleDismiss,
+                        modifier = Modifier.physicalMinTouchTarget()
+                    ) {
                         Text(
-                            text = "Suggestions",
-                            color = colors.textSecondary,
-                            style = MaterialTheme.typography.labelMedium,
+                            text = "Done",
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(bottom = Spacing.SpaceX2s, start = Spacing.SpaceX2s)
+                            color = colors.primary
                         )
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = Spacing.SpaceMd)
-                        ) {
-                            items(suggestions) { suggestionTag ->
-                                TagChip(
-                                    tag = suggestionTag,
-                                    onClick = {
-                                        if (tags.none { it.name.equals(suggestionTag.name, ignoreCase = true) }) {
-                                            onTagsChanged(tags + suggestionTag)
-                                        }
-                                        tagInput = TextFieldValue("", selection = TextRange(0))
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    // Add Tags Input Card (Footer anchored)
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = colors.surface),
-                        shape = RoundedCornerShape(Radius.RadiusLg),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = Spacing.SpaceMd, vertical = Spacing.SpaceX2s),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val isInputAllowed = isTopicsEnabled || isPeopleEnabled || isFolderEnabled
-
-                            OutlinedTextField(
-                                value = tagInput,
-                                onValueChange = { newValue ->
-                                    tagInput = newValue
-                                },
-                                enabled = isInputAllowed,
-                                placeholder = {
-                                    Text(
-                                        when {
-                                            !isInputAllowed -> "Tag categories disabled in settings"
-                                            isTopicsEnabled && activeCategory == TagType.TOPIC -> "Add topic name..."
-                                            isPeopleEnabled && activeCategory == TagType.PERSON -> "Add person name..."
-                                            isFolderEnabled && activeCategory == TagType.FOLDER -> "Add folder name..."
-                                            else -> "Add tag..."
-                                        },
-                                        color = colors.textSecondary,
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .focusRequester(focusRequester)
-                                    .onFocusChanged { focusState ->
-                                        if (focusState.isFocused) {
-                                            hadFocus = true
-                                            hasRestoredFocus = true
-                                        } else if (hasRestoredFocus) {
-                                            hadFocus = false
-                                        }
-                                    },
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    unfocusedBorderColor = Color.Transparent,
-                                    focusedBorderColor = Color.Transparent,
-                                    unfocusedContainerColor = Color.Transparent,
-                                    focusedContainerColor = Color.Transparent,
-                                    disabledContainerColor = Color.Transparent,
-                                    disabledBorderColor = Color.Transparent,
-                                    unfocusedTextColor = colors.textPrimary,
-                                    focusedTextColor = colors.textPrimary,
-                                    disabledTextColor = colors.textSecondary
-                                ),
-                                singleLine = true
-                            )
-
-                            AppCompactPillButton(
-                                onClick = handleAddTag,
-                                enabled = isInputAllowed,
-                                containerColor = if (isInputAllowed) colors.primary else colors.surfaceVariant,
-                                contentColor = if (isInputAllowed) colors.onPrimary else colors.textSecondary,
-                                contentPadding = PaddingValues(horizontal = Spacing.SpaceMd, vertical = Spacing.SpaceXs)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(IconSize.IconSm)
-                                )
-                                Spacer(modifier = Modifier.width(Spacing.SpaceX2s))
-                                Text(
-                                    text = "Add",
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
                     }
                 }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = Spacing.Space2Xl),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No tag categories are currently enabled.\nEnable them in Settings → Tag Organiser → Choose Tags.",
+                        color = colors.textSecondary,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                return@Column
             }
-        ) { paddingValues ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-                    .verticalScroll(rememberScrollState())
-                    .padding(Spacing.SpaceLg),
-                verticalArrangement = Arrangement.spacedBy(Spacing.SpaceLg)
-            ) {
-                // Category Tabs Selector
-                val categoryList = buildList {
-                    if (isTopicsEnabled) add(TagType.TOPIC to "Topics")
-                    if (isPeopleEnabled) add(TagType.PERSON to "People")
-                    if (isFolderEnabled) add(TagType.FOLDER to "Folders")
-                }
 
-                if (categoryList.isNotEmpty()) {
+            val tabsRowContent: @Composable (Modifier) -> Unit = { tabsModifier ->
+                val trackShape = RoundedCornerShape(Radius.RadiusPill)
+                Surface(
+                    color = colors.surfaceVariant,
+                    shape = trackShape,
+                    border = BorderStroke(Border.WidthThin, colors.divider),
+                    modifier = tabsModifier
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(if (isCompactLandscape) 2.dp else Spacing.SpaceX2s)
+                            .selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)
                     ) {
-                        categoryList.forEach { (type, label) ->
-                            val isSelected = activeCategory == type
-                            val pillShape = RoundedCornerShape(Radius.RadiusPill)
+                        enabledTabs.forEach { tab ->
+                            val isSelected = tab.type == activeTab.type
+                            val count = remember(tags, tab.type) {
+                                JournalTagRules.countForCategory(tags, tab.type)
+                            }
+                            val bgColor by animateColorAsState(
+                                targetValue = if (isSelected) colors.primary else colors.surfaceVariant,
+                                label = "tag_tab_bg"
+                            )
+                            val fgColor by animateColorAsState(
+                                targetValue = if (isSelected) colors.onPrimary else colors.textPrimary,
+                                label = "tag_tab_fg"
+                            )
+                            val tabLabel = if (count > 0) "${tab.label} ($count)" else tab.label
+
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .defaultMinSize(minHeight = 44.dp)
-                                    .clip(pillShape)
-                                    .background(
-                                        color = if (isSelected) colors.primary else colors.surfaceVariant,
-                                        shape = pillShape
-                                    )
-                                    .clickable {
-                                        activeCategory = type
-                                        tagInput = TextFieldValue("", selection = TextRange(0))
+                                    .defaultMinSize(minHeight = if (isCompactLandscape) 36.dp else ComponentDimens.ButtonMinHeight)
+                                    .clip(trackShape)
+                                    .background(bgColor, trackShape)
+                                    .semantics {
+                                        role = Role.Tab
+                                        selected = isSelected
+                                        contentDescription = if (count > 0) {
+                                            "${tab.label}, $count attached"
+                                        } else {
+                                            tab.label
+                                        }
                                     }
-                                    .padding(horizontal = Spacing.SpaceXs, vertical = Spacing.SpaceXs),
+                                    .clickable { activeCategoryName = tab.type.name }
+                                    .padding(horizontal = Spacing.SpaceXs),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = label,
-                                    color = if (isSelected) colors.onPrimary else colors.textPrimary,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)
+                                ) {
+                                    val icon = when (tab.type) {
+                                        TagType.TOPIC -> getTagIcon(fgColor)
+                                        TagType.PERSON -> Icons.Default.Person
+                                        TagType.FOLDER -> getFolderIcon(fgColor)
+                                        TagType.MOOD -> getTagIcon(fgColor)
+                                    }
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = fgColor,
+                                        modifier = Modifier.size(IconSize.IconXs)
+                                    )
+                                    Text(
+                                        text = tabLabel,
+                                        color = fgColor,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isCompactLandscape) {
+                // Single compact header row combining title, tabs, and Done button
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = Spacing.SpaceXs),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceMd)
+                ) {
+                    Text(
+                        text = if (totalAttached > 0) "Tags ($totalAttached)" else "Tags",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    tabsRowContent(Modifier.weight(1f))
+                    TextButton(
+                        onClick = handleDismiss,
+                        modifier = Modifier.physicalMinTouchTarget()
+                    ) {
+                        Text(
+                            text = "Done",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.primary
+                        )
+                    }
+                }
+            } else {
+                // Portrait Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = Spacing.SpaceMd),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Manage Tags",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (totalAttached == 0) {
+                                "Tap a chip to attach, or type to create"
+                            } else {
+                                "$totalAttached attached to this note"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TextButton(
+                        onClick = handleDismiss,
+                        modifier = Modifier.physicalMinTouchTarget()
+                    ) {
+                        Text(
+                            text = "Done",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.primary
+                        )
+                    }
+                }
+
+                // Segmented Category Tabs
+                tabsRowContent(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = Spacing.SpaceMd)
+                )
+            }
+
+            // Search / Create Input Bar (anchored near top so IME never hides it)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)
+            ) {
+                OutlinedTextField(
+                    value = tagInput,
+                    onValueChange = { incoming ->
+                        tagInput = incoming.take(JournalTagRules.MAX_TAG_LENGTH)
+                    },
+                    placeholder = {
+                        Text(
+                            text = activeTab.placeholder,
+                            color = colors.textSecondary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(IconSize.IconSm)
+                        )
+                    },
+                    trailingIcon = {
+                        if (tagInput.isNotEmpty()) {
+                            IconButton(
+                                onClick = { tagInput = "" },
+                                modifier = Modifier.physicalMinTouchTarget()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Clear tag input",
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(IconSize.IconSm)
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    isError = isDuplicateInput,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
+                    shape = RoundedCornerShape(Radius.RadiusMd),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.divider,
+                        errorBorderColor = colors.error,
+                        focusedContainerColor = colors.surface,
+                        unfocusedContainerColor = colors.surface,
+                        errorContainerColor = colors.surface,
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary,
+                        cursorColor = colors.primary
+                    ),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Words,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { addOrCreateCurrentInput() }
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(focusRequester)
+                )
+
+                AppPrimaryButton(
+                    onClick = addOrCreateCurrentInput,
+                    enabled = canAdd,
+                    contentPadding = PaddingValues(horizontal = Spacing.SpaceMd, vertical = Spacing.SpaceXs),
+                    modifier = Modifier.defaultMinSize(minHeight = 52.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(IconSize.IconSm)
+                    )
+                    Spacer(modifier = Modifier.width(Spacing.SpaceX2s))
+                    Text(
+                        text = "Add",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            // Inline Duplicate Notice
+            AnimatedVisibility(visible = isDuplicateInput) {
+                Text(
+                    text = "\"$cleanInput\" is already added in ${activeTab.label}.",
+                    color = colors.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = Spacing.SpaceX2s, start = Spacing.SpaceX2s)
+                )
+            }
+
+            // Unsaved empty note hint (preserved from commit 5d556f3)
+            AnimatedVisibility(visible = showEmptyNoteHint && tags.isNotEmpty()) {
+                Text(
+                    text = "Add a title, text, voice recording, or photo so this note saves and appears in Insights.",
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = Spacing.SpaceXs, start = Spacing.SpaceX2s)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(if (isCompactLandscape) Spacing.SpaceXs else Spacing.SpaceMd))
+
+            // Scrollable Toggleable Chip Area (fixed height when keyboard is closed)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (isImeVisible) {
+                            Modifier
+                                .weight(1f, fill = false)
+                                .heightIn(min = if (isCompactLandscape) 64.dp else 96.dp, max = stableListHeight)
+                        } else {
+                            Modifier.height(stableListHeight)
+                        }
+                    )
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(if (isCompactLandscape) Spacing.SpaceXs else Spacing.SpaceMd)
+            ) {
+                // Attached tags section
+                if (categoryMatches.attached.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)) {
+                        Text(
+                            text = if (cleanInput.isEmpty()) "Attached" else "Matching attached",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textSecondary
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs),
+                            verticalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            categoryMatches.attached.forEach { tag ->
+                                val cleanName = JournalTagRules.normalize(tag.name)
+                                SelectableTagPill(
+                                    label = cleanName,
+                                    isSelected = true,
+                                    categoryLabel = activeTab.label,
+                                    onClick = { removeTagWithUndo(tag) }
                                 )
                             }
                         }
                     }
                 }
 
-                // Active Tags List by Category Cards
-                if (showEmptyNoteHint && tags.isNotEmpty()) {
-                    Text(
-                        text = "Add a title, text, voice recording, or photo so this note saves and appears in Insights.",
-                        color = colors.textSecondary,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(horizontal = Spacing.SpaceX2s)
-                    )
+                if (categoryMatches.attached.isNotEmpty() && categoryMatches.available.isNotEmpty()) {
+                    HorizontalDivider(color = colors.divider)
                 }
 
-                if (isTopicsEnabled) {
-                    TagCategoryCard(
-                        title = "Topics",
-                        tags = tags.filter { it.type == TagType.TOPIC },
-                        onRemoveTag = { tag -> onTagsChanged(tags - tag) }
-                    )
+                // Available tags section
+                if (categoryMatches.available.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.SpaceXs)) {
+                        Text(
+                            text = if (cleanInput.isEmpty()) {
+                                "All ${activeTab.pluralLower}"
+                            } else {
+                                "Matching ${activeTab.pluralLower}"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textSecondary
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs),
+                            verticalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            categoryMatches.available.forEach { tag ->
+                                val cleanName = JournalTagRules.normalize(tag.name)
+                                SelectableTagPill(
+                                    label = cleanName,
+                                    isSelected = false,
+                                    categoryLabel = activeTab.label,
+                                    onClick = {
+                                        if (!JournalTagRules.isDuplicate(latestTags, tag.name, tag.type)) {
+                                            latestOnTagsChanged(latestTags + tag)
+                                        }
+                                        if (cleanInput.isNotEmpty()) {
+                                            tagInput = ""
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
 
-                if (isPeopleEnabled) {
-                    TagCategoryCard(
-                        title = "People",
-                        tags = tags.filter { it.type == TagType.PERSON },
-                        onRemoveTag = { tag -> onTagsChanged(tags - tag) }
-                    )
-                }
-
-                if (isFolderEnabled) {
-                    TagCategoryCard(
-                        title = "Folders",
-                        tags = tags.filter { it.type == TagType.FOLDER },
-                        onRemoveTag = { tag -> onTagsChanged(tags - tag) }
-                    )
-                }
-
-                if (!isTopicsEnabled && !isPeopleEnabled && !isFolderEnabled) {
+                // Empty state when no attached & no available chips match
+                if (categoryMatches.attached.isEmpty() && categoryMatches.available.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = Spacing.Space2Xl),
+                            .padding(vertical = Spacing.SpaceXl),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "No tag categories are currently enabled.\nEnable them in Settings → Tag Organiser → Choose Tags.",
+                            text = if (cleanInput.isEmpty()) {
+                                "No ${activeTab.pluralLower} yet. Type above to create your first ${activeTab.singularLower}."
+                            } else if (isDuplicateInput) {
+                                "This ${activeTab.singularLower} is already attached."
+                            } else {
+                                "No matching ${activeTab.pluralLower}."
+                            },
                             color = colors.textSecondary,
-                            textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.bodyMedium
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
+            }
+
+            // Undo SnackbarHost pinned inside the sheet above keyboard/nav bar
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.padding(top = Spacing.SpaceXs)
+            ) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = colors.surface,
+                    contentColor = colors.textPrimary,
+                    actionColor = colors.primary,
+                    shape = RoundedCornerShape(Radius.RadiusMd),
+                    modifier = Modifier.border(
+                        width = Border.WidthThin,
+                        color = colors.divider,
+                        shape = RoundedCornerShape(Radius.RadiusMd)
+                    )
+                )
             }
         }
     }
 }
 
 @Composable
-private fun TagCategoryCard(
-    title: String,
-    tags: List<Tag>,
-    onRemoveTag: (Tag) -> Unit
+private fun SelectableTagPill(
+    label: String,
+    isSelected: Boolean,
+    categoryLabel: String,
+    onClick: () -> Unit
 ) {
     val colors = AppTheme.colors
+    val shape = RoundedCornerShape(Radius.RadiusPill)
+    val bgColor = if (isSelected) colors.primary else colors.surface
+    val fgColor = if (isSelected) colors.onPrimary else colors.textPrimary
+    val borderColor = if (isSelected) colors.primary else colors.divider
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = colors.surface),
-        shape = RoundedCornerShape(Radius.RadiusLg),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(Spacing.SpaceLg)) {
-            Text(
-                text = title,
-                color = colors.textPrimary,
-                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp)
-            )
-            Spacer(modifier = Modifier.height(Spacing.SpaceMd))
-
-            if (tags.isEmpty()) {
-                Text(
-                    text = "No tags in this category yet",
-                    color = colors.textSecondary,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
-                )
-            } else {
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceXs),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.SpaceXs),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    tags.forEach { tag ->
-                        TagChip(tag = tag, onDelete = { onRemoveTag(tag) })
-                    }
+    Box(
+        modifier = Modifier
+            .physicalMinTouchTarget()
+            .semantics {
+                role = Role.Checkbox
+                selected = isSelected
+                contentDescription = if (isSelected) {
+                    "Remove $label from $categoryLabel"
+                } else {
+                    "Add $label to $categoryLabel"
                 }
             }
+            .clip(shape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier
+                .defaultMinSize(minHeight = ComponentDimens.ChipMinHeight)
+                .background(bgColor, shape)
+                .border(Border.WidthThin, borderColor, shape)
+                .padding(horizontal = Spacing.SpaceMd, vertical = Spacing.SpaceX2s),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)
+        ) {
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    tint = fgColor,
+                    modifier = Modifier.size(IconSize.IconXs)
+                )
+            }
+            Text(
+                text = label,
+                color = fgColor,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

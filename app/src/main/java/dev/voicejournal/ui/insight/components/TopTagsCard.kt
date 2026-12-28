@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.voicejournal.domain.model.Tag
 import dev.voicejournal.domain.usecase.TagMetric
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.theme.tabularNumbers
@@ -88,7 +89,7 @@ fun TopTagsCard(
                 verticalArrangement = Arrangement.spacedBy(Spacing.SpaceX2s)
             ) {
                 displayedTags.forEach { tag ->
-                    val plainName = tag.name.removePrefix("#")
+                    val plainName = Tag.sanitizeName(tag.name)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -105,7 +106,7 @@ fun TopTagsCard(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "#$plainName",
+                                    text = plainName,
                                     color = colors.textPrimary,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,

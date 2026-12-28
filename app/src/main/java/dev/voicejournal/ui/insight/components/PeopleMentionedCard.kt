@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import dev.voicejournal.domain.model.Tag
 import dev.voicejournal.domain.usecase.PersonMetric
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.theme.tabularNumbers
@@ -120,7 +121,7 @@ fun PeopleMentionedCard(
                         Spacer(modifier = Modifier.height(6.dp))
 
                         Text(
-                            text = "@${person.name}",
+                            text = Tag.sanitizeName(person.name),
                             color = colors.textPrimary,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,

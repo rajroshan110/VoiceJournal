@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import dev.voicejournal.domain.model.Tag
 import dev.voicejournal.ui.designsystem.theme.AppTheme
 import dev.voicejournal.ui.designsystem.theme.tabularNumbers
 import dev.voicejournal.ui.designsystem.tokens.Border
@@ -61,7 +62,7 @@ fun FilterBar(
         if (isTopicsEnabled) {
             item(key = "topics") {
                 val label = when {
-                    selectedTagsCount == 1 && selectedTags.isNotEmpty() -> "#${selectedTags.first()}"
+                    selectedTagsCount == 1 && selectedTags.isNotEmpty() -> Tag.sanitizeName(selectedTags.first())
                     selectedTagsCount > 0 -> "Topics · $selectedTagsCount"
                     else -> "Topics"
                 }
@@ -77,7 +78,7 @@ fun FilterBar(
         if (isPeopleEnabled) {
             item(key = "people") {
                 val label = when {
-                    selectedPeopleCount == 1 && selectedPeople.isNotEmpty() -> "@${selectedPeople.first()}"
+                    selectedPeopleCount == 1 && selectedPeople.isNotEmpty() -> Tag.sanitizeName(selectedPeople.first())
                     selectedPeopleCount > 0 -> "People · $selectedPeopleCount"
                     else -> "People"
                 }

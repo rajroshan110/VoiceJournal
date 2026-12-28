@@ -89,8 +89,8 @@ class JournalRepositoryImpl @Inject constructor(
             if (tagsToRemove.isNotEmpty()) {
                 tagsToRemove.forEach { tag ->
                     val cleanName = Tag.sanitizeName(tag.name)
-                    val normalizedName = Tag.canonicalName(tag.name, tag.type)
-                    val existingTags = tagDao.getTagsByNameAndType(normalizedName, cleanName, tag.type.name)
+                    val legacyName = Tag.legacyPrefixedName(tag.name, tag.type)
+                    val existingTags = tagDao.getTagsByNameAndType(legacyName, cleanName, tag.type.name)
                     existingTags.forEach { existingTag ->
                         journalEntryDao.deleteSpecificTagCrossRefs(ids, existingTag.id)
                     }
@@ -323,19 +323,19 @@ class JournalRepositoryImpl @Inject constructor(
 
     override suspend fun getOrCreateTag(name: String, type: TagType): Tag {
         return appDatabase.withTransaction {
-            val cleanName = Tag.sanitizeName(name)
-            val normalizedName = Tag.canonicalName(name, type)
-            val existing = tagDao.getTagByNameAndType(normalizedName, type.name)
-                ?: tagDao.getTagByNameAndType(cleanName, type.name)
+            val cleanName = Tag.canonicalName(name, type)
+            val legacyName = Tag.legacyPrefixedName(name, type)
+            val existing = tagDao.getTagByNameAndType(cleanName, type.name)
+                ?: tagDao.getTagByNameAndType(legacyName, type.name)
             if (existing != null) {
                 return@withTransaction existing.toDomain()
             }
-            val newTag = TagEntity(name = normalizedName, type = type.name)
+            val newTag = TagEntity(name = cleanName, type = type.name)
             val id = tagDao.insertTag(newTag)
             
             if (id == -1L) {
-                val racedTag = tagDao.getTagByNameAndType(normalizedName, type.name)
-                    ?: tagDao.getTagByNameAndType(cleanName, type.name)
+                val racedTag = tagDao.getTagByNameAndType(cleanName, type.name)
+                    ?: tagDao.getTagByNameAndType(legacyName, type.name)
                 if (racedTag != null) return@withTransaction racedTag.toDomain()
             }
             
@@ -344,20 +344,20 @@ class JournalRepositoryImpl @Inject constructor(
     }
 
     override suspend fun renameTag(tagId: Long, newName: String, type: TagType) {
-        val cleanName = Tag.sanitizeName(newName)
+        val cleanName = Tag.canonicalName(newName, type)
         if (cleanName.isBlank()) return
-        val normalizedName = Tag.canonicalName(newName, type)
+        val legacyName = Tag.legacyPrefixedName(newName, type)
 
         appDatabase.withTransaction {
-            val existing = tagDao.getTagByNameAndType(normalizedName, type.name)
-                ?: tagDao.getTagByNameAndType(cleanName, type.name)
+            val existing = tagDao.getTagByNameAndType(cleanName, type.name)
+                ?: tagDao.getTagByNameAndType(legacyName, type.name)
 
             if (existing != null && existing.id != tagId) {
                 // Target tag already exists: merge into existing target tag
                 tagDao.mergeTags(tagId, existing.id)
             } else {
                 // Rename tag
-                tagDao.updateTagName(tagId, normalizedName)
+                tagDao.updateTagName(tagId, cleanName)
             }
         }
     }
