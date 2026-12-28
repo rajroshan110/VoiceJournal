@@ -1056,6 +1056,7 @@ fun NoteDetailScreen(
             isFolderEnabled = uiState.isFolderEnabled,
             isTopicsEnabled = uiState.isTopicsEnabled,
             isPeopleEnabled = uiState.isPeopleEnabled,
+            showEmptyNoteHint = uiState.entryId <= 0L && viewModel.isEntryEmpty(),
             onTagsChanged = { newTags -> viewModel.setTags(newTags) },
             onDismiss = { showTagsDialog = false }
         )

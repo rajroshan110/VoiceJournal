@@ -95,7 +95,7 @@ data class RemovedMediaUndo(
 data class NoteSnapshot(
     val titleText: String = "",
     val userHtml: String = "",
-    val selectedMood: String = "😊",
+    val selectedMood: String? = null,
     val attachedImages: List<String> = emptyList(),
     val attachedMediaItems: List<EntryImage> = emptyList(),
     val isProcessingVideo: Boolean = false,
@@ -141,7 +141,7 @@ data class NoteDetailUiState(
     val videoProcessLabel: String? = null,
     val tags: List<Tag> = emptyList(),
     val allAvailableTags: List<Tag> = emptyList(),
-    val selectedMood: String = "😊",
+    val selectedMood: String? = null,
     val audioFormat: AudioFormat = AudioFormat.WAV_16KHZ,
     val timeFormat: TimeFormat = TimeFormat.SYSTEM_DEFAULT,
     val isMarkdownEnabled: Boolean = false,
@@ -1028,7 +1028,7 @@ class NoteDetailViewModel internal constructor(
                     attachedImages = e.images.map { it.imagePath },
                     attachedMediaItems = e.images,
                     tags = e.tags,
-                    selectedMood = e.moodEmoji ?: "😊",
+                    selectedMood = e.moodEmoji,
                     audioFormat = e.audioFormat,
                     audioTracks = tracks,
                     playingTrackId = activeTrackId,
@@ -1753,7 +1753,7 @@ class NoteDetailViewModel internal constructor(
         scheduleDebouncedAutosave()
     }
 
-    fun setMood(mood: String) {
+    fun setMood(mood: String?) {
         _uiState.value = _uiState.value.copy(selectedMood = mood)
         updateUnsavedChangesState()
         flushAutosaveNow()

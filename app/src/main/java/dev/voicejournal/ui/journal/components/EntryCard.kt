@@ -407,7 +407,7 @@ private fun CompactEntryRow(
 private fun EntryMetadataRow(
     isPinned: Boolean,
     formattedDateText: String,
-    mood: String,
+    mood: String?,
     isMoodEnabled: Boolean,
     isSelected: Boolean,
     isActiveEntry: Boolean,
@@ -444,20 +444,21 @@ private fun EntryMetadataRow(
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (isMoodEnabled) {
+            val moodToShow = if (isMoodEnabled) mood?.takeIf { it.isNotBlank() } else null
+            if (moodToShow != null) {
                 Text(
-                    text = mood,
+                    text = moodToShow,
                     style = if (isClassic) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium
                 )
             }
             if (dragHandle != null) {
-                if (isMoodEnabled) {
+                if (moodToShow != null) {
                     Spacer(modifier = Modifier.width(Spacing.SpaceX2s))
                 }
                 dragHandle(Modifier)
             }
             if (isSelected) {
-                if (isMoodEnabled || dragHandle != null) {
+                if (moodToShow != null || dragHandle != null) {
                     Spacer(modifier = Modifier.width(Spacing.SpaceXs))
                 }
                 Icon(

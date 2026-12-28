@@ -50,7 +50,7 @@ data class JournalEntry(
 
     // UI convenience & spec properties
     val timestamp: Long get() = createdAt
-    val mood: String get() = moodEmoji ?: "😊"
+    val mood: String? get() = moodEmoji
 
     val plainUserText: String? by lazy(LazyThreadSafetyMode.NONE) {
         userText?.let {

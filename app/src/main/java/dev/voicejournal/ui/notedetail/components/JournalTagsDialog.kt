@@ -49,6 +49,7 @@ fun JournalTagsDialog(
     isFolderEnabled: Boolean = true,
     isTopicsEnabled: Boolean = true,
     isPeopleEnabled: Boolean = true,
+    showEmptyNoteHint: Boolean = false,
     onTagsChanged: (List<Tag>) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -313,6 +314,15 @@ fun JournalTagsDialog(
                 }
 
                 // Active Tags List by Category Cards
+                if (showEmptyNoteHint && tags.isNotEmpty()) {
+                    Text(
+                        text = "Add a title, text, voice recording, or photo so this note saves and appears in Insights.",
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = Spacing.SpaceX2s)
+                    )
+                }
+
                 if (isTopicsEnabled) {
                     TagCategoryCard(
                         title = "Topics",

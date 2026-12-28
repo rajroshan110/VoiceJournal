@@ -44,7 +44,7 @@ fun PeopleMentionedCard(
     useCardSurface: Boolean = false
 ) {
     val colors = AppTheme.colors
-    val displayedPeople = topPeople.take(10)
+    val displayedPeople = topPeople.take(20)
 
     val containerModifier = if (useCardSurface) {
         modifier
